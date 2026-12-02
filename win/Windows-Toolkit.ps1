@@ -395,6 +395,7 @@ function Get-PcSysinternalsLiveCatalog {
         [pscustomobject]@{Key='11';Id='accessenum';Name='AccessEnum';Detail='Compare file/folder and Registry permissions in a GUI';x86='AccessEnum.exe';x64='AccessEnum.exe';arm64='AccessEnum.exe';RootOnArm64=$true}
         [pscustomobject]@{Key='12';Id='shareenum';Name='ShareEnum';Detail='Browse network shares and their permissions in a GUI';x86='ShareEnum.exe';x64='ShareEnum64.exe';arm64='ShareEnum.exe';RootOnArm64=$true}
         [pscustomobject]@{Key='13';Id='handle';Name='Handle';Detail='Find processes holding a file/folder open (inspection only; Administrator)';x86='handle.exe';x64='handle64.exe';arm64='handle64a.exe'}
+        [pscustomobject]@{Key='14';Id='pendmoves';Name='PendMoves';Detail='Inspect file moves and deletions pending at the next boot';x86='pendmoves.exe';x64='pendmoves64.exe';arm64='pendmoves64a.exe'}
     )
 }
 
@@ -504,9 +505,30 @@ function Start-PcHandle {
     }
 }
 
+function Invoke-PcPendMoves([string]$Executable) {
+    & $Executable | Out-Host
+    return $LASTEXITCODE
+}
+
+function Start-PcPendMoves {
+    $resolved=Get-PcSysinternalsLivePath 'pendmoves'
+    Write-Host "`nPendMoves: pending boot-time file moves and deletions" -ForegroundColor Cyan
+    Write-Host 'Read-only snapshot of PendingFileRenameOperations. No operations are scheduled or cleared.'
+    Write-Host $resolved.Path -ForegroundColor DarkGray
+    try{
+        $exitCode=Invoke-PcPendMoves $resolved.Path
+        Write-Host "PendMoves exit code: $exitCode"
+        if($exitCode -ne 0){Write-Warning 'PendMoves reported an error; review its output above.'}
+        Write-Host 'No listed operations does not rule out other reasons Windows may require a reboot.' -ForegroundColor DarkGray
+    }finally{
+        $null=Read-Host 'Press Enter to return'
+    }
+}
+
 function Start-PcSysinternalsLiveTool([string]$Id) {
     if($Id -eq 'accesschk'){Start-PcAccessChk;return}
     if($Id -eq 'handle'){Start-PcHandle;return}
+    if($Id -eq 'pendmoves'){Start-PcPendMoves;return}
     $resolved=Get-PcSysinternalsLivePath $Id
     Write-Host "Opening $($resolved.Tool.Name) from Microsoft's Sysinternals Live share..." -ForegroundColor Cyan
     Write-Host $resolved.Path -ForegroundColor DarkGray
