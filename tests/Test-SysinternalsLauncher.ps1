@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 function Assert($Condition,[string]$Message){if(-not $Condition){throw $Message};Write-Output "PASS: $Message"}
 
 $catalog=@(Get-PcSysinternalsLiveCatalog)
-Assert ($catalog.Count -eq 13) 'Curated Sysinternals Live catalog has thirteen tools'
+Assert ($catalog.Count -eq 14) 'Curated Sysinternals Live catalog has fourteen tools'
 Assert (@($catalog.Id|Select-Object -Unique).Count -eq $catalog.Count) 'Tool identifiers are unique'
 Assert (-not ($catalog.Id -contains 'sysmon') -and -not ($catalog.Id -contains 'sdelete')) 'Service-installing and destructive tools are not one-click launchers'
 
@@ -16,14 +16,17 @@ try{
  Assert ((Get-PcSysinternalsLivePath accessenum).Path -eq '\\live.sysinternals.com\tools\AccessEnum.exe') 'AccessEnum uses its published x86 executable on x64'
  Assert ((Get-PcSysinternalsLivePath shareenum).Path -eq '\\live.sysinternals.com\tools\ShareEnum64.exe') 'ShareEnum uses the published x64 executable'
  Assert ((Get-PcSysinternalsLivePath handle).Path -eq '\\live.sysinternals.com\tools\handle64.exe') 'Handle uses the x64 executable'
+ Assert ((Get-PcSysinternalsLivePath pendmoves).Path -eq '\\live.sysinternals.com\tools\pendmoves64.exe') 'PendMoves uses the published x64 executable'
  $env:PROCESSOR_ARCHITECTURE='ARM64'
  $arm=Get-PcSysinternalsLivePath procmon
  Assert ($arm.Path -eq '\\live.sysinternals.com\tools\ARM64\Procmon64a.exe') 'ARM64 shortcut uses the official ARM64 share folder'
  Assert ((Get-PcSysinternalsLivePath handle).Path -eq '\\live.sysinternals.com\tools\ARM64\handle64a.exe') 'Handle uses the native ARM64 executable'
  Assert ((Get-PcSysinternalsLivePath accessenum).Path -eq '\\live.sysinternals.com\tools\AccessEnum.exe' -and (Get-PcSysinternalsLivePath shareenum).Path -eq '\\live.sysinternals.com\tools\ShareEnum.exe') 'GUI tools use published x86 executables in the root share on ARM64'
+ Assert ((Get-PcSysinternalsLivePath pendmoves).Path -eq '\\live.sysinternals.com\tools\ARM64\pendmoves64a.exe') 'PendMoves uses the published ARM64 executable'
  $env:PROCESSOR_ARCHITECTURE='x86'
  $x86=Get-PcSysinternalsLivePath autoruns
  Assert ($x86.Path -eq '\\live.sysinternals.com\tools\Autoruns.exe') 'x86 shortcut uses the x86 executable'
+ Assert ((Get-PcSysinternalsLivePath pendmoves).Path -eq '\\live.sysinternals.com\tools\pendmoves.exe') 'PendMoves uses the published x86 executable'
 } finally {$env:PROCESSOR_ARCHITECTURE=$savedArchitecture;$env:PROCESSOR_ARCHITEW6432=$savedWow}
 
 $script:Started=$null
@@ -89,6 +92,19 @@ function Invoke-PcHandle {param($Executable,$Arguments);throw 'Mock Handle failu
 foreach($answer in @('report.docx','')){$script:Answers.Enqueue($answer)}
 $caught=$false;try{Start-PcSysinternalsLiveTool handle}catch{$caught=$_.Exception.Message -eq 'Mock Handle failure'}
 Assert ($caught -and $script:Answers.Count -eq 0) 'Handle launch failure still pauses'
+$script:PendMovesExecutable=$null;$script:PendMovesCode=0;$script:PendMovesWarning=''
+function Invoke-PcPendMoves {param($Executable);$script:PendMovesExecutable=$Executable;if($args.Count){throw 'PendMoves must not receive operation arguments'};return $script:PendMovesCode}
+function Write-Warning {param($Message);$script:PendMovesWarning=$Message}
+$script:Answers.Enqueue('')
+Start-PcSysinternalsLiveTool pendmoves
+Assert ($script:PendMovesExecutable -eq '\\live.sysinternals.com\tools\pendmoves64.exe' -and $script:Answers.Count -eq 0) 'PendMoves dispatch runs the native tool without arguments and waits for Enter'
+$script:PendMovesCode=2;$script:Answers.Enqueue('')
+Start-PcSysinternalsLiveTool pendmoves
+Assert ($script:PendMovesWarning -like '*reported an error*' -and $script:Answers.Count -eq 0) 'Nonzero PendMoves exit is reported and output remains visible'
+function Invoke-PcPendMoves {param($Executable);throw 'Mock PendMoves launch failure'}
+$script:Answers.Enqueue('');$caught=$false
+try{Start-PcSysinternalsLiveTool pendmoves}catch{$caught=$_.Exception.Message -eq 'Mock PendMoves launch failure'}
+Assert ($caught -and $script:Answers.Count -eq 0) 'PendMoves launch failure still pauses before returning'
 $env:PROCESSOR_ARCHITECTURE=$savedArchitecture;$env:PROCESSOR_ARCHITEW6432=$savedWow
 
 $toolkit=Get-Content (Join-Path $PSScriptRoot '../win/Windows-Toolkit.ps1') -Raw
