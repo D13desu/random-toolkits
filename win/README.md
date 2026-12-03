@@ -127,7 +127,11 @@ Requires Windows PowerShell 5.0 or later; PowerShell 5.1 or 7 is recommended. Th
 
 - Update service state, configured policy, Windows Update Agent history, installed hotfixes, and reboot indicators.
 - Optional confirmed search for applicable updates using the configured update service.
-- The toolkit does not accept licenses, download, install, hide, uninstall, or reboot for updates.
+- **8 — Hide or restore a driver update** provides equally visible Hide and Restore actions using Windows Update Agent's reversible `IsHidden` flag. Requires Administrator and an explicit scan, then shows the exact title, identity/revision, model/hardware details and a transparently labelled version from the title where available before confirmation. WUA does not always expose a separate version number; unavailable versions are not guessed.
+- Both lists contain only non-installed, non-mandatory **driver** offers; software/security/cumulative updates are excluded. The selected ID/revision and metadata are revalidated immediately before changing only that offer; a separate fresh search verifies the resulting visibility. A failed/incomplete scan is not an empty list. An unsuccessful post-change verification reports uncertainty and asks for a rescan; it does not silently roll back.
+- Uses the configured update service without changing WSUS/MDM/group policy, search source or driver-update policies. Hidden offers that are no longer applicable or are superseded may not appear in the restore list. Managed policies can reject or override visibility settings.
+- Hiding an offer does **not** uninstall an installed driver or block a newer version from being offered. The toolkit does not accept licenses, download/install/uninstall updates, change services, or reboot.
+- Reference: [WUA IsHidden](https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nf-wuapi-iupdate-put_ishidden), [mandatory updates](https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nf-wuapi-iupdate-get_ismandatory).
 
 ### 16. Certificates and TLS
 

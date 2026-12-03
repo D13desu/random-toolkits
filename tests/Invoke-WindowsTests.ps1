@@ -15,6 +15,7 @@ $safeTests = @(
     'Test-AdToolkit.ps1'
     'Test-CertificateTls.ps1'
     'Test-DiscoveryOui.ps1'
+    'Test-DriverUpdates.ps1'
     'Test-DiskUsage.ps1'
     'Test-EventLogMenu.ps1'
     'Test-EventPreviews.ps1'
