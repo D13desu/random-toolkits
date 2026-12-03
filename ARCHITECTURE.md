@@ -493,3 +493,7 @@ Make those as separate, tested changes. The present architecture works without t
 ## Synology DSM module
 
 `lin/modules/SynologyCore.sh`, `SynologySMB.sh`, `SynologyACL.sh`, `SynologyOffice.sh` and `SynologyDiagnostics.sh` are assembled before the main menu by `tests/Sync-LinuxToolkit.ps1`. They share existing output/input helpers and do not alter PATH. `tests/Test-SynologyToolkit.sh` uses the supplied production command matrix and mocked DSM/Samba outputs; `tests/Test-SynologyTransactions.py` exercises the embedded move helper in isolated temporary filesystem fixtures. CI runs the Synology suite separately from the generic Linux suite. No production NAS is available in CI.
+
+## Driver update visibility
+
+Maintain `win/modules/Driver-Updates.ps1`; `tests/Sync-DriverUpdates.ps1` embeds it in the `DRIVER UPDATE VISIBILITY` block before copying the Windows endpoint. `tests/Sync-WindowsToolkit.ps1` invokes that assembler, and `tests/Test-DriverUpdates.ps1` is classified as a mocked Safe Windows test. WUA objects stay local to each scan/action and are released; menus retain metadata only. The only state write is one revalidated driver's `IsHidden` property, followed by a fresh search for the exact identity/revision. No update-source or managed-policy overrides are used.

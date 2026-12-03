@@ -35,6 +35,7 @@ $syncScripts=@(
     'Sync-DiskMft.ps1'
     'Sync-NetworkDiscovery.ps1'
     'Sync-NetworkConnections.ps1'
+    'Sync-DriverUpdates.ps1'
     'Sync-ToolkitCleanup.ps1'
     'Sync-HealthDashboard.ps1'
     'Sync-CertificateTls.ps1'
