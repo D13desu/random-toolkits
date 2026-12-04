@@ -3,6 +3,8 @@ $ErrorActionPreference='Stop'
 $source=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../m365/Launch-M365.ps1'))
 $endpoint=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../m365/index.html'))
 $toolkit=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../m365/M365-Toolkit.ps1'))
+$version=(Get-Content -LiteralPath (Join-Path $PSScriptRoot '../m365/VERSION') -Raw).Trim()
+if($version -notmatch '^\d+\.\d+\.\d+$'){throw "Invalid M365 Toolkit version: $version"}
 $menuEngine=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../m365/Menu-Engine.ps1'))
 
 $menuTokens=$null
@@ -13,6 +15,10 @@ if($menuParseErrors.Count){
 }
 
 $toolkitSource=[IO.File]::ReadAllText($toolkit)
+$toolkitSource=[regex]::Replace($toolkitSource,'(?m)^# M365 Toolkit \d+\.\d+\.\d+',"# M365 Toolkit $version")
+$versionPattern="(?m)^\`$script:M365ToolkitVersion='[^']+'"
+if([regex]::Matches($toolkitSource,$versionPattern).Count -ne 1){throw 'Expected one M365 toolkit version declaration.'}
+$toolkitSource=[regex]::Replace($toolkitSource,$versionPattern,{param($m) "`$script:M365ToolkitVersion='$version'"})
 $menuStart='# BEGIN M365 MENU ENGINE'
 $menuEnd='# END M365 MENU ENGINE'
 $startIndex=$toolkitSource.IndexOf($menuStart)
@@ -31,6 +37,9 @@ if($toolkitParseErrors.Count){
 
 $toolkitHash=(Get-FileHash -LiteralPath $toolkit -Algorithm SHA256).Hash
 $launcher=[IO.File]::ReadAllText($source)
+$launcherVersionPattern="(?m)^    \`$toolkitVersion = '[^']+'"
+if([regex]::Matches($launcher,$launcherVersionPattern).Count -ne 1){throw 'Expected one M365 launcher toolkit-version declaration.'}
+$launcher=[regex]::Replace($launcher,$launcherVersionPattern,{param($m) "    `$toolkitVersion = '$version'"})
 $hashPattern="(?m)^(?<prefix>\s*\`$expectedHash\s*=\s*')[A-Fa-f0-9]{64}(?<suffix>'.*)$"
 $hashMatches=[regex]::Matches($launcher,$hashPattern)
 if($hashMatches.Count -ne 1){throw 'Expected exactly one M365 launcher checksum assignment.'}
@@ -50,3 +59,8 @@ if((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne (Get-FileHash 
 }
 
 Write-Output 'M365 launcher and published endpoint are synchronized.'
+
+$readmePath=Join-Path $PSScriptRoot '../m365/README.md'
+$readme=[IO.File]::ReadAllText($readmePath)
+$readme=[regex]::Replace($readme,'\A# M365 Toolkit v\d+\.\d+\.\d+',"# M365 Toolkit v$version")
+[IO.File]::WriteAllText($readmePath,$readme,[Text.UTF8Encoding]::new($false))
