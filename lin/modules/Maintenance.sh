@@ -42,7 +42,8 @@ lin_maintenance_menu() {
         lin_menu_item '2' 'Clear the detected package-manager cache [CHANGES SYSTEM]' "$LIN_YELLOW"
         lin_menu_item 'B' 'Back' "$LIN_DIM"
         local choice
-        choice=$(lin_read 'Select: ') || return 0
+        lin_menu_read || return 0
+        choice=$LIN_MENU_CHOICE
         case ${choice^^} in
             1) lin_restart_service; lin_pause ;;
             2) lin_clean_package_cache; lin_pause ;;

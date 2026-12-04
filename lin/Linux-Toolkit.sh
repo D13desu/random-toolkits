@@ -1,8 +1,131 @@
 #!/usr/bin/env bash
-# Random Toolkits | Linux Toolkit 0.6.0
+# Random Toolkits | Linux Toolkit 0.7.0
 # Generated from lin/modules/*.sh by tests/Sync-LinuxToolkit.ps1.
 set -o pipefail
-LIN_TOOLKIT_VERSION='0.6.0'
+LIN_TOOLKIT_VERSION='0.7.0'
+
+# BEGIN MENUENGINE
+# Bash menu input uses the controlling terminal, never the curl | bash script stream.
+declare -A LIN_MENU_MEMORY=()
+LIN_MENU_KEYS=() LIN_MENU_LABELS=() LIN_MENU_COLORS=()
+LIN_MENU_TITLE='' LIN_MENU_CHOICE='' LIN_MENU_INTERACTIVE=0 LIN_MENU_WIDTH=80
+
+lin_menu_begin() {
+    LIN_MENU_TITLE=$1
+    LIN_MENU_KEYS=() LIN_MENU_LABELS=() LIN_MENU_COLORS=()
+    LIN_MENU_INTERACTIVE=0 LIN_MENU_WIDTH=80
+    if [[ -t 1 && -r /dev/tty && ${TERM:-dumb} != dumb ]] && command -v tput >/dev/null 2>&1; then
+        local dimensions
+        dimensions=$(stty size </dev/tty 2>/dev/null) || return 0
+        read -r LIN_MENU_HEIGHT LIN_MENU_WIDTH <<<"$dimensions"
+        if [[ $LIN_MENU_HEIGHT =~ ^[1-9][0-9]*$ && $LIN_MENU_WIDTH =~ ^[1-9][0-9]*$ ]] &&
+            (( LIN_MENU_WIDTH >= 60 )) &&
+            LIN_MENU_SAVE=$(tput sc 2>/dev/null) && LIN_MENU_RESTORE=$(tput rc 2>/dev/null) && LIN_MENU_UP=$(tput cuu1 2>/dev/null) && LIN_MENU_ERASE=$(tput el 2>/dev/null); then
+            LIN_MENU_INTERACTIVE=1
+        fi
+    fi
+}
+
+lin_menu_row() {
+    local index=$1 selected=$2 newline=${3:-yes} marker=' ' color=${LIN_MENU_COLORS[$1]}
+    if [[ $selected == yes ]]; then marker='>'; color=$LIN_CYAN; fi
+    local label="[${LIN_MENU_KEYS[$index]}] ${LIN_MENU_LABELS[$index]}"
+    # Leave the final column unused to avoid automatic wrapping while repainting.
+    label=$(lin_truncate "$label" "$((LIN_MENU_WIDTH-4))")
+    printf '%s %s%s%s' "$marker" "$color" "$label" "$LIN_RESET"
+    [[ $newline == no ]] || printf '\n'
+}
+
+lin_menu_register() {
+    local index=${#LIN_MENU_KEYS[@]} selected=no
+    LIN_MENU_KEYS+=("$1") LIN_MENU_LABELS+=("$2") LIN_MENU_COLORS+=("${3:-$LIN_GREEN}")
+    if (( LIN_MENU_INTERACTIVE )); then
+        if [[ ${LIN_MENU_MEMORY[$LIN_MENU_TITLE]:-${LIN_MENU_KEYS[0]}} == "$1" ]]; then selected=yes; fi
+        lin_menu_row "$index" "$selected"
+    else
+        printf '  %s[%s]%s %s\n' "${3:-$LIN_GREEN}" "$1" "$LIN_RESET" "$2"
+    fi
+}
+
+lin_menu_repaint() {
+    local index=$1 selected=$2 distance=$(( ${#LIN_MENU_KEYS[@]}-index+1 ))
+    printf '%s\r' "$LIN_MENU_SAVE"
+    while (( distance > 0 )); do printf '%s' "$LIN_MENU_UP"; distance=$((distance-1)); done
+    printf '%s' "$LIN_MENU_ERASE"
+    lin_menu_row "$index" "$selected" no
+    printf '%s' "$LIN_MENU_RESTORE"
+}
+
+lin_menu_read() {
+    local count=${#LIN_MENU_KEYS[@]} selected=0 old=0 i key sequence digits='' fd dimensions
+    LIN_MENU_CHOICE=''
+    for ((i=0;i<count;i++)); do
+        [[ ${LIN_MENU_KEYS[$i]} != "${LIN_MENU_MEMORY[$LIN_MENU_TITLE]:-}" ]] || selected=$i
+    done
+    if (( ! LIN_MENU_INTERACTIVE || count == 0 || count+8 > LIN_MENU_HEIGHT || LIN_MENU_WIDTH < 60 )); then
+        LIN_MENU_CHOICE=$(lin_read 'Select: ') || return 1
+    else
+        exec {fd}</dev/tty || return 1
+        printf 'Arrows + Enter | number + Enter | letter | Esc/Backspace: back\nSelect: '
+        while true; do
+            key=''
+            IFS= read -r -s -n 1 -u "$fd" key || { exec {fd}<&-; printf '\n'; return 1; }
+            dimensions=$(stty size <&"$fd" 2>/dev/null) || dimensions=''
+            if [[ $dimensions != "$LIN_MENU_HEIGHT $LIN_MENU_WIDTH" ]]; then
+                # Coordinates are stale. Show a fresh list and use typed input for this selection.
+                # Drain the rest of an escape sequence before switching to line input.
+                while IFS= read -r -s -n 1 -t 0.05 -u "$fd" key; do :; done
+                if [[ $dimensions =~ ^([0-9]+)[[:space:]]+([0-9]+)$ ]]; then
+                    LIN_MENU_WIDTH=${BASH_REMATCH[2]}
+                    (( LIN_MENU_WIDTH >= 8 )) || LIN_MENU_WIDTH=8
+                fi
+                printf '\nTerminal resized; enter a number/letter.\n'
+                for ((i=0;i<count;i++)); do lin_menu_row "$i" no; done
+                LIN_MENU_CHOICE=$(lin_read 'Select: ') || return 1
+                break
+            fi
+            old=$selected
+            case $key in
+                $'\033')
+                    sequence=''
+                    if IFS= read -r -s -n 1 -t 0.1 -u "$fd" sequence && [[ $sequence == '[' || $sequence == O ]]; then
+                        key=''; IFS= read -r -s -n 1 -t 0.1 -u "$fd" key || key=''
+                        case $key in
+                            A) (( selected == 0 )) || selected=$((selected-1)) ;;
+                            B) (( selected >= count-1 )) || selected=$((selected+1)) ;;
+                            H) selected=0 ;; F) selected=$((count-1)) ;;
+                            1|4|7|8) sequence=''; IFS= read -r -s -n 1 -t 0.1 -u "$fd" sequence || sequence=''
+                                if [[ $sequence == '~' ]]; then
+                                    case $key in 1|7) selected=0 ;; 4|8) selected=$((count-1)) ;; esac
+                                fi ;;
+                        esac
+                    else LIN_MENU_CHOICE=0; break; fi ;;
+                '') LIN_MENU_CHOICE=${digits:-${LIN_MENU_KEYS[$selected]}}; break ;;
+                $'\177'|$'\b')
+                    if [[ -n $digits ]]; then digits=${digits%?}; else LIN_MENU_CHOICE=0; break; fi ;;
+                [0-9]) if (( ${#digits} < 9 )); then digits+=$key; fi ;;
+                [a-zA-Z])
+                    for ((i=0;i<count;i++)); do
+                        if [[ ${key^^} == "${LIN_MENU_KEYS[$i]^^}" ]]; then LIN_MENU_CHOICE=${LIN_MENU_KEYS[$i]}; break; fi
+                    done
+                    [[ -z $LIN_MENU_CHOICE ]] || break
+                    if [[ ${key^^} == B ]]; then LIN_MENU_CHOICE=0; break; fi ;;
+            esac
+            if (( selected != old )); then
+                lin_menu_repaint "$old" no; lin_menu_repaint "$selected" yes
+            fi
+            printf '\r%sSelect: %s' "$LIN_MENU_ERASE" "$digits"
+        done
+        exec {fd}<&-
+        printf '\n'
+    fi
+    for ((i=0;i<count;i++)); do
+        if [[ ${LIN_MENU_CHOICE^^} == "${LIN_MENU_KEYS[$i]^^}" ]]; then
+            LIN_MENU_MEMORY[$LIN_MENU_TITLE]=${LIN_MENU_KEYS[$i]}; break
+        fi
+    done
+}
+# END MENUENGINE
 
 # BEGIN CORE
 # Shared output, capability, and input helpers.
@@ -36,6 +159,7 @@ lin_setup_colors() {
 
 lin_header() {
     local title=${1:-Main menu}
+    lin_menu_begin "$title"
     printf '\n%s%sLINUX TOOLKIT %s%s%s | %s%s\n' "$LIN_BOLD" "$LIN_CYAN" "$LIN_TOOLKIT_VERSION" "$LIN_RESET" "$LIN_CYAN" "$title" "$LIN_RESET"
     printf '%sRead-only unless an action is explicitly labelled %sCHANGES SYSTEM%s%s.%s\n\n' "$LIN_DIM" "$LIN_YELLOW" "$LIN_RESET" "$LIN_DIM" "$LIN_RESET"
 }
@@ -46,7 +170,7 @@ lin_warn() { printf '%sWARNING: %s%s\n' "$LIN_YELLOW" "$*" "$LIN_RESET" >&2; }
 lin_error() { printf '%sERROR: %s%s\n' "$LIN_RED" "$*" "$LIN_RESET" >&2; }
 lin_section() { printf '\n%s%s%s%s\n' "$LIN_BOLD" "$LIN_CYAN" "$1" "$LIN_RESET"; }
 lin_field() { printf '%s%s:%s %s\n' "$LIN_CYAN" "$1" "$LIN_RESET" "$2"; }
-lin_menu_item() { printf '  %s[%s]%s %s\n' "${3:-$LIN_GREEN}" "$1" "$LIN_RESET" "$2"; }
+lin_menu_item() { lin_menu_register "$@"; }
 
 lin_status_color() {
     case $1 in
@@ -722,7 +846,8 @@ lin_application_menu() {
         lin_menu_item '5' 'Referenced TLS certificate expiry'
         lin_menu_item 'B' 'Back' "$LIN_DIM"
         local choice
-        choice=$(lin_read 'Select: ') || return 0
+        lin_menu_read || return 0
+        choice=$LIN_MENU_CHOICE
         case ${choice^^} in
             1) lin_show_check applications ;;
             2) lin_show_check apache ;;
@@ -836,7 +961,8 @@ lin_maintenance_menu() {
         lin_menu_item '2' 'Clear the detected package-manager cache [CHANGES SYSTEM]' "$LIN_YELLOW"
         lin_menu_item 'B' 'Back' "$LIN_DIM"
         local choice
-        choice=$(lin_read 'Select: ') || return 0
+        lin_menu_read || return 0
+        choice=$LIN_MENU_CHOICE
         case ${choice^^} in
             1) lin_restart_service; lin_pause ;;
             2) lin_clean_package_cache; lin_pause ;;
@@ -1126,7 +1252,8 @@ syn_smb_menu() {
         lin_menu_item 8 'SMB service status'
         lin_menu_item 9 'Relevant recent logs'
         lin_menu_item 0 'Back'
-        choice=$(lin_read 'Select: ') || return
+        lin_menu_read || return
+        choice=$LIN_MENU_CHOICE
         case $choice in
             1) syn_smb_view sessions || true ;; 2) syn_smb_view processes || syn_emit '[UNAVAILABLE] Process view failed/unsupported.' ;;
             3) syn_smb_view shares || syn_emit '[UNAVAILABLE] Share view failed/unsupported.' ;;
@@ -1279,7 +1406,8 @@ syn_acl_menu() {
         lin_menu_item 4 'Bounded recursive ACL inspection (depth 0-5; max 200 objects)'
         lin_menu_item 5 'Compare memberships with ACL entries'
         lin_menu_item 0 'Back'
-        choice=$(lin_read 'Select: ') || return
+        lin_menu_read || return
+        choice=$LIN_MENU_CHOICE
         [[ $choice != 0 && ${choice^^} != B ]] || return
         path=$(syn_input 'Absolute file/directory path') || continue
         syn_path "$path" || { syn_emit '[UNAVAILABLE] Absolute path required.'; continue; }
@@ -1301,7 +1429,8 @@ syn_identity_menu() {
         lin_menu_item 1 'Resolve user and memberships';lin_menu_item 2 'Resolve numeric UID';lin_menu_item 3 'Resolve numeric GID'
         lin_menu_item 4 'Enumerate local users';lin_menu_item 5 'Enumerate local groups';lin_menu_item 6 'Inspect native user';lin_menu_item 7 'Inspect native group'
         lin_menu_item 8 'Domain connectivity / online status';lin_menu_item 0 'Back'
-        choice=$(lin_read 'Select: ') || return
+        lin_menu_read || return
+        choice=$LIN_MENU_CHOICE
         case $choice in
             0|B|b) return ;;
             1) value=$(syn_input 'User') && syn_identity "$value" || true ;;
@@ -1502,7 +1631,8 @@ syn_office_menu() {
         lin_menu_item 3 'Quarantine owner file [CHANGES SYSTEM]' "$LIN_YELLOW"
         lin_menu_item 4 'Restore quarantined owner file [CHANGES SYSTEM]' "$LIN_YELLOW"
         lin_menu_item 0 'Back'
-        choice=$(lin_read 'Select: ') || return
+        lin_menu_read || return
+        choice=$LIN_MENU_CHOICE
         [[ $choice != 0 && ${choice^^} != B ]] || return
         case $choice in
             1) path=$(syn_input 'Absolute directory') || continue;depth=$(syn_input 'Recursion depth 0-5') || continue;syn_owner_find "$path" "$depth" || true ;;
@@ -1530,7 +1660,8 @@ syn_services_menu() {
         lin_header 'Synology > Services and packages'
         lin_menu_item 1 'List services (if advertised)';lin_menu_item 2 'Selected service status';lin_menu_item 3 'SMB service status'
         lin_menu_item 4 'List packages';lin_menu_item 5 'Selected package status';lin_menu_item 6 'Listening ports';lin_menu_item 7 'Recent error logs';lin_menu_item 0 'Back'
-        choice=$(lin_read 'Select: ') || return
+        lin_menu_read || return
+        choice=$LIN_MENU_CHOICE
         case $choice in
             0|B|b) return ;;
             1) syn_gated synosystemctl list-units || true ;;
@@ -1557,7 +1688,8 @@ syn_storage_menu() {
         lin_menu_item 1 'Volume/filesystem utilisation';lin_menu_item 2 'Mounts / disk identification'
         lin_menu_item 3 'RAID status';lin_menu_item 4 'SMART attributes/health (no tests)';lin_menu_item 5 'Storage pool info (if advertised)'
         lin_menu_item 6 'Synology disk info (if advertised)';lin_menu_item 7 'Shared folder size (on demand)';lin_menu_item 8 'Recent filesystem/storage errors';lin_menu_item 0 'Back'
-        choice=$(lin_read 'Select: ') || return
+        lin_menu_read || return
+        choice=$LIN_MENU_CHOICE
         case $choice in
             0|B|b) return ;;
             1) syn_run df -h || true;syn_run df -i || true ;;
@@ -1586,7 +1718,8 @@ syn_shares_menu() {
         lin_header 'Synology > Shared folders'
         lin_menu_item 1 'Effective share paths and safe Samba settings';lin_menu_item 2 'Native share enumeration (if advertised)'
         lin_menu_item 3 'Find containing share, root ownership and ACL';lin_menu_item 4 'Selected share configuration (if advertised)';lin_menu_item 0 'Back'
-        choice=$(lin_read 'Select: ') || return
+        lin_menu_read || return
+        choice=$LIN_MENU_CHOICE
         case $choice in
             0|B|b) return ;; 1) syn_smb_config || true ;; 2) if syn_supports synoshare --enum && syn_supports synoshare ALL;then syn_run synoshare --enum ALL || true;else syn_emit '[UNAVAILABLE] Native ALL-share enumeration syntax not advertised.';fi ;;
             3) path=$(syn_input 'Absolute file path') || continue
@@ -1605,7 +1738,8 @@ syn_network_menu() {
         lin_header 'Synology > System and network'
         lin_menu_item 1 'CPU / memory / load / processes';lin_menu_item 2 'Interfaces / IPs / routes / neighbours'
         lin_menu_item 3 'Listening ports';lin_menu_item 4 'DNS lookup';lin_menu_item 5 'Active connections';lin_menu_item 6 'Recent errors';lin_menu_item 0 'Back'
-        choice=$(lin_read 'Select: ') || return
+        lin_menu_read || return
+        choice=$LIN_MENU_CHOICE
         case $choice in
             0|B|b) return ;;
             1) lin_check_resources; syn_run uptime || true ;;
@@ -1662,7 +1796,8 @@ synology_menu() {
         lin_menu_item 4 'Office file lock troubleshooting';lin_menu_item 5 'Users and groups';lin_menu_item 6 'Shared folders'
         lin_menu_item 7 'Storage and disk diagnostics';lin_menu_item 8 'Services and packages';lin_menu_item 9 'System and network diagnostics'
         lin_menu_item 10 'Troubleshoot file opening in read-only mode';lin_menu_item 11 'Export diagnostic snapshot';lin_menu_item 0 'Back'
-        choice=$(lin_read 'Select: ') || return
+        lin_menu_read || return
+        choice=$LIN_MENU_CHOICE
         case $choice in
             0|B|b) return ;;1) syn_info;lin_pause;;2) syn_smb_menu;;3) syn_acl_menu;;4) syn_office_menu;;5) syn_identity_menu;;6) syn_shares_menu;;7) syn_storage_menu;;8) syn_services_menu;;9) syn_network_menu;;
             10) path=$(syn_input 'Affected absolute file path') || continue;user=$(syn_input 'Affected local or DOMAIN\user') || continue;syn_guided "$path" "$user";lin_pause;;
@@ -1765,7 +1900,8 @@ lin_main_menu() {
         lin_menu_item '13' 'Synology NAS Troubleshooting'
         lin_menu_item 'Q' 'Quit' "$LIN_DIM"
         local choice
-        choice=$(lin_read 'Select: ') || return 0
+        lin_menu_read || return 0
+        choice=$LIN_MENU_CHOICE
         case ${choice^^} in
             1) lin_show_check health ;;
             2) lin_show_check system ;;

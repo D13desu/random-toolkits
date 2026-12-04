@@ -180,7 +180,8 @@ syn_office_menu() {
         lin_menu_item 3 'Quarantine owner file [CHANGES SYSTEM]' "$LIN_YELLOW"
         lin_menu_item 4 'Restore quarantined owner file [CHANGES SYSTEM]' "$LIN_YELLOW"
         lin_menu_item 0 'Back'
-        choice=$(lin_read 'Select: ') || return
+        lin_menu_read || return
+        choice=$LIN_MENU_CHOICE
         [[ $choice != 0 && ${choice^^} != B ]] || return
         case $choice in
             1) path=$(syn_input 'Absolute directory') || continue;depth=$(syn_input 'Recursion depth 0-5') || continue;syn_owner_find "$path" "$depth" || true ;;

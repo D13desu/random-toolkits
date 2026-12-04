@@ -12,7 +12,8 @@ syn_services_menu() {
         lin_header 'Synology > Services and packages'
         lin_menu_item 1 'List services (if advertised)';lin_menu_item 2 'Selected service status';lin_menu_item 3 'SMB service status'
         lin_menu_item 4 'List packages';lin_menu_item 5 'Selected package status';lin_menu_item 6 'Listening ports';lin_menu_item 7 'Recent error logs';lin_menu_item 0 'Back'
-        choice=$(lin_read 'Select: ') || return
+        lin_menu_read || return
+        choice=$LIN_MENU_CHOICE
         case $choice in
             0|B|b) return ;;
             1) syn_gated synosystemctl list-units || true ;;
@@ -39,7 +40,8 @@ syn_storage_menu() {
         lin_menu_item 1 'Volume/filesystem utilisation';lin_menu_item 2 'Mounts / disk identification'
         lin_menu_item 3 'RAID status';lin_menu_item 4 'SMART attributes/health (no tests)';lin_menu_item 5 'Storage pool info (if advertised)'
         lin_menu_item 6 'Synology disk info (if advertised)';lin_menu_item 7 'Shared folder size (on demand)';lin_menu_item 8 'Recent filesystem/storage errors';lin_menu_item 0 'Back'
-        choice=$(lin_read 'Select: ') || return
+        lin_menu_read || return
+        choice=$LIN_MENU_CHOICE
         case $choice in
             0|B|b) return ;;
             1) syn_run df -h || true;syn_run df -i || true ;;
@@ -68,7 +70,8 @@ syn_shares_menu() {
         lin_header 'Synology > Shared folders'
         lin_menu_item 1 'Effective share paths and safe Samba settings';lin_menu_item 2 'Native share enumeration (if advertised)'
         lin_menu_item 3 'Find containing share, root ownership and ACL';lin_menu_item 4 'Selected share configuration (if advertised)';lin_menu_item 0 'Back'
-        choice=$(lin_read 'Select: ') || return
+        lin_menu_read || return
+        choice=$LIN_MENU_CHOICE
         case $choice in
             0|B|b) return ;; 1) syn_smb_config || true ;; 2) if syn_supports synoshare --enum && syn_supports synoshare ALL;then syn_run synoshare --enum ALL || true;else syn_emit '[UNAVAILABLE] Native ALL-share enumeration syntax not advertised.';fi ;;
             3) path=$(syn_input 'Absolute file path') || continue
@@ -87,7 +90,8 @@ syn_network_menu() {
         lin_header 'Synology > System and network'
         lin_menu_item 1 'CPU / memory / load / processes';lin_menu_item 2 'Interfaces / IPs / routes / neighbours'
         lin_menu_item 3 'Listening ports';lin_menu_item 4 'DNS lookup';lin_menu_item 5 'Active connections';lin_menu_item 6 'Recent errors';lin_menu_item 0 'Back'
-        choice=$(lin_read 'Select: ') || return
+        lin_menu_read || return
+        choice=$LIN_MENU_CHOICE
         case $choice in
             0|B|b) return ;;
             1) lin_check_resources; syn_run uptime || true ;;
@@ -144,7 +148,8 @@ synology_menu() {
         lin_menu_item 4 'Office file lock troubleshooting';lin_menu_item 5 'Users and groups';lin_menu_item 6 'Shared folders'
         lin_menu_item 7 'Storage and disk diagnostics';lin_menu_item 8 'Services and packages';lin_menu_item 9 'System and network diagnostics'
         lin_menu_item 10 'Troubleshoot file opening in read-only mode';lin_menu_item 11 'Export diagnostic snapshot';lin_menu_item 0 'Back'
-        choice=$(lin_read 'Select: ') || return
+        lin_menu_read || return
+        choice=$LIN_MENU_CHOICE
         case $choice in
             0|B|b) return ;;1) syn_info;lin_pause;;2) syn_smb_menu;;3) syn_acl_menu;;4) syn_office_menu;;5) syn_identity_menu;;6) syn_shares_menu;;7) syn_storage_menu;;8) syn_services_menu;;9) syn_network_menu;;
             10) path=$(syn_input 'Affected absolute file path') || continue;user=$(syn_input 'Affected local or DOMAIN\user') || continue;syn_guided "$path" "$user";lin_pause;;

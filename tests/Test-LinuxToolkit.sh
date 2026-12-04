@@ -165,4 +165,5 @@ grep -Fq 'lin_require_root' "$repo_root/lin/modules/Maintenance.sh" || fail 'Mai
 if grep -Eq '(^|[;&|[:space:]])sudo([[:space:]]|$)' "$repo_root/lin/modules/"*.sh; then fail 'A Linux module invokes sudo'; fi
 pass 'Maintenance is root-gated and never invokes sudo'
 
+python3 "$repo_root/tests/Test-LinuxMenus.py"
 printf 'All Linux Toolkit tests passed.\n'

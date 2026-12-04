@@ -90,7 +90,8 @@ lin_main_menu() {
         lin_menu_item '13' 'Synology NAS Troubleshooting'
         lin_menu_item 'Q' 'Quit' "$LIN_DIM"
         local choice
-        choice=$(lin_read 'Select: ') || return 0
+        lin_menu_read || return 0
+        choice=$LIN_MENU_CHOICE
         case ${choice^^} in
             1) lin_show_check health ;;
             2) lin_show_check system ;;
