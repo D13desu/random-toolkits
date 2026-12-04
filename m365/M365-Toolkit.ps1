@@ -1,6 +1,6 @@
 #requires -Version 7.4
-# M365 Toolkit 0.6.0 - LIVE ONLY - read-only investigation
-$script:M365ToolkitVersion='0.6.0'
+# M365 Toolkit 0.6.1 - LIVE ONLY - read-only investigation
+$script:M365ToolkitVersion='0.6.1'
 $ErrorActionPreference = 'Stop'
 $script:OutDir = Join-Path $PSScriptRoot 'reports'
 # BEGIN M365 MENU ENGINE
@@ -256,31 +256,56 @@ function Get-PcMainSummaryColor([string]$Text) {
         default{return 'White'}
     }
 }
+function Get-PcCategoryLayout {
+    $size=$Host.UI.RawUI.WindowSize
+    [pscustomobject]@{Width=[math]::Max(20,$size.Width-1);Height=$size.Height;Top=[Console]::WindowTop}
+}
+function Write-PcCategoryItem {
+    param($Item,[bool]$Selected,[int]$Width,[switch]$NoNewline)
+    $color=if($Selected){'Cyan'}elseif($item.DisabledReason){'DarkGray'}elseif($item.Kind -eq 'Change'){'Yellow'}else{'Gray'}
+    $marker=if($Selected){'>'}else{' '}
+    $label='{0} [{1}] {2}' -f $marker,$item.Key,$item.Label
+    if($item.Kind -eq 'Change'){$label+=' [CHANGES SYSTEM]'}
+    if($item.DisabledReason){$label+=' [UNAVAILABLE: '+$item.DisabledReason+']'}
+    elseif(([string]($item.Detail -join ' ')) -match '(?i)\bPowerShell\s+(7(?:\.\d+)*)\+'){$label+=' - PowerShell '+$Matches[1]+'+'}
+    Write-Host (Format-PcMenuText $label $Width).PadRight($Width) -ForegroundColor $color -NoNewline:$NoNewline
+}
 function Read-PcCategoryMenu {
     param([string]$Title,[object[]]$Items,[hashtable]$State,[string[]]$Description=@(),[switch]$Root)
-    $keyboard=Test-PcMenuKeyboard;$selected=0
+    $keyboard=Test-PcMenuKeyboard;$selected=0;$redraw=$true;$cursorControl=$false
     for($i=0;$i -lt $Items.Count;$i++){if($Items[$i].Id -eq $State.SelectedId){$selected=$i;break}}
     while($true){
-        $width=120
-        if($keyboard){try{$width=[math]::Max(20,$Host.UI.RawUI.WindowSize.Width-1)}catch{};Clear-Host}
-        Write-Host ("`n"+(Get-PcMenuHeading $Title)) -ForegroundColor Cyan
-        foreach($line in $Description){if($line){$descriptionColor=if($Root){Get-PcMainSummaryColor $line}else{'DarkGray'};Write-Host (Format-PcMenuText $line $width) -ForegroundColor $descriptionColor}}
-        for($i=0;$i -lt $Items.Count;$i++){
-            $item=$Items[$i]
-            $color=if($keyboard -and $i -eq $selected){'Cyan'}elseif($item.DisabledReason){'DarkGray'}elseif($item.Kind -eq 'Change'){'Yellow'}else{'Gray'}
-            $marker=if($keyboard -and $i -eq $selected){'>'}else{' '}
-            $label='{0} [{1}] {2}' -f $marker,$item.Key,$item.Label
-            if($item.Kind -eq 'Change'){$label+=' [CHANGES SYSTEM]'}
-            if($item.DisabledReason){$label+=' [UNAVAILABLE: '+$item.DisabledReason+']'}
-            elseif(([string]($item.Detail -join ' ')) -match '(?i)\bPowerShell\s+(7(?:\.\d+)*)\+'){$label+=' - PowerShell '+$Matches[1]+'+'}
-            Write-Host (Format-PcMenuText $label $width) -ForegroundColor $color
+        if($redraw){
+            $width=120;$rowTops=@{};$layout=$null
+            $cursorControl=$keyboard -and (Test-PcMenuCursorControl)
+            if($keyboard){Clear-Host;try{$layout=Get-PcCategoryLayout;$width=$layout.Width}catch{}}
+            Write-Host ("`n"+(Get-PcMenuHeading $Title)) -ForegroundColor Cyan
+            foreach($line in $Description){if($line){$descriptionColor=if($Root){Get-PcMainSummaryColor $line}else{'DarkGray'};Write-Host (Format-PcMenuText $line $width) -ForegroundColor $descriptionColor}}
+            for($i=0;$i -lt $Items.Count;$i++){
+                if($cursorControl){$rowTops[$i]=Get-PcMenuCursorTop}
+                Write-PcCategoryItem $Items[$i] ($keyboard -and $i -eq $selected) $width
+            }
+            if($Root){
+                if($keyboard){Write-Host 'Arrows + Enter or number + Enter | Ctrl+C: quit'}
+                else{Write-Host 'Number + Enter | Ctrl+C: quit'}
+            }elseif($keyboard){Write-Host 'Arrows + Enter or number + Enter | Esc/Backspace/B/0: back'}
+            else{Write-Host 'Number + Enter | B / 0: back'}
+            $promptTop=if($cursorControl){Get-PcMenuCursorTop}else{-1}
+            if($cursorControl){
+                $previous=-1
+                for($rowIndex=0;$rowIndex -lt $Items.Count;$rowIndex++){
+                    $top=$rowTops[$rowIndex]
+                    if($top -le $previous -or $top -lt $layout.Top -or $top -ge $promptTop){$cursorControl=$false};$previous=$top
+                }
+                if(-not $layout -or $layout.Height -le 0 -or $promptTop+2 -ge $layout.Top+$layout.Height){$cursorControl=$false}
+            }
         }
-        if($Root){
-            if($keyboard){Write-Host 'Arrows + Enter or number + Enter | Ctrl+C: quit'}
-            else{Write-Host 'Number + Enter | Ctrl+C: quit'}
-        }elseif($keyboard){Write-Host 'Arrows + Enter or number + Enter | Esc/Backspace/B/0: back'}
-        else{Write-Host 'Number + Enter | B / 0: back'}
+        $redraw=$true
         $answer=Read-PcMenuInput $keyboard
+        if($keyboard -and $layout){
+            try{$current=Get-PcCategoryLayout;if($current.Width -ne $layout.Width -or $current.Height -ne $layout.Height -or $current.Top -ne $layout.Top){continue}}catch{$cursorControl=$false}
+        }
+        $oldSelected=$selected
         if($null -eq $answer){return 'B'}
         if($answer.Trim() -in @('Back','B','0')){if($Root){continue};return 'B'}
         $item=$null
@@ -292,7 +317,22 @@ function Read-PcCategoryMenu {
             default{$item=$Items | Where-Object Key -EQ $answer.Trim() | Select-Object -First 1;if(-not $item){Write-Warning 'Choose a listed number or shortcut.';Wait-PcMenuReturn}}
         }
         if($selected -ge 0 -and $selected -lt $Items.Count){$State.SelectedId=[string]$Items[$selected].Id}
-        if(-not $item){continue}
+        if(-not $item){
+            if($cursorControl -and $answer.Trim().ToUpperInvariant() -in @('UP','DOWN','FIRST','LAST')){
+                try{
+                    foreach($index in @($oldSelected,$selected | Select-Object -Unique)){
+                        if($index -ge 0 -and $index -lt $Items.Count){
+                            Set-PcMenuCursorPosition 0 $rowTops[$index]
+                            Write-PcCategoryItem $Items[$index] ($index -eq $selected) $width -NoNewline
+                        }
+                    }
+                    Clear-PcMenuRegion $promptTop 2 $width
+                    Set-PcMenuCursorPosition 0 $promptTop
+                    $redraw=$false
+                }catch{$cursorControl=$false}
+            }
+            continue
+        }
         for($i=0;$i -lt $Items.Count;$i++){if($Items[$i].Id -eq $item.Id){$selected=$i;break}}
         $State.SelectedId=[string]$item.Id
         if($item.DisabledReason){Write-Warning $item.DisabledReason;Wait-PcMenuReturn;continue}
