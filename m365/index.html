@@ -1,13 +1,13 @@
 # Random Toolkits | M365 launcher 1.0.0
 # Safe to invoke from a local file or through Invoke-RestMethod | Invoke-Expression.
 & {
-    $toolkitVersion = '0.5.0'
+    $toolkitVersion = '0.6.0'
     $ErrorActionPreference = 'Stop'
     if ($PSVersionTable.PSVersion -lt [version]'7.4') {
         throw 'PowerShell 7.4+ is required. Open pwsh and run the launcher again.'
     }
 
-    $expectedHash = '673AE4AD3D6C3BDA1348C574653E4669F1EFEB1C46CD57E83FCBEE377F09E76B'
+    $expectedHash = '09401941BC60F61A50E2517C45E006D3B2B27837290C37355A3E2BDFA6E54A6C'
     $uri = 'https://tools.d0xd.com/m365/M365-Toolkit.ps1'
     $dataRoot = [Environment]::GetFolderPath('LocalApplicationData')
     if (-not $dataRoot) { $dataRoot = Join-Path $HOME '.local/share' }

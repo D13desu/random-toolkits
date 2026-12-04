@@ -1,160 +1,374 @@
 #requires -Version 7.4
-# M365 Toolkit 0.5.0 - LIVE ONLY - read-only investigation
-$script:M365ToolkitVersion='0.5.0'
+# M365 Toolkit 0.6.0 - LIVE ONLY - read-only investigation
+$script:M365ToolkitVersion='0.6.0'
 $ErrorActionPreference = 'Stop'
 $script:OutDir = Join-Path $PSScriptRoot 'reports'
 # BEGIN M365 MENU ENGINE
-# Shared M365 menu input and incremental row rendering.
-$script:M365MenuRows=@()
+# Shared menu foundation. Returns a choice; never invokes an item's action.
+function Test-PcMenuKeyboard {
+    try{return $Host.Name -eq 'ConsoleHost' -and -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected}catch{return $false}
+}
+function Clear-PcMenuScreen {
+    if(Test-PcMenuKeyboard){try{Clear-Host}catch{}}
+}
+function ConvertFrom-PcMenuKey($Key) {
+    switch([string]$Key.Key){
+        'UpArrow'{return 'Up'} 'DownArrow'{return 'Down'}
+        'Enter'{return 'Select'} 'Escape'{return 'Back'} 'Backspace'{return 'Back'}
+        'PageUp'{return 'Previous'} 'PageDown'{return 'Next'}
+        'Home'{return 'First'} 'End'{return 'Last'}
+    }
+    return [string]$Key.KeyChar
+}
+function Read-PcMenuKey { return [Console]::ReadKey($true) }
+function Test-PcMenuQuitKey($Key) {
+    return ($Key.Key -eq [ConsoleKey]::C -and ($Key.Modifiers -band [ConsoleModifiers]::Control) -ne 0)
+}
+function Write-PcMenuSelection([string]$Digits) {
+    Write-Host ("`rSelection: {0,-10}" -f ($Digits+'_')) -NoNewline -ForegroundColor Cyan
+}
+function Read-PcMenuInput([bool]$Keyboard) {
+    if(-not $Keyboard){return Read-Host 'Number / Enter: select | B/0: back'}
+    $digits=''
+    Write-PcMenuSelection $digits
+    try {
+        while($true){
+            $key=Read-PcMenuKey
+            if(Test-PcMenuQuitKey $key){throw [OperationCanceledException]::new('Windows Toolkit quit requested.')}
+            if($key.Key -eq 'Backspace' -and $digits.Length){$digits=$digits.Substring(0,$digits.Length-1);Write-PcMenuSelection $digits;continue}
+            $value=ConvertFrom-PcMenuKey $key
+            if($value -match '^\d$'){if($digits.Length -lt 9){$digits+=$value};Write-PcMenuSelection $digits;continue}
+            if($value -eq 'Select' -and $digits.Length){return $digits}
+            if($value -match '^[A-Za-z]$' -or $value -in @('Up','Down','Select','Back','Previous','Next','First','Last','f','r','b','n','p','a','c','l','e','d','m','x','s','t')){return $value}
+        }
+    } finally {Write-Host ''}
+}
+function Format-PcMenuText {
+    param([AllowNull()][string]$Text,[int]$Width=100)
+    $clean=($Text -replace '[\x00-\x1F\x7F]',' ')
+    $Width=[math]::Max(4,$Width)
+    if($clean.Length -le $Width){return $clean}
+    $length=$Width-3
+    if([char]::IsHighSurrogate($clean[$length-1])){$length--}
+    return $clean.Substring(0,$length)+'...'
+}
+function Get-PcMenuHeading {
+    param([string]$Title,[string]$Version=$script:PcToolkitVersion)
+    if($Title -eq 'Windows'){return "WINDOWS TOOLKIT $Version"}
+    if($Title.StartsWith('Windows > ')){$Title=$Title.Substring(10)}
+    return "WINDOWS TOOLKIT $Version | $Title"
+}
+function Get-PcMenuPageSize {
+    param([int]$WindowHeight,[ValidateRange(0,3)][int]$DetailLines=1,[ValidateRange(1,100)][int]$Maximum=100)
+    # Header, filter, page/status lines, controls and selection prompt use about six rows.
+    # Keep three additional rows for wrapping and terminal variance without wasting a third of the viewport.
+    $reservedRows=9
+    return [int][math]::Max(1,[math]::Min($Maximum,[math]::Floor(($WindowHeight-$reservedRows)/[double]($DetailLines+1))))
+}
+function Write-PcMenuSegments {
+    param([object[]]$Segments,[string]$Prefix='',[int]$Width=100,[string]$FallbackColor='Gray')
+    $cleanPrefix=($Prefix -replace '[\x00-\x1F\x7F]',' ')
+    $cleanSegments=@(foreach($segment in $Segments){
+        [pscustomobject]@{Text=([string]$segment.Text -replace '[\x00-\x1F\x7F]',' ');Color=$(if($segment.Color){[string]$segment.Color}else{$FallbackColor})}
+    })
+    $bounded=Format-PcMenuText ($cleanPrefix+(($cleanSegments | ForEach-Object Text) -join '')) $Width
+    $prefixLength=[math]::Min($cleanPrefix.Length,$bounded.Length)
+    if($prefixLength){Write-Host $bounded.Substring(0,$prefixLength) -NoNewline -ForegroundColor $FallbackColor}
+    $offset=$prefixLength
+    foreach($segment in $cleanSegments){
+        if($offset -ge $bounded.Length){break}
+        $count=[math]::Min($segment.Text.Length,$bounded.Length-$offset)
+        if($count){Write-Host $bounded.Substring($offset,$count) -NoNewline -ForegroundColor $segment.Color;$offset+=$count}
+    }
+    if($offset -lt $bounded.Length){Write-Host $bounded.Substring($offset) -NoNewline -ForegroundColor $FallbackColor}
+    Write-Host ''
+}
+function Test-PcMenuCursorControl {
+    try{return -not [Console]::IsOutputRedirected -and [Console]::CursorTop -ge 0}catch{return $false}
+}
+function Get-PcMenuCursorTop { return [Console]::CursorTop }
+function Set-PcMenuCursorPosition([int]$Left,[int]$Top) { [Console]::SetCursorPosition($Left,$Top) }
+function Clear-PcMenuRegion {
+    param([int]$Top,[int]$Lines,[int]$Width)
+    for($line=0;$line -lt $Lines;$line++){
+        Set-PcMenuCursorPosition 0 ($Top+$line)
+        Write-Host (' '*$Width) -NoNewline
+    }
+}
+function Write-PcMenuDisplayItem {
+    param($Row,[string]$DisplayKey,[bool]$Selected,[int]$Width,[int]$DetailLines,[switch]$ExpandedPreview,[switch]$Compact)
+    $marker=if($Selected){'>'}else{' '}
+    $kind=if($Row.Kind){' ['+$Row.Kind+']'}else{''}
+    $color=if($Row.DisabledReason){'DarkGray'}elseif($Selected){'Cyan'}else{'Gray'}
+    if($Row.LabelParts -and -not $Row.DisabledReason){
+        $labelParts=@($Row.LabelParts)
+        if($kind){$labelParts+=@([pscustomobject]@{Text=$kind;Color=$color})}
+        Write-PcMenuSegments $labelParts ('{0} [{1}] ' -f $marker,$DisplayKey) $Width $color
+    }else{Write-Host (Format-PcMenuText ('{0} [{1}] {2}{3}' -f $marker,$DisplayKey,$Row.Label,$kind) $Width) -ForegroundColor $color}
+    $detail=@()
+    if(-not $Compact){$detail=@($Row.Detail | Select-Object -First $DetailLines)}
+    if($ExpandedPreview -and $Selected -and $Row.SelectedDetail){$detail=@($Row.SelectedDetail | Select-Object -First 3)}
+    if($Row.DisabledReason){$detail=@('UNAVAILABLE: '+$Row.DisabledReason)}
+    if(-not $Compact -and -not $detail.Count){$detail=@('')}
+    for($detailIndex=0;$detailIndex -lt $detail.Count;$detailIndex++){
+        if($detailIndex -eq 0 -and $Row.DetailParts -and -not $Row.DisabledReason -and -not ($ExpandedPreview -and $Selected -and $Row.SelectedDetail)){
+            Write-PcMenuSegments @($Row.DetailParts) '    ' $Width $color
+        }else{Write-Host (Format-PcMenuText ('    '+$detail[$detailIndex]) $Width) -ForegroundColor $color}
+    }
+    return 1+$detail.Count
+}
+function Show-PcMenu {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][string]$Title,
+        [object[]]$Items=@(),
+        [string]$Version=$script:PcToolkitVersion,
+        [string]$Description='',
+        [string[]]$HeaderLines=@(),
+        [hashtable]$State=@{},
+        [switch]$Filterable,
+        [switch]$Refreshable,
+        [ValidateRange(1,100)][int]$PageSize=100,
+        [switch]$Plain,
+        [switch]$Compact,
+        [string]$EmptyMessage='No matching items.',
+        [hashtable]$Commands=@{},
+        [ValidateRange(1,3)][int]$DetailLines=1,
+        [switch]$ExpandedPreview
+    )
+    # Item contract: unique nonempty Id, Label; optional Kind, Detail, DisabledReason,
+    # LabelParts and DetailParts arrays containing Text/Color objects.
+    # Caller retains State and handles Select/Refresh/Back; no scriptblock is executed here.
+    $ids=@{};$keys=@{};$displayKeys=@{};$ordinal=0
+    foreach($item in $Items){
+        if([string]::IsNullOrWhiteSpace([string]$item.Id) -or [string]::IsNullOrWhiteSpace([string]$item.Label)){throw 'Menu items require Id and Label.'}
+        if($ids.ContainsKey([string]$item.Id)){throw "Duplicate menu item Id: $($item.Id)"}
+        $ids[[string]$item.Id]=$true
+        $ordinal++;$key=if($item.Key){[string]$item.Key}else{[string]$ordinal}
+        if($key -notmatch '^(?:[1-9][0-9]*|[ACLED])$' -or $keys.ContainsKey($key)){throw "Invalid or duplicate menu key: $key"}
+        $keys[$key]=[string]$item.Id;$displayKeys[[string]$item.Id]=$key
+    }
+    foreach($key in $Commands.Keys){if($key -notmatch '^[ACDEFGHIJKLMOQRSTUVWXYZ]$' -or $keys.ContainsKey($key) -or ($key -eq 'F' -and $Filterable)){throw "Invalid or conflicting menu command: $key"}}
+    if(-not $State.ContainsKey('Filter')){$State.Filter=''}
+    if(-not $State.ContainsKey('SelectedId')){$State.SelectedId=''}
+    $keyboard=(-not $Plain -and (Test-PcMenuKeyboard));$notice=''
+    while($true){
+        $rows=@($Items | Where-Object {(-not $Filterable) -or (-not $State.Filter) -or (($_.Label+' '+($_.Detail -join ' ')+' '+$_.SearchText).IndexOf([string]$State.Filter,[StringComparison]::OrdinalIgnoreCase) -ge 0)})
+        $selected=0
+        for($i=0;$i -lt $rows.Count;$i++){if([string]$rows[$i].Id -eq $State.SelectedId){$selected=$i;break}}
+        if($rows.Count){$State.SelectedId=[string]$rows[$selected].Id}
+        $size=$PageSize;$width=100;$cursorControl=$false;$menuDetailLines=if($Compact){0}else{$DetailLines}
+        if($keyboard){
+            try{$size=Get-PcMenuPageSize $Host.UI.RawUI.WindowSize.Height $menuDetailLines $PageSize;$width=[math]::Max(20,$Host.UI.RawUI.WindowSize.Width-1);$size=[math]::Max(1,$size-$HeaderLines.Count-$Commands.Count)}catch{}
+            $cursorControl=Test-PcMenuCursorControl
+            Clear-Host
+        }
+        $page=[int][math]::Floor($selected/[double]$size)
+        Write-Host (Format-PcMenuText (Get-PcMenuHeading $Title $Version) $width) -ForegroundColor Cyan
+        if($Description){Write-Host (Format-PcMenuText $Description $width)}
+        foreach($line in $HeaderLines){Write-Host (Format-PcMenuText $line $width)}
+        if($Filterable){Write-Host (Format-PcMenuText ('Filter: '+$State.Filter) $width)}
+        if(-not $rows.Count){Write-Host $EmptyMessage}
+        $rowTops=@{};$rowHeights=@{}
+        for($i=$page*$size;$i -lt [math]::Min($rows.Count,($page+1)*$size);$i++){
+            if($cursorControl){$rowTops[$i]=Get-PcMenuCursorTop}
+            $rowHeights[$i]=Write-PcMenuDisplayItem $rows[$i] $displayKeys[[string]$rows[$i].Id] ($i -eq $selected) $width $menuDetailLines -ExpandedPreview:$ExpandedPreview -Compact:$Compact
+        }
+        Write-Host ("Page {0}/{1} | {2} items" -f ($page+1),[math]::Max(1,[math]::Ceiling($rows.Count/[double]$size)),$rows.Count)
+        $footer=if($keyboard){'Arrows: select | Enter: open | Esc/Backspace: back'}else{'Number/Enter: open | B/0: back'}
+        if($rows.Count -gt $size){$footer+=' | N/P: pages'}
+        if($Filterable){$footer+=' | F: filter'}
+        if($Refreshable){$footer+=' | R: refresh'}
+        Write-Host $footer
+        foreach($commandKey in ($Commands.Keys | Sort-Object)){Write-Host (Format-PcMenuText ($commandKey+': '+$Commands[$commandKey]) $width)}
+        if($notice){Write-Warning $notice;$notice=''}
+        while($true){
+            $promptTop=if($cursorControl){Get-PcMenuCursorTop}else{-1}
+            $answer=Read-PcMenuInput $keyboard
+            if($null -eq $answer){return [pscustomobject]@{Action='Back';Item=$null;State=$State}}
+            $choice=$answer.Trim();$open=$false;$navigated=$false;$oldSelected=$selected
+            if($Commands.ContainsKey($choice)){return [pscustomobject]@{Action='Command';Command=$choice.ToUpperInvariant();Item=$null;State=$State}}
+            switch($choice.ToUpperInvariant()){
+                {$_ -in @('BACK','B','0')}{return [pscustomobject]@{Action='Back';Item=$null;State=$State}}
+                'UP'{$selected=[math]::Max(0,$selected-1);$navigated=$true}
+                'DOWN'{$selected=[math]::Min($rows.Count-1,$selected+1);$navigated=$true}
+                'FIRST'{$selected=0;$navigated=$true} 'LAST'{$selected=$rows.Count-1;$navigated=$true}
+                {$_ -in @('NEXT','N')}{$selected=[math]::Min($rows.Count-1,$selected+$size);$navigated=$true}
+                {$_ -in @('PREVIOUS','P')}{$selected=[math]::Max(0,$selected-$size);$navigated=$true}
+                'F'{
+                    if($Filterable){$filter=Read-Host 'Filter contains [blank: all; B: cancel]';if($null -ne $filter -and $filter.Trim() -ne 'B'){$State.Filter=$filter}}
+                    else{$notice='Filtering is not available in this menu.'}
+                }
+                'R'{if($Refreshable){return [pscustomobject]@{Action='Refresh';Item=$null;State=$State}}else{$notice='Refresh is not available in this menu.'}}
+                {$_ -in @('SELECT','')}{$open=$true}
+                default{
+                    $match=-1
+                    if($keys.ContainsKey($choice)){for($j=0;$j -lt $rows.Count;$j++){if([string]$rows[$j].Id -eq $keys[$choice]){$match=$j;break}}}
+                    if($match -ge 0){$selected=$match;$open=$true}else{$notice='Choose a listed item or control.'}
+                }
+            }
+            if($selected -ge 0 -and $selected -lt $rows.Count){
+                $State.SelectedId=[string]$rows[$selected].Id
+                if($open){
+                    if($rows[$selected].DisabledReason){$notice=[string]$rows[$selected].DisabledReason}
+                    else{return [pscustomobject]@{Action='Select';Item=$rows[$selected];State=$State}}
+                }
+            }
+            if($navigated -and $rows.Count -and $selected -eq $oldSelected -and $cursorControl){
+                try{Clear-PcMenuRegion $promptTop 2 $width;Set-PcMenuCursorPosition 0 $promptTop;continue}catch{$cursorControl=$false;break}
+            }
+            $newPage=if($rows.Count){[int][math]::Floor($selected/[double]$size)}else{0}
+            $layoutMatches=$false
+            if($cursorControl -and -not $ExpandedPreview -and $navigated -and $newPage -eq $page){
+                try{$layoutMatches=([math]::Max(20,$Host.UI.RawUI.WindowSize.Width-1) -eq $width -and ([math]::Max(1,(Get-PcMenuPageSize $Host.UI.RawUI.WindowSize.Height $menuDetailLines $PageSize)-$HeaderLines.Count-$Commands.Count)) -eq $size)}catch{}
+            }
+            if($layoutMatches){
+                try{
+                    foreach($rowIndex in @($oldSelected,$selected | Select-Object -Unique)){
+                        Clear-PcMenuRegion $rowTops[$rowIndex] $rowHeights[$rowIndex] $width
+                        Set-PcMenuCursorPosition 0 $rowTops[$rowIndex]
+                        $null=Write-PcMenuDisplayItem $rows[$rowIndex] $displayKeys[[string]$rows[$rowIndex].Id] ($rowIndex -eq $selected) $width $menuDetailLines -Compact:$Compact
+                    }
+                    Clear-PcMenuRegion $promptTop 2 $width;Set-PcMenuCursorPosition 0 $promptTop
+                    continue
+                }catch{$cursorControl=$false}
+            }
+            break
+        }
+    }
+}
+function Confirm-PcMenuChange {
+    param([Parameter(Mandatory=$true)][string]$Description)
+    Write-Host $Description
+    return ((Read-Host 'Apply this change? [y/N]') -match '^(?i:y|yes)$')
+}
 
-function Test-M365MenuKeyboard {
- try{return $Host.Name -eq 'ConsoleHost' -and -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected}catch{return $false}
+function New-PcMenuItem {
+    param([string]$Key,[string]$Label,[string]$Kind='Menu',[string]$Detail='', [string]$DisabledReason='')
+    [pscustomobject]@{Id=$Key;Key=$Key;Label=$Label;Kind=$Kind;Detail=$Detail;DisabledReason=$DisabledReason}
 }
-function Test-M365MenuCursor {
- try{return (Test-M365MenuKeyboard) -and [Console]::CursorTop -ge 0}catch{return $false}
+function Get-PcMainSummaryColor([string]$Text) {
+    switch -Regex ($Text){
+        '^(Device|Network):'{return 'Cyan'}
+        '^Storage:'{return 'Green'}
+        '^Resources:'{return 'Yellow'}
+        '^(Security|Protection):'{return 'Magenta'}
+        default{return 'White'}
+    }
 }
-function Read-M365MenuKey { return [Console]::ReadKey($true) }
-function Get-M365MenuCursorTop { return [Console]::CursorTop }
-function Set-M365MenuCursorPosition([int]$Left,[int]$Top) { [Console]::SetCursorPosition($Left,$Top) }
-function Reset-M365Menu {
- $script:M365MenuRows=@()
+function Read-PcCategoryMenu {
+    param([string]$Title,[object[]]$Items,[hashtable]$State,[string[]]$Description=@(),[switch]$Root)
+    $keyboard=Test-PcMenuKeyboard;$selected=0
+    for($i=0;$i -lt $Items.Count;$i++){if($Items[$i].Id -eq $State.SelectedId){$selected=$i;break}}
+    while($true){
+        $width=120
+        if($keyboard){try{$width=[math]::Max(20,$Host.UI.RawUI.WindowSize.Width-1)}catch{};Clear-Host}
+        Write-Host ("`n"+(Get-PcMenuHeading $Title)) -ForegroundColor Cyan
+        foreach($line in $Description){if($line){$descriptionColor=if($Root){Get-PcMainSummaryColor $line}else{'DarkGray'};Write-Host (Format-PcMenuText $line $width) -ForegroundColor $descriptionColor}}
+        for($i=0;$i -lt $Items.Count;$i++){
+            $item=$Items[$i]
+            $color=if($keyboard -and $i -eq $selected){'Cyan'}elseif($item.DisabledReason){'DarkGray'}elseif($item.Kind -eq 'Change'){'Yellow'}else{'Gray'}
+            $marker=if($keyboard -and $i -eq $selected){'>'}else{' '}
+            $label='{0} [{1}] {2}' -f $marker,$item.Key,$item.Label
+            if($item.Kind -eq 'Change'){$label+=' [CHANGES SYSTEM]'}
+            if($item.DisabledReason){$label+=' [UNAVAILABLE: '+$item.DisabledReason+']'}
+            elseif(([string]($item.Detail -join ' ')) -match '(?i)\bPowerShell\s+(7(?:\.\d+)*)\+'){$label+=' - PowerShell '+$Matches[1]+'+'}
+            Write-Host (Format-PcMenuText $label $width) -ForegroundColor $color
+        }
+        if($Root){
+            if($keyboard){Write-Host 'Arrows + Enter or number + Enter | Ctrl+C: quit'}
+            else{Write-Host 'Number + Enter | Ctrl+C: quit'}
+        }elseif($keyboard){Write-Host 'Arrows + Enter or number + Enter | Esc/Backspace/B/0: back'}
+        else{Write-Host 'Number + Enter | B / 0: back'}
+        $answer=Read-PcMenuInput $keyboard
+        if($null -eq $answer){return 'B'}
+        if($answer.Trim() -in @('Back','B','0')){if($Root){continue};return 'B'}
+        $item=$null
+        switch($answer.Trim().ToUpperInvariant()){
+            'UP'{$selected=[math]::Max(0,$selected-1)}
+            'DOWN'{$selected=[math]::Min($Items.Count-1,$selected+1)}
+            'FIRST'{$selected=0} 'LAST'{$selected=$Items.Count-1}
+            {$_ -in @('SELECT','')}{if($Items.Count){$item=$Items[$selected]}}
+            default{$item=$Items | Where-Object Key -EQ $answer.Trim() | Select-Object -First 1;if(-not $item){Write-Warning 'Choose a listed number or shortcut.';Wait-PcMenuReturn}}
+        }
+        if($selected -ge 0 -and $selected -lt $Items.Count){$State.SelectedId=[string]$Items[$selected].Id}
+        if(-not $item){continue}
+        for($i=0;$i -lt $Items.Count;$i++){if($Items[$i].Id -eq $item.Id){$selected=$i;break}}
+        $State.SelectedId=[string]$item.Id
+        if($item.DisabledReason){Write-Warning $item.DisabledReason;Wait-PcMenuReturn;continue}
+        $State.SelectedId=[string]$item.Id
+        return [string]$item.Id
+    }
 }
-function Format-M365MenuText([AllowNull()][string]$Text,[int]$Width=100) {
- $clean=([string]$Text -replace '[\x00-\x1F\x7F]',' ')
- $Width=[math]::Max(1,$Width)
- if($clean.Length -le $Width){return $clean}
- if($Width -le 3){return $clean.Substring(0,$Width)}
- $length=$Width-3
- if([char]::IsHighSurrogate($clean[$length-1])){$length--}
- return $clean.Substring(0,$length)+'...'
+function Wait-PcMenuReturn {
+    if(Test-PcMenuKeyboard){$null=Read-Host 'Enter to return'}
 }
-function Get-M365MenuWidth {
- $widths=@()
- try{if([Console]::BufferWidth -gt 1){$widths+=[Console]::BufferWidth-1}}catch{}
- try{if($Host.UI.RawUI.WindowSize.Width -gt 1){$widths+=$Host.UI.RawUI.WindowSize.Width-1}}catch{}
- if($widths.Count){return [int](($widths | Measure-Object -Minimum).Minimum)}
- return 100
+
+function Show-PcListDetails {
+    param($Row,[string]$Title='Details')
+    Clear-PcMenuScreen
+    Write-Host ("`n"+$Title) -ForegroundColor Cyan
+    $Row | Format-List * | Out-Host
+    while($true){
+        Write-Host 'Enter / Esc / Backspace / B: back'
+        $answer=Read-PcMenuInput (Test-PcMenuKeyboard)
+        if($null -eq $answer -or $answer.Trim() -in @('','Select','Back','B','0')){return}
+    }
 }
-function Get-M365MenuHeight {
- try{if([Console]::WindowHeight -gt 0){return [int][Console]::WindowHeight}}catch{}
- try{if($Host.UI.RawUI.WindowSize.Height -gt 0){return [int]$Host.UI.RawUI.WindowSize.Height}}catch{}
- return 30
+# M365 adapters for the Windows toolkit menu engine, embedded by Sync-M365.ps1.
+$script:M365MenuRows=@()
+$script:M365MenuStates=@{}
+function Get-PcMenuHeading {
+ param([string]$Title,[string]$Version=$script:M365ToolkitVersion)
+ return "M365 TOOLKIT $script:M365ToolkitVersion | $Title | READ ONLY"
 }
-function Get-M365MenuWindowTop {try{return [int][Console]::WindowTop}catch{return 0}}
-function Get-M365RecordPageSize([int]$Height,[int]$HeaderLines,[int]$CommandLines) {
- # Reserve the record summary, both navigation rows, keyboard help, prompt,
- # and a spare line so rendering/repainting never scrolls a fitted page.
- return [math]::Max(1,[math]::Min(100,$Height-$HeaderLines-$CommandLines-6))
-}
-function Write-M365MenuRow($Row,[bool]$Selected,[int]$Width,[switch]$NoNewline) {
- $marker=if($Selected){'>'}else{' '}
- $color=if($Selected){'Cyan'}elseif($Row.Key -eq '0'){'DarkGray'}else{'White'}
- Write-Host (Format-M365MenuText ('{0} [{1}] {2}' -f $marker,$Row.Key,$Row.Label) $Width).PadRight($Width) -ForegroundColor $color -NoNewline:$NoNewline
+function Reset-M365Menu {$script:M365MenuRows=@()}
+function Format-M365MenuText([AllowNull()][string]$Text,[int]$Width=100) {Format-PcMenuText $Text $Width}
+function Get-M365MenuState([string]$Title) {
+ if(-not $script:M365MenuStates.ContainsKey($Title)){$script:M365MenuStates[$Title]=@{}}
+ return $script:M365MenuStates[$Title]
 }
 function Write-M365MenuOptions([string]$Options) {
- $width=Get-M365MenuWidth
  foreach($line in ($Options -split "`n")){
   if($line -match '^\[([^]]+)\]\s*(.*)$'){
-   $top=if(Test-M365MenuCursor){Get-M365MenuCursorTop}else{-1}
-   $row=[pscustomobject]@{Key=$Matches[1].Trim().ToUpperInvariant();Label=$Matches[2].Trim();Top=$top}
-   $script:M365MenuRows+=,$row
-   Write-M365MenuRow $row $false $width
-  } elseif([string]::IsNullOrWhiteSpace($line)){Write-Host ''}
-  else{Write-Host $line -ForegroundColor Cyan}
+   $script:M365MenuRows+=New-PcMenuItem $Matches[1].Trim().ToUpperInvariant() $Matches[2].Trim()
+  }elseif(-not [string]::IsNullOrWhiteSpace($line)){Write-Host $line -ForegroundColor Cyan}
  }
 }
-function Set-M365MenuRow($Row,[bool]$Selected,[int]$ReturnTop,[int]$Width) {
- if($Row.Top -lt 0){return}
- Set-M365MenuCursorPosition 0 ([int]$Row.Top)
- Write-M365MenuRow $Row $Selected $Width -NoNewline
- Set-M365MenuCursorPosition 0 $ReturnTop
-}
-function Write-M365MenuSelection([string]$Digits) {
- Write-Host ("`r"+(Format-M365MenuText ("Selection: "+$Digits+'_') (Get-M365MenuWidth)).PadRight((Get-M365MenuWidth))) -NoNewline -ForegroundColor Cyan
-}
 function Read-M365MenuChoice([string]$Prompt='Select',[switch]$AllowRedraw) {
- $rows=@($script:M365MenuRows)
- try {
-  if(-not $rows.Count -or -not (Test-M365MenuKeyboard)){return (Read-Host $Prompt).Trim()}
-  $width=Get-M365MenuWidth;$height=Get-M365MenuHeight;$selected=0;$digits=''
-  Write-Host (Format-M365MenuText 'Arrows + Enter | number + Enter | letter shortcut | Esc/Backspace: back' $width) -ForegroundColor DarkGray
-  $promptTop=Get-M365MenuCursorTop
-  $fits=Test-M365MenuCursor
-  $previous=-1
-  foreach($row in $rows){if($row.Top -le $previous -or $row.Top -ge $promptTop -or $row.Top -lt (Get-M365MenuWindowTop)){$fits=$false};$previous=$row.Top}
-  if(-not $fits){
-   Write-Host 'Cursor selection unavailable in this window. Enter a number/letter shortcut, or enlarge the terminal.' -ForegroundColor Yellow
-   return (Read-Host $Prompt).Trim()
-  }
-  Write-M365MenuSelection $digits
-  Set-M365MenuRow $rows[$selected] $true $promptTop $width
-  while($true){
-   $key=Read-M365MenuKey
-   if((Get-M365MenuWidth) -ne $width -or (Get-M365MenuHeight) -ne $height){
-    if($AllowRedraw){return '__REDRAW__'}
-    Write-Host 'Window resized. Enter the desired number/letter shortcut.' -ForegroundColor Yellow
-    return (Read-Host $Prompt).Trim()
-   }
-   if($key.Key -eq 'PageDown'){if(@($rows | Where-Object Key -EQ 'N').Count){return 'N'};continue}
-   if($key.Key -eq 'PageUp'){if(@($rows | Where-Object Key -EQ 'P').Count){return 'P'};continue}
-   if($key.Key -eq 'UpArrow' -or $key.Key -eq 'DownArrow' -or $key.Key -eq 'Home' -or $key.Key -eq 'End'){
-    $old=$selected
-    switch($key.Key){
-     'UpArrow' {$selected=[math]::Max(0,$selected-1)}
-     'DownArrow' {$selected=[math]::Min($rows.Count-1,$selected+1)}
-     'Home' {$selected=0}
-     'End' {$selected=$rows.Count-1}
-    }
-    if($selected -ne $old){Set-M365MenuRow $rows[$old] $false $promptTop $width;Set-M365MenuRow $rows[$selected] $true $promptTop $width}
-    continue
-   }
-   if($key.Key -eq 'Escape' -or ($key.Key -eq 'Backspace' -and -not $digits)){return '0'}
-   if($key.Key -eq 'Backspace'){$digits=$digits.Substring(0,$digits.Length-1);Write-M365MenuSelection $digits;continue}
-   if($key.Key -eq 'Enter'){
-    if($digits){$match=$rows|Where-Object Key -EQ $digits|Select-Object -First 1;if($match){return $match.Key};$digits='';Write-M365MenuSelection $digits;continue}
-    return [string]$rows[$selected].Key
-   }
-   $char=[string]$key.KeyChar
-   if($char -match '^\d$'){$digits+=$char;Write-M365MenuSelection $digits;continue}
-   if($char -match '^[A-Za-z]$'){$match=$rows|Where-Object Key -EQ $char.ToUpperInvariant()|Select-Object -First 1;if($match){return $match.Key}}
-  }
- } finally {Reset-M365Menu;Write-Host ''}
+ try{
+  if(-not $script:M365MenuRows.Count){return Read-Host $Prompt}
+  $title=[string]$script:M365MenuTitle
+  $choice=Read-PcCategoryMenu -Title $title -Items $script:M365MenuRows -State (Get-M365MenuState ('category:'+ $title))
+  if($choice -eq 'B'){return '0'}
+  return $choice
+ }finally{Reset-M365Menu}
 }
-
 function Show-M365RecordMenu {
- param(
-  [object[]]$Items,
-  [string]$Title,
-  [scriptblock]$Label,
-  [string]$Commands='[0] Back',
-  [scriptblock]$Header
- )
- $Items=@($Items);$page=0
- while($true){
-  Head $Title
-  if($Header){& $Header}
-  $headerLines=if(Test-M365MenuCursor){[math]::Max(0,(Get-M365MenuCursorTop)-(Get-M365MenuWindowTop))}else{10}
-  $commandLines=@($Commands -split "`n").Count
-  $size=Get-M365RecordPageSize (Get-M365MenuHeight) $headerLines $commandLines
-  $pages=[math]::Max(1,[math]::Ceiling($Items.Count/[double]$size))
-  if($page -ge $pages){$page=$pages-1}
-  Write-Host ("Records: {0} | Page: {1}/{2}" -f $Items.Count,($page+1),$pages) -ForegroundColor DarkGray
-  $start=$page*$size;$end=[math]::Min($Items.Count,$start+$size)
-  for($i=$start;$i -lt $end;$i++){
-   $text=& $Label $Items[$i] $i
-   Write-M365MenuOptions ('[{0}] {1}' -f ($i+1),$text)
-  }
-  if($pages -gt 1){Write-M365MenuOptions "[N] Next page`n[P] Previous page"}
-  Write-M365MenuOptions $Commands
-  $choice=(Read-M365MenuChoice -AllowRedraw).Trim().ToUpperInvariant();$number=0
-  if($choice -eq '__REDRAW__'){continue}
-  if([int]::TryParse($choice,[ref]$number) -and $number -gt $start -and $number -le $end){
-   return [pscustomobject]@{Action='Select';Item=$Items[$number-1];Index=$number-1}
-  }
-  if($number -gt 0){continue}
-  if($choice -eq 'N' -and $page+1 -lt $pages){$page++;continue}
-  if($choice -eq 'P' -and $page -gt 0){$page--;continue}
-  return [pscustomobject]@{Action=$choice;Item=$null;Index=-1}
+ param([object[]]$Items,[string]$Title,[scriptblock]$Label,[string]$Commands='[0] Back',[scriptblock]$Header)
+ $rows=@(for($i=0;$i -lt $Items.Count;$i++){
+  $text=[string](& $Label $Items[$i] $i)
+  # Include the label to avoid restoring an ordinal onto a different filtered record.
+  [pscustomobject]@{Id=([string]$i+':'+$text);Label=$text;Index=$i;Record=$Items[$i]}
+ })
+ $actions=@{}
+ foreach($line in ($Commands -split "`n")){
+  if($line -match '^\[([A-Za-z])\]\s*(.*)$'){$actions[$Matches[1].ToUpperInvariant()]=$Matches[2].Trim()}
+ }
+ $headerLines=@()
+ if($Header){
+  $buffer=[Text.StringBuilder]::new()
+  $headerLines=@(& $Header 6>&1 | ForEach-Object {
+   $null=$buffer.Append([string]$_)
+   if(-not ($_ -is [Management.Automation.InformationRecord] -and $_.MessageData.NoNewLine)){$buffer.ToString();$null=$buffer.Clear()}
+  })
+  if($buffer.Length){$headerLines+=$buffer.ToString()}
+ }
+ $result=Show-PcMenu -Title $Title -Version $script:M365ToolkitVersion -Items $rows -State (Get-M365MenuState ('records:'+ $Title)) -Commands $actions -HeaderLines $headerLines -Compact -Filterable:(-not $actions.ContainsKey('F'))
+ switch($result.Action){
+  'Select'{return [pscustomobject]@{Action='Select';Item=$result.Item.Record;Index=$result.Item.Index}}
+  'Command'{return [pscustomobject]@{Action=$result.Command;Item=$null;Index=-1}}
+  default{return [pscustomobject]@{Action='0';Item=$null;Index=-1}}
  }
 }
 # END M365 MENU ENGINE
@@ -201,7 +415,7 @@ function Write-ColorTable([object[]]$Rows,[string[]]$Columns,[int[]]$Widths) {
  }
 }
 function Wait-Key { [void](Read-Host 'Press Enter to continue') }
-function Head([string]$title) { Reset-M365Menu; Clear-Host; Write-Host ('=' * 54) -ForegroundColor Cyan; Write-Host " M365 TOOLKIT $script:M365ToolkitVersion | $title" -ForegroundColor Cyan; Write-Host ('=' * 54) -ForegroundColor Cyan; Write-Host ' READ ONLY' -ForegroundColor Yellow; Write-Host '' }
+function Head([string]$title) { $script:M365MenuTitle=$title; Reset-M365Menu; Clear-Host; Write-Host ('=' * 54) -ForegroundColor Cyan; Write-Host " M365 TOOLKIT $script:M365ToolkitVersion | $title" -ForegroundColor Cyan; Write-Host ('=' * 54) -ForegroundColor Cyan; Write-Host ' READ ONLY' -ForegroundColor Yellow; Write-Host '' }
 function Need([string]$module) {
  if (-not (Get-Module -ListAvailable -Name $module)) {
   throw "Missing $module. Run: Install-Module -Name $module -Scope CurrentUser"
