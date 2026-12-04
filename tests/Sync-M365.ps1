@@ -24,7 +24,8 @@ $menuEnd='# END M365 MENU ENGINE'
 $startIndex=$toolkitSource.IndexOf($menuStart)
 $endIndex=$toolkitSource.IndexOf($menuEnd)
 if($startIndex -lt 0 -or $endIndex -le $startIndex){throw 'M365 menu engine markers are missing.'}
-$menuSource=[IO.File]::ReadAllText($menuEngine).TrimEnd()
+$sharedMenu=Join-Path $PSScriptRoot '../win/modules/Menu-Engine.ps1'
+$menuSource=[IO.File]::ReadAllText($sharedMenu).TrimEnd()+"`r`n"+[IO.File]::ReadAllText($menuEngine).TrimEnd()
 $toolkitSource=$toolkitSource.Substring(0,$startIndex)+$menuStart+"`r`n"+$menuSource+"`r`n"+$toolkitSource.Substring($endIndex)
 [IO.File]::WriteAllText($toolkit,$toolkitSource,[Text.UTF8Encoding]::new($false))
 

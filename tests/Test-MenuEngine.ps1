@@ -109,6 +109,8 @@ $quitRaised=$false
 try{$null=Read-PcMenuInput $true}catch [OperationCanceledException]{$quitRaised=$_.Exception.Message -eq 'Windows Toolkit quit requested.'}
 Assert $quitRaised 'Ctrl+C quits immediately when the console supplies it as a key event'
 
+# Keep this cursor-repaint fixture independent of the test host viewport (CI may report height 0).
+function Get-PcMenuPageSize {param($WindowHeight,$DetailLines,$Maximum) return 10}
 $script:IncrementalAnswers=New-Object 'Collections.Generic.Queue[string]'
 foreach($answer in @('Down','Up','B')){$script:IncrementalAnswers.Enqueue($answer)}
 $script:IncrementalClears=0;$script:IncrementalMoves=0

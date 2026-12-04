@@ -1,4 +1,4 @@
-# M365 Toolkit v0.5.0
+# M365 Toolkit v0.6.0
 
 Read-only Microsoft 365 investigation toolkit, based on the supplied v0.3.4.
 
@@ -71,3 +71,9 @@ Requires the existing ExchangeOnlineManagement connection and appropriate Get-Ma
 `VERSION` is now the source of truth for the toolkit banner, launcher download message, versioned cache/report directory and this release heading. Run `../tests/Sync-M365.ps1` after editing it. The previous `0.4.0` label remained hardcoded through several feature additions; it was not evidence that an older feature set was loaded. Existing reports in the old cache directory remain in place.
 
 Record browsers now budget for the rendered header, action shortcuts, navigation and prompt before choosing page size. Row highlight updates avoid newline scrolling, and resizing requests a fresh record layout. If a terminal is too small or cursor coordinates cannot be trusted, typed number/letter selection is used instead. Only records on the displayed page can be selected.
+
+## v0.6.0 — shared Windows menu engine
+
+M365 now embeds `win/modules/Menu-Engine.ps1`, with M365-specific adapters in `Menu-Engine.ps1`. Categories remember the last selected action. Report lists remember selection, support arrows, Home/End, Page Up/Down and N/P, and offer F filtering when the report has no custom F command. Existing letter shortcuts, report export/refresh commands and plain-console input remain available. Headers continue to identify M365 and READ ONLY.
+
+Run `../tests/Sync-M365.ps1` after editing either menu source; changes to the shared engine also require `../tests/Sync-MenuEngine.ps1` to rebuild Windows.

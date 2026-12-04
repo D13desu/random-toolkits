@@ -3032,7 +3032,7 @@ function Read-PcMenuInput([bool]$Keyboard) {
             $value=ConvertFrom-PcMenuKey $key
             if($value -match '^\d$'){if($digits.Length -lt 9){$digits+=$value};Write-PcMenuSelection $digits;continue}
             if($value -eq 'Select' -and $digits.Length){return $digits}
-            if($value -in @('Up','Down','Select','Back','Previous','Next','First','Last','f','r','b','n','p','a','c','l','e','d','m','x','s','t')){return $value}
+            if($value -match '^[A-Za-z]$' -or $value -in @('Up','Down','Select','Back','Previous','Next','First','Last','f','r','b','n','p','a','c','l','e','d','m','x','s','t')){return $value}
         }
     } finally {Write-Host ''}
 }
@@ -3052,7 +3052,7 @@ function Get-PcMenuHeading {
     return "WINDOWS TOOLKIT $Version | $Title"
 }
 function Get-PcMenuPageSize {
-    param([int]$WindowHeight,[ValidateRange(1,3)][int]$DetailLines=1,[ValidateRange(1,100)][int]$Maximum=100)
+    param([int]$WindowHeight,[ValidateRange(0,3)][int]$DetailLines=1,[ValidateRange(1,100)][int]$Maximum=100)
     # Header, filter, page/status lines, controls and selection prompt use about six rows.
     # Keep three additional rows for wrapping and terminal variance without wasting a third of the viewport.
     $reservedRows=9
@@ -3117,6 +3117,7 @@ function Show-PcMenu {
         [object[]]$Items=@(),
         [string]$Version=$script:PcToolkitVersion,
         [string]$Description='',
+        [string[]]$HeaderLines=@(),
         [hashtable]$State=@{},
         [switch]$Filterable,
         [switch]$Refreshable,
@@ -3140,7 +3141,7 @@ function Show-PcMenu {
         if($key -notmatch '^(?:[1-9][0-9]*|[ACLED])$' -or $keys.ContainsKey($key)){throw "Invalid or duplicate menu key: $key"}
         $keys[$key]=[string]$item.Id;$displayKeys[[string]$item.Id]=$key
     }
-    foreach($key in $Commands.Keys){if($key -notmatch '^[ACDEFLMSTX]$' -or $keys.ContainsKey($key) -or ($key -eq 'F' -and $Filterable)){throw "Invalid or conflicting menu command: $key"}}
+    foreach($key in $Commands.Keys){if($key -notmatch '^[ACDEFGHIJKLMOQRSTUVWXYZ]$' -or $keys.ContainsKey($key) -or ($key -eq 'F' -and $Filterable)){throw "Invalid or conflicting menu command: $key"}}
     if(-not $State.ContainsKey('Filter')){$State.Filter=''}
     if(-not $State.ContainsKey('SelectedId')){$State.SelectedId=''}
     $keyboard=(-not $Plain -and (Test-PcMenuKeyboard));$notice=''
@@ -3151,13 +3152,14 @@ function Show-PcMenu {
         if($rows.Count){$State.SelectedId=[string]$rows[$selected].Id}
         $size=$PageSize;$width=100;$cursorControl=$false;$menuDetailLines=if($Compact){0}else{$DetailLines}
         if($keyboard){
-            try{$size=Get-PcMenuPageSize $Host.UI.RawUI.WindowSize.Height $menuDetailLines $PageSize;$width=[math]::Max(20,$Host.UI.RawUI.WindowSize.Width-1)}catch{}
+            try{$size=Get-PcMenuPageSize $Host.UI.RawUI.WindowSize.Height $menuDetailLines $PageSize;$width=[math]::Max(20,$Host.UI.RawUI.WindowSize.Width-1);$size=[math]::Max(1,$size-$HeaderLines.Count-$Commands.Count)}catch{}
             $cursorControl=Test-PcMenuCursorControl
             Clear-Host
         }
         $page=[int][math]::Floor($selected/[double]$size)
         Write-Host (Format-PcMenuText (Get-PcMenuHeading $Title $Version) $width) -ForegroundColor Cyan
         if($Description){Write-Host (Format-PcMenuText $Description $width)}
+        foreach($line in $HeaderLines){Write-Host (Format-PcMenuText $line $width)}
         if($Filterable){Write-Host (Format-PcMenuText ('Filter: '+$State.Filter) $width)}
         if(-not $rows.Count){Write-Host $EmptyMessage}
         $rowTops=@{};$rowHeights=@{}
@@ -3171,7 +3173,7 @@ function Show-PcMenu {
         if($Filterable){$footer+=' | F: filter'}
         if($Refreshable){$footer+=' | R: refresh'}
         Write-Host $footer
-        if($Commands.Count){Write-Host (($Commands.Keys | Sort-Object | ForEach-Object {$_+': '+$Commands[$_]}) -join ' | ')}
+        foreach($commandKey in ($Commands.Keys | Sort-Object)){Write-Host (Format-PcMenuText ($commandKey+': '+$Commands[$commandKey]) $width)}
         if($notice){Write-Warning $notice;$notice=''}
         while($true){
             $promptTop=if($cursorControl){Get-PcMenuCursorTop}else{-1}
@@ -3211,7 +3213,7 @@ function Show-PcMenu {
             $newPage=if($rows.Count){[int][math]::Floor($selected/[double]$size)}else{0}
             $layoutMatches=$false
             if($cursorControl -and -not $ExpandedPreview -and $navigated -and $newPage -eq $page){
-                try{$layoutMatches=([math]::Max(20,$Host.UI.RawUI.WindowSize.Width-1) -eq $width -and (Get-PcMenuPageSize $Host.UI.RawUI.WindowSize.Height $menuDetailLines $PageSize) -eq $size)}catch{}
+                try{$layoutMatches=([math]::Max(20,$Host.UI.RawUI.WindowSize.Width-1) -eq $width -and ([math]::Max(1,(Get-PcMenuPageSize $Host.UI.RawUI.WindowSize.Height $menuDetailLines $PageSize)-$HeaderLines.Count-$Commands.Count)) -eq $size)}catch{}
             }
             if($layoutMatches){
                 try{
