@@ -1,4 +1,4 @@
-# M365 Toolkit v0.6.0
+# M365 Toolkit v0.6.1
 
 Read-only Microsoft 365 investigation toolkit, based on the supplied v0.3.4.
 
@@ -77,3 +77,7 @@ Record browsers now budget for the rendered header, action shortcuts, navigation
 M365 now embeds `win/modules/Menu-Engine.ps1`, with M365-specific adapters in `Menu-Engine.ps1`. Categories remember the last selected action. Report lists remember selection, support arrows, Home/End, Page Up/Down and N/P, and offer F filtering when the report has no custom F command. Existing letter shortcuts, report export/refresh commands and plain-console input remain available. Headers continue to identify M365 and READ ONLY.
 
 Run `../tests/Sync-M365.ps1` after editing either menu source; changes to the shared engine also require `../tests/Sync-MenuEngine.ps1` to rebuild Windows.
+
+## v0.6.1 — category menu repainting
+
+Arrow and Home/End navigation now updates only the changed category rows in both toolkits. The shared engine redraws the frame after terminal resizing or when cursor positioning is unavailable. Existing keyboard shortcuts and selection memory remain available.

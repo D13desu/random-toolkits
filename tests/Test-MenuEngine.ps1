@@ -128,3 +128,48 @@ Assert ($script:IncrementalClears -eq 1 -and $script:IncrementalMoves -gt 0) 'Sa
 $script:IncrementalClears=0
 Clear-PcMenuScreen
 Assert ($script:IncrementalClears -eq 1) 'Interactive result transitions use the shared screen-clear helper'
+
+# Category navigation must update two rows without scrolling or clearing the frame.
+$script:CategoryCursor=0;$script:CategoryClears=0;$script:CategoryReads=0
+$script:CategoryResize=$false;$script:CategoryFailure=$false
+$script:CategoryWrites=[Collections.Generic.List[object]]::new()
+function Get-PcCategoryLayout {
+ [pscustomobject]@{Width=80;Height=$(if($script:CategoryResize -and $script:CategoryReads -ge 1){35}else{40});Top=0}
+}
+function Write-Host {
+ param($Object,$ForegroundColor,[switch]$NoNewline)
+ $script:CategoryWrites.Add([pscustomobject]@{Text=[string]$Object;Top=$script:CategoryCursor;NoNewline=[bool]$NoNewline})
+ if(-not $NoNewline){$script:CategoryCursor++}
+}
+function Clear-Host {$script:CategoryClears++;$script:CategoryCursor=0}
+function Get-PcMenuCursorTop {$script:CategoryCursor}
+function Set-PcMenuCursorPosition {
+ param($Left,$Top)
+ if($script:CategoryFailure){throw 'Cursor unavailable'}
+ $script:CategoryCursor=[int]$Top
+}
+function Read-PcMenuInput {
+ param($Keyboard)
+ $script:CategoryReads++
+ if(-not $script:IncrementalAnswers.Count){throw 'Unexpected category input'}
+ # The real input reader prints a prompt and a final newline.
+ $script:CategoryCursor++
+ $script:IncrementalAnswers.Dequeue()
+}
+$categoryItems=@(New-PcMenuItem '1' 'One';New-PcMenuItem '2' 'Two';New-PcMenuItem '3' 'Three')
+foreach($answer in @('Down','Last','Up','Select')){$script:IncrementalAnswers.Enqueue($answer)}
+$categoryState=@{}
+$choice=Read-PcCategoryMenu -Title Test -Items $categoryItems -State $categoryState
+Assert ($choice -eq '2' -and $categoryState.SelectedId -eq '2') 'Category arrows and End preserve selected action'
+Assert ($script:CategoryClears -eq 1) 'Category arrows paint one frame without repeated clears'
+$repaints=@($script:CategoryWrites | Where-Object {$_.NoNewline -and $_.Text -match '\[\d\]'})
+Assert ($repaints.Count -eq 6) 'Each category movement repaints only the old and new selected rows'
+Assert (@($repaints | Where-Object {$_.Top -ge 5}).Count -eq 0) 'Repaints remain on the recorded category rows'
+$script:CategoryResize=$true;$script:CategoryReads=0;$script:CategoryClears=0
+foreach($answer in @('Down','Down','Select')){$script:IncrementalAnswers.Enqueue($answer)}
+$choice=Read-PcCategoryMenu -Title Resize -Items $categoryItems -State @{}
+Assert ($choice -eq '2' -and $script:CategoryClears -eq 2) 'Resize redraws the frame and discards the key read against stale coordinates'
+$script:CategoryResize=$false;$script:CategoryFailure=$true;$script:CategoryClears=0
+foreach($answer in @('Down','Select')){$script:IncrementalAnswers.Enqueue($answer)}
+$choice=Read-PcCategoryMenu -Title Fallback -Items $categoryItems -State @{}
+Assert ($choice -eq '2' -and $script:CategoryClears -eq 2) 'Cursor failure falls back to full rendering without losing the choice'
