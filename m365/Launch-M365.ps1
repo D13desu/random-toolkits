@@ -1,22 +1,23 @@
 # Random Toolkits | M365 launcher 1.0.0
 # Safe to invoke from a local file or through Invoke-RestMethod | Invoke-Expression.
 & {
+    $toolkitVersion = '0.5.0'
     $ErrorActionPreference = 'Stop'
     if ($PSVersionTable.PSVersion -lt [version]'7.4') {
         throw 'PowerShell 7.4+ is required. Open pwsh and run the launcher again.'
     }
 
-    $expectedHash = '588C2798A4CE99101F9E7B6A289C1D120B87B970D27307123E93F2BB9DF63CBF'
+    $expectedHash = '673AE4AD3D6C3BDA1348C574653E4669F1EFEB1C46CD57E83FCBEE377F09E76B'
     $uri = 'https://tools.d0xd.com/m365/M365-Toolkit.ps1'
     $dataRoot = [Environment]::GetFolderPath('LocalApplicationData')
     if (-not $dataRoot) { $dataRoot = Join-Path $HOME '.local/share' }
-    $directory = Join-Path $dataRoot 'Random-Toolkits/m365/0.4.0'
+    $directory = Join-Path $dataRoot ('Random-Toolkits/m365/'+$toolkitVersion)
     $null = New-Item -ItemType Directory -Path $directory -Force
     $scriptPath = Join-Path $directory 'M365-Toolkit.ps1'
     $downloadPath = Join-Path $directory ('.download-' + [guid]::NewGuid().ToString('N') + '.ps1')
 
     try {
-        Write-Host 'Downloading M365 Toolkit v0.4.0 from D13desu/random-toolkits...'
+        Write-Host "Downloading M365 Toolkit v$toolkitVersion from D13desu/random-toolkits..."
         Invoke-WebRequest -Uri $uri -OutFile $downloadPath -TimeoutSec 60
         if ((Get-FileHash -LiteralPath $downloadPath -Algorithm SHA256).Hash -ne $expectedHash) {
             throw 'Toolkit checksum mismatch. The downloaded script will not be executed.'

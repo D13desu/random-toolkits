@@ -1,4 +1,4 @@
-# M365 Toolkit v0.4.0
+# M365 Toolkit v0.5.0
 
 Read-only Microsoft 365 investigation toolkit, based on the supplied v0.3.4.
 
@@ -65,3 +65,9 @@ Choose whether to inspect inbox rules as well. This requires one `Get-InboxRule 
 Use **F** to filter by a literal mailbox/address/display name, **A** to toggle all mailboxes/configured forwarding, **E** to export the complete overview plus separate rule-action CSVs, **J** for the full JSON evidence and **R** to refresh. Exports cover the complete collected report, not just the current filter. They contain sensitive addresses and rule descriptions; protect the existing `reports/` directory. No message bodies are read and no Exchange settings are changed.
 
 Requires the existing ExchangeOnlineManagement connection and appropriate Get-Mailbox/Get-Recipient/Get-InboxRule permissions. Results are limited to that account's RBAC visibility; this is not guaranteed tenant-global access. Mail contacts, mail users, distribution-group routing, transport/mail-flow rules and outbound forwarding policies are outside this report. Configuration does not prove successful delivery; a blocked external forward, forwarding chain or other policy may change actual behavior. A mailbox-enumeration error aborts collection; a failed refresh exits rather than presenting old data as current. Physical tenant validation is still required; automated tests mock Exchange calls.
+
+## v0.5.0 — menu layout and release version
+
+`VERSION` is now the source of truth for the toolkit banner, launcher download message, versioned cache/report directory and this release heading. Run `../tests/Sync-M365.ps1` after editing it. The previous `0.4.0` label remained hardcoded through several feature additions; it was not evidence that an older feature set was loaded. Existing reports in the old cache directory remain in place.
+
+Record browsers now budget for the rendered header, action shortcuts, navigation and prompt before choosing page size. Row highlight updates avoid newline scrolling, and resizing requests a fresh record layout. If a terminal is too small or cursor coordinates cannot be trusted, typed number/letter selection is used instead. Only records on the displayed page can be selected.

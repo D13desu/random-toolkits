@@ -497,3 +497,7 @@ Make those as separate, tested changes. The present architecture works without t
 ## Driver update visibility
 
 Maintain `win/modules/Driver-Updates.ps1`; `tests/Sync-DriverUpdates.ps1` embeds it in the `DRIVER UPDATE VISIBILITY` block before copying the Windows endpoint. `tests/Sync-WindowsToolkit.ps1` invokes that assembler, and `tests/Test-DriverUpdates.ps1` is classified as a mocked Safe Windows test. WUA objects stay local to each scan/action and are released; menus retain metadata only. The only state write is one revalidated driver's `IsHidden` property, followed by a fresh search for the exact identity/revision. No update-source or managed-policy overrides are used.
+
+## M365 release version and terminal layouts
+
+`m365/VERSION` supplies the semantic release version. `tests/Sync-M365.ps1` synchronizes the toolkit declaration/comment, launcher version, README heading, embedded menu engine, SHA-256 and published launcher. The runtime banner/cache path reference those declarations rather than separate literals. Record page size reserves measured header rows plus command/navigation/input space; incremental repaint uses no-newline writes. Tests simulate terminal height/cursor movement, a long forwarding-report footer, pagination and resize.
