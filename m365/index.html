@@ -6,7 +6,7 @@
         throw 'PowerShell 7.4+ is required. Open pwsh and run the launcher again.'
     }
 
-    $expectedHash = 'A6157ECB17E75D7D71DC6ED2F34A065A4F78D8A2BF4C747D7C7B1517ADF30A02'
+    $expectedHash = '588C2798A4CE99101F9E7B6A289C1D120B87B970D27307123E93F2BB9DF63CBF'
     $uri = 'https://tools.d0xd.com/m365/M365-Toolkit.ps1'
     $dataRoot = [Environment]::GetFolderPath('LocalApplicationData')
     if (-not $dataRoot) { $dataRoot = Join-Path $HOME '.local/share' }
