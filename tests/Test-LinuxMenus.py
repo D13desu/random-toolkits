@@ -88,7 +88,7 @@ print('PASS: Resize abandons stale cursor coordinates and accepts typed selectio
 
 # This is the actual executable script on stdin, as used by curl | bash.
 output = run(TOOLKIT.read_text(), [(b'Select: ', b'q')])
-assert b'LINUX TOOLKIT 0.7.0' in output, output
+assert ('LINUX TOOLKIT ' + (ROOT / 'lin/VERSION').read_text().strip()).encode() in output, output
 print('PASS: Full toolkit runs from a pipe and reads quit from /dev/tty')
 
 for options in [dict(rows=8), dict(columns=30), dict(terminal_type='dumb')]:
@@ -96,3 +96,14 @@ for options in [dict(rows=8), dict(columns=30), dict(terminal_type='dumb')]:
     assert b'RESULT:12' in output, output
     assert b'\x1b' not in output, output
 print('PASS: Small and dumb terminals retain typed selection without cursor escape sequences')
+
+# Verify physical cursor destinations, not only returned choices and repaint counts.
+output = run(fixture + 'show_menu\n', [(b'Select: ', b'\x1b[B\x1b[B\n')])
+assert b'RESULT:B' in output, output
+# xterm terminfo: sc=ESC7, rc=ESC8, cuu1=ESC[A. Repaint starts from the prompt;
+# three menu rows plus the help line place rows 0,1,2 at distances 4,3,2.
+segments = output.split(b'\x1b7')[1:]
+assert len(segments) == 4, output
+up_counts = [segment.split(b'\x1b8', 1)[0].count(b'\x1b[A') for segment in segments]
+assert up_counts == [4, 3, 3, 2], up_counts
+print('PASS: Two Down presses repaint rows 0/1 then 1/2 at distinct physical cursor positions')

@@ -1,5 +1,10 @@
 # Linux Toolkit changes
 
+## 0.7.1
+
+- Fix arrow navigation overwriting the first menu row: calculate cursor distance after assigning the target row index.
+- Verify physical cursor movement for two successive Down presses in the pseudo-terminal tests.
+
 ## 0.7.0
 
 - Add Bash arrow-key selection and row-only repainting to the main menu and all submenus, including Synology.

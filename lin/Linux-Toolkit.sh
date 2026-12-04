@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Random Toolkits | Linux Toolkit 0.7.0
+# Random Toolkits | Linux Toolkit 0.7.1
 # Generated from lin/modules/*.sh by tests/Sync-LinuxToolkit.ps1.
 set -o pipefail
-LIN_TOOLKIT_VERSION='0.7.0'
+LIN_TOOLKIT_VERSION='0.7.1'
 
 # BEGIN MENUENGINE
 # Bash menu input uses the controlling terminal, never the curl | bash script stream.
@@ -48,7 +48,9 @@ lin_menu_register() {
 }
 
 lin_menu_repaint() {
-    local index=$1 selected=$2 distance=$(( ${#LIN_MENU_KEYS[@]}-index+1 ))
+    local index=$1 selected=$2 distance
+    # Bash expands every assignment in one local command before assigning index.
+    distance=$(( ${#LIN_MENU_KEYS[@]}-index+1 ))
     printf '%s\r' "$LIN_MENU_SAVE"
     while (( distance > 0 )); do printf '%s' "$LIN_MENU_UP"; distance=$((distance-1)); done
     printf '%s' "$LIN_MENU_ERASE"
