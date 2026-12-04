@@ -783,6 +783,127 @@ function Rules {
   }
  }
 }
+function Resolve-TenantForwardingTarget($Target,[hashtable]$Cache) {
+ $raw=[string]$Target
+ if($Target -and $Target.PSObject.Properties['PrimarySmtpAddress'] -and $Target.PrimarySmtpAddress){$candidate=[string]$Target.PrimarySmtpAddress}
+ elseif($Target -and $Target.PSObject.Properties['Address'] -and $Target.Address){$candidate=[string]$Target.Address}
+ else{$candidate=$raw}
+ $candidate=$candidate -replace '^(?i)smtp:',''
+ if($candidate -match '(?i)\[SMTP:([^\]]+)\]'){$candidate=$Matches[1]}
+ try{$address=[Net.Mail.MailAddress]::new($candidate);if($address.Address -ceq $candidate){return [pscustomobject]@{RawTarget=$raw;SmtpAddress=$candidate;Status='SMTP address supplied (delivery not verified)';Error=''}}}catch{}
+ if($Cache.ContainsKey($raw)){return $Cache[$raw]}
+ try{
+  $recipient=Get-Recipient -Identity $raw -ErrorAction Stop
+  if(-not $recipient.PrimarySmtpAddress){throw 'Recipient has no primary SMTP address.'}
+  $result=[pscustomobject]@{RawTarget=$raw;SmtpAddress=[string]$recipient.PrimarySmtpAddress;Status='Resolved recipient';Error=''}
+ }catch{$result=[pscustomobject]@{RawTarget=$raw;SmtpAddress='';Status='Unresolved';Error=$_.Exception.Message}}
+ $Cache[$raw]=$result
+ return $result
+}
+function Get-TenantForwardingReport([switch]$IncludeInboxRules) {
+ EXO-Ready
+ $started=[datetime]::UtcNow.ToString('o')
+ # Fail the entire enumeration on a terminating or nonterminating query error.
+ # Never report a partially buffered Get-Mailbox pipeline as a complete tenant.
+ $mailboxes=@(Get-Mailbox -ResultSize Unlimited -ErrorAction Stop)
+ $rows=[Collections.Generic.List[object]]::new();$rules=[Collections.Generic.List[object]]::new();$cache=@{}
+ $index=0
+ foreach($mailbox in $mailboxes){
+  $index++
+  Write-Progress -Activity 'Collecting tenant forwarding' -Status "$index / $($mailboxes.Count): $($mailbox.PrimarySmtpAddress)" -PercentComplete ([int](100*$index/[math]::Max(1,$mailboxes.Count)))
+  $primary=[string]$mailbox.PrimarySmtpAddress;$identity=[string]$mailbox.Identity
+  $aliases=@($mailbox.EmailAddresses | ForEach-Object {if([string]$_ -match '^(?i)smtp:(.+)$'){$Matches[1]}})
+  $internal=[string]$mailbox.ForwardingAddress;$smtp=[string]$mailbox.ForwardingSmtpAddress
+  $destination=$null;$mailboxStatus='No mailbox forwarding configured';$errors=[Collections.Generic.List[string]]::new()
+  $properties=@($mailbox.PSObject.Properties.Name)
+  if('ForwardingAddress' -notin $properties -or 'ForwardingSmtpAddress' -notin $properties){$mailboxStatus='Unknown: forwarding properties missing';$errors.Add($mailboxStatus)}
+  elseif($internal -or $smtp){
+   $mailboxStatus='Mailbox forwarding configured'
+   # Exchange uses ForwardingAddress when both properties are configured.
+   $chosen=if($internal){$mailbox.ForwardingAddress}else{$mailbox.ForwardingSmtpAddress}
+   $destination=Resolve-TenantForwardingTarget $chosen $cache
+   if($destination.Error){$errors.Add('Destination: '+$destination.Error)}
+  }
+  $ruleStatus='Not checked';$mailboxRules=[Collections.Generic.List[object]]::new()
+  if($IncludeInboxRules){
+   if(-not $identity){$ruleStatus='Failed: mailbox identity missing';$errors.Add($ruleStatus)}
+   else{
+    try{
+     $inbox=@(Get-InboxRule -Mailbox $identity -IncludeHidden -ErrorAction Stop)
+     foreach($rule in $inbox){
+      foreach($action in @('ForwardTo','RedirectTo','ForwardAsAttachmentTo')){
+       if(-not $rule.$action){continue}
+       $targets=@(foreach($target in @($rule.$action)){Resolve-TenantForwardingTarget $target $cache})
+       $record=[pscustomobject]@{Mailbox=$primary;RuleName=[string]$rule.Name;Enabled=$rule.Enabled;Priority=$rule.Priority;Action=$action;Targets=$targets;Description=[string]$rule.Description;StopProcessingRules=$rule.StopProcessingRules;IsValid=$rule.IsValid;Conditions='Rule conditions, exceptions and priority are not evaluated. This does not establish that all messages are redirected.'}
+       $mailboxRules.Add($record)
+       foreach($target in $targets){if($target.Error){$errors.Add('Rule target: '+$target.Error)}}
+      }
+     }
+     $ruleStatus='Checked (including hidden rules)'
+     foreach($record in $mailboxRules){$rules.Add($record)}
+    }catch{
+     # Discard partial rule results for this mailbox if collection fails.
+     $mailboxRules.Clear();$ruleStatus='Failed';$errors.Add('Inbox rules: '+$_.Exception.Message)
+    }
+   }
+  }
+  $keepCopy=if('DeliverToMailboxAndForward' -in $properties -and $null -ne $mailbox.DeliverToMailboxAndForward){[string][bool]$mailbox.DeliverToMailboxAndForward}else{'Unknown'}
+  $active=@($mailboxRules | Where-Object {$_.Enabled -eq $true -and $_.IsValid -ne $false})
+  $summary=$mailboxStatus
+  if($destination){$label=if($destination.SmtpAddress){$destination.SmtpAddress}else{$destination.RawTarget+' (unresolved)'};$summary="$primary -> $label | Keep local copy: $keepCopy"}
+  if($active.Count){
+   $ruleLabels=@(foreach($action in $active){foreach($target in $action.Targets){$address=if($target.SmtpAddress){$target.SmtpAddress}else{$target.RawTarget+' (unresolved)'};$action.Action+' -> '+$address}})
+   $summary+=' | Enabled rule actions (may be conditional): '+($ruleLabels -join '; ')
+  }
+  $rows.Add([pscustomobject]@{Id=('mailbox-'+$index);Mailbox=$primary;DisplayName=[string]$mailbox.DisplayName;MailboxType=[string]$mailbox.RecipientTypeDetails;Aliases=$aliases;MailboxForwardingStatus=$mailboxStatus;Destination=$destination;RawForwardingAddress=$internal;RawForwardingSmtpAddress=$smtp;KeepLocalCopy=$keepCopy;InboxRuleStatus=$ruleStatus;ForwardingRules=$mailboxRules.ToArray();EnabledRuleActions=$active.Count;Summary=$summary;Errors=$errors.ToArray()})
+ }
+ Write-Progress -Activity 'Collecting tenant forwarding' -Completed
+ [pscustomobject]@{StartedAtUtc=$started;CompletedAtUtc=[datetime]::UtcNow.ToString('o');IncludeInboxRules=[bool]$IncludeInboxRules;Rows=$rows.ToArray();RuleActions=$rules.ToArray();Scope='Mailboxes visible to the connected Exchange Online account and RBAC scope (including shared/resource mailboxes returned by Get-Mailbox). Aliases use their mailbox forwarding settings; mail contacts, distribution groups and transport rules are not audited. This reports configuration, not actual delivery or all-message rule execution.'}
+}
+function Convert-TenantForwardingCsv($Report) {
+ foreach($row in $Report.Rows){
+  [pscustomobject]@{Mailbox=$row.Mailbox;DisplayName=$row.DisplayName;MailboxType=$row.MailboxType;Aliases=($row.Aliases -join '; ');MailboxForwardingStatus=$row.MailboxForwardingStatus;Destination=$row.Destination.SmtpAddress;RawDestination=$row.Destination.RawTarget;DestinationResolution=$row.Destination.Status;RawForwardingAddress=$row.RawForwardingAddress;RawForwardingSmtpAddress=$row.RawForwardingSmtpAddress;KeepLocalCopy=$row.KeepLocalCopy;InboxRuleStatus=$row.InboxRuleStatus;EnabledRuleActions=$row.EnabledRuleActions;RuleForwarding=(@($row.ForwardingRules | ForEach-Object {$_.RuleName+' [Enabled='+$_.Enabled+'] '+$_.Action+' -> '+(@($_.Targets | ForEach-Object {if($_.SmtpAddress){$_.SmtpAddress}else{$_.RawTarget+' (unresolved)'}}) -join ', ')}) -join '; ');Errors=($row.Errors -join '; ');CollectedAtUtc=$Report.CompletedAtUtc}
+ }
+}
+function Show-TenantForwardingReport {
+ $choice=(Read-Host 'Include inbox-rule forwarding for every mailbox? This can take time and may require additional permissions. [y/N]').Trim()
+ $includeRules=$choice -match '^(?i:y|yes)$'
+ $report=Get-TenantForwardingReport -IncludeInboxRules:$includeRules
+ $filter='';$forwardOnly=$false
+ while($true){
+  $visible=@($report.Rows | Where-Object {(-not $forwardOnly -or $_.Destination -or $_.ForwardingRules.Count) -and (-not $filter -or ($_.Mailbox+' '+$_.DisplayName+' '+($_.Aliases -join ' ')+' '+$_.Summary).IndexOf($filter,[StringComparison]::OrdinalIgnoreCase) -ge 0)})
+  $result=Show-M365RecordMenu $visible 'Tenant-wide mailbox forwarding' {param($row,$index) "$($row.Mailbox) | $($row.Summary) | Rules: $($row.InboxRuleStatus)"} -Commands "[F] Filter mailbox/address`n[A] Toggle all / configured forwarding only`n[E] Export overview and rule actions CSV`n[J] Export full report JSON`n[R] Refresh`n[0] Back" -Header {
+   Write-Host ("Mailboxes: {0} | Rule checks: {1} | Filter: {2}" -f $report.Rows.Count,$report.IncludeInboxRules,$filter)
+   Write-Host 'Configured forwarding only. Rule conditions, mail-flow rules and outbound policies may change actual delivery.' -ForegroundColor Yellow
+  }
+  switch($result.Action){
+   '0'{return}
+   'Select'{
+    Head 'Mailbox forwarding details'
+    $result.Item | Select-Object Mailbox,DisplayName,MailboxType,Aliases,MailboxForwardingStatus,RawForwardingAddress,RawForwardingSmtpAddress,KeepLocalCopy,InboxRuleStatus,Errors | Format-List | Out-Host
+    if($result.Item.Destination){$result.Item.Destination | Format-List | Out-Host}
+    Write-Host 'When both mailbox properties are set, ForwardingAddress takes precedence. KeepLocalCopy applies to mailbox forwarding only.'
+    foreach($rule in $result.Item.ForwardingRules){$rule | Select-Object Mailbox,RuleName,Enabled,IsValid,Priority,Action,Description,StopProcessingRules,Conditions | Format-List | Out-Host;$rule.Targets | Format-List | Out-Host}
+    Write-Host $report.Scope -ForegroundColor DarkGray
+    Wait-Key
+   }
+   'F'{$filter=(Read-Host 'Literal mailbox, alias, display name or forwarding destination filter (Enter clears)').Trim()}
+   'A'{$forwardOnly=-not $forwardOnly}
+   'E'{
+    Save-MailCsv @(Convert-TenantForwardingCsv $report) 'tenant-mailbox-forwarding'
+    if($report.RuleActions.Count){
+     $flat=@($report.RuleActions | ForEach-Object {[pscustomobject]@{Mailbox=$_.Mailbox;RuleName=$_.RuleName;Enabled=$_.Enabled;IsValid=$_.IsValid;Priority=$_.Priority;Action=$_.Action;Targets=(@($_.Targets | ForEach-Object {if($_.SmtpAddress){$_.SmtpAddress}else{$_.RawTarget+' (unresolved)'}}) -join '; ');Description=$_.Description;Conditions=$_.Conditions}})
+     Save-MailCsv $flat 'tenant-forwarding-rule-actions'
+    }
+    Wait-Key
+   }
+   'J'{Save-Evidence $report 'tenant-forwarding-report';Wait-Key}
+   'R'{try{$report=Get-TenantForwardingReport -IncludeInboxRules:$includeRules}catch{Write-Warning ('Refresh failed; exiting instead of displaying stale results: '+$_.Exception.Message);Wait-Key;return}}
+   default{return}
+  }
+ }
+}
+
 function Permissions {
  EXO-Ready
  $u=Ask-UPN
@@ -1455,4 +1576,4 @@ function Show-M365HealthDashboard {
  }
 }
 
-while($true){Head 'Main menu'; Show-ConnectionSummary; Write-Menu "[1] List all tenant users`n[2] User overview`n[3] Full user investigation`n[4] Mailbox configuration`n[5] Forwarding and inbox rules`n[6] Sign-in activity`n[7] Mailbox permissions`n[8] Conditional Access policies`n`n[H] Microsoft 365 tenant health dashboard`n[G] Microsoft 365 global/public status (no sign-in)`n[M] Mail flow`n[Q] Security and quarantine`n[I] Tenant-wide IP investigation`n[R] Risky users / unusual travel`n[C] Connection management`n`n[0] Exit"; $choice=(Read-M365MenuChoice).Trim().ToUpperInvariant(); if($choice -eq '0'){break}; try { switch($choice){ '1'{Tenant-Users} '2'{User-Overview} '3'{Full-UserInvestigation} '4'{Mailbox} '5'{Rules} '6'{Signins} '7'{Permissions} '8'{ConditionalAccess-Policies} 'I'{Investigate-IP} 'R'{Risk-Menu} 'G'{Show-M365PublicHealthDashboard} 'H'{Show-M365HealthDashboard} 'M'{Mail-FlowMenu} 'Q'{Security-Menu} 'C'{Connection-Menu} default{Write-Host 'Unknown option';Wait-Key} } }catch{Write-Host "Operation failed: $($_.Exception.Message)" -ForegroundColor Red;Wait-Key} }
+while($true){Head 'Main menu'; Show-ConnectionSummary; Write-Menu "[1] List all tenant users`n[2] User overview`n[3] Full user investigation`n[4] Mailbox configuration`n[5] Forwarding and inbox rules`n[6] Sign-in activity`n[7] Mailbox permissions`n[8] Conditional Access policies`n`n[H] Microsoft 365 tenant health dashboard`n[G] Microsoft 365 global/public status (no sign-in)`n[F] Tenant-wide mailbox forwarding report`n[M] Mail flow`n[Q] Security and quarantine`n[I] Tenant-wide IP investigation`n[R] Risky users / unusual travel`n[C] Connection management`n`n[0] Exit"; $choice=(Read-M365MenuChoice).Trim().ToUpperInvariant(); if($choice -eq '0'){break}; try { switch($choice){ '1'{Tenant-Users} '2'{User-Overview} '3'{Full-UserInvestigation} '4'{Mailbox} '5'{Rules} '6'{Signins} '7'{Permissions} '8'{ConditionalAccess-Policies} 'I'{Investigate-IP} 'R'{Risk-Menu} 'G'{Show-M365PublicHealthDashboard} 'H'{Show-M365HealthDashboard} 'F'{Show-TenantForwardingReport} 'M'{Mail-FlowMenu} 'Q'{Security-Menu} 'C'{Connection-Menu} default{Write-Host 'Unknown option';Wait-Key} } }catch{Write-Host "Operation failed: $($_.Exception.Message)" -ForegroundColor Red;Wait-Key} }

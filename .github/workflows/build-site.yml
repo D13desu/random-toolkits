@@ -38,6 +38,10 @@ jobs:
         shell: pwsh
         run: ./tests/Test-M365PublicHealth.ps1
 
+      - name: Test M365 tenant forwarding report
+        shell: pwsh
+        run: ./tests/Test-M365TenantForwarding.ps1
+
       - name: Test Linux toolkit
         shell: bash
         run: bash ./tests/Test-LinuxToolkit.sh
