@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Exercise Bash menus with script stdin piped and key input on a separate tty."""
+import fcntl
+import os
+import pathlib
+import pty
+import select
+import struct
+import subprocess
+import termios
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+TOOLKIT = ROOT / 'lin/Linux-Toolkit.sh'
+
+
+def run(script, steps, rows=40, columns=100, terminal_type='xterm'):
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
+    original = termios.tcgetattr(slave)
+
+    def terminal():
+        os.setsid()
+        fcntl.ioctl(1, termios.TIOCSCTTY, 0)
+
+    proc = subprocess.Popen(['bash'], stdin=subprocess.PIPE, stdout=slave, stderr=slave,
+                            preexec_fn=terminal, env={**os.environ, 'TERM': terminal_type, 'NO_COLOR': '1'})
+    proc.stdin.write(script.encode())
+    proc.stdin.close()
+    output = b''
+    deadline = time.monotonic() + 10
+    try:
+        for marker, keys in steps:
+            while marker not in output:
+                assert time.monotonic() < deadline, output
+                if select.select([master], [], [], .1)[0]:
+                    output += os.read(master, 65536)
+            if keys == b'RESIZE':
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 90, 0, 0))
+                os.write(master, b'\x1b[B')
+            else:
+                os.write(master, keys)
+        while proc.poll() is None:
+            assert time.monotonic() < deadline, output
+            if select.select([master], [], [], .1)[0]:
+                output += os.read(master, 65536)
+        while select.select([master], [], [], .05)[0]:
+            output += os.read(master, 65536)
+        assert proc.returncode == 0, output
+        assert termios.tcgetattr(slave) == original, 'Menu left terminal modes changed'
+        return output
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+        os.close(master)
+        os.close(slave)
+
+
+fixture = f'''source '{TOOLKIT}'
+lin_setup_colors
+show_menu() {{
+ lin_header 'Fixture'
+ lin_menu_item 1 'First action'
+ lin_menu_item 12 'Second action'
+ lin_menu_item B 'Back'
+ lin_menu_read
+ printf '\\nRESULT:%s\\n' "$LIN_MENU_CHOICE"
+}}
+'''
+output = run(fixture + 'show_menu\nshow_menu\n', [
+    (b'Select: ', b'\x1b[B\n'), (b'RESULT:12', b'\n')])
+assert output.count(b'RESULT:12') == 2, output
+assert output.count(b'First action') == 3, 'Expected one repaint, plus two initial frames'
+assert b'\x1b[2J' not in output, 'Arrow movement cleared the terminal'
+print('PASS: Arrows repaint only changed rows; Enter and returning selection work with piped stdin')
+
+for keys, expected in [(b'12\n', b'12'), (b'12\x7f\n', b'1'), (b'\x1b[F\n', b'B'),
+                       (b'b', b'B'), (b'\x1b', b'0')]:
+    output = run(fixture + 'show_menu\n', [(b'Select: ', keys)])
+    assert b'RESULT:' + expected in output, output
+print('PASS: Multidigit input, editing, End, letter shortcuts and Escape return expected actions')
+
+output = run(fixture + 'show_menu\n', [(b'Select: ', b'RESIZE'),
+             (b'Terminal resized', b'12\n')])
+assert b'RESULT:12' in output, output
+print('PASS: Resize abandons stale cursor coordinates and accepts typed selection')
+
+# This is the actual executable script on stdin, as used by curl | bash.
+output = run(TOOLKIT.read_text(), [(b'Select: ', b'q')])
+assert b'LINUX TOOLKIT 0.7.0' in output, output
+print('PASS: Full toolkit runs from a pipe and reads quit from /dev/tty')
+
+for options in [dict(rows=8), dict(columns=30), dict(terminal_type='dumb')]:
+    output = run(fixture + 'show_menu\n', [(b'Select: ', b'12\n')], **options)
+    assert b'RESULT:12' in output, output
+    assert b'\x1b' not in output, output
+print('PASS: Small and dumb terminals retain typed selection without cursor escape sequences')

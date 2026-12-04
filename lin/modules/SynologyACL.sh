@@ -131,7 +131,8 @@ syn_acl_menu() {
         lin_menu_item 4 'Bounded recursive ACL inspection (depth 0-5; max 200 objects)'
         lin_menu_item 5 'Compare memberships with ACL entries'
         lin_menu_item 0 'Back'
-        choice=$(lin_read 'Select: ') || return
+        lin_menu_read || return
+        choice=$LIN_MENU_CHOICE
         [[ $choice != 0 && ${choice^^} != B ]] || return
         path=$(syn_input 'Absolute file/directory path') || continue
         syn_path "$path" || { syn_emit '[UNAVAILABLE] Absolute path required.'; continue; }
@@ -153,7 +154,8 @@ syn_identity_menu() {
         lin_menu_item 1 'Resolve user and memberships';lin_menu_item 2 'Resolve numeric UID';lin_menu_item 3 'Resolve numeric GID'
         lin_menu_item 4 'Enumerate local users';lin_menu_item 5 'Enumerate local groups';lin_menu_item 6 'Inspect native user';lin_menu_item 7 'Inspect native group'
         lin_menu_item 8 'Domain connectivity / online status';lin_menu_item 0 'Back'
-        choice=$(lin_read 'Select: ') || return
+        lin_menu_read || return
+        choice=$LIN_MENU_CHOICE
         case $choice in
             0|B|b) return ;;
             1) value=$(syn_input 'User') && syn_identity "$value" || true ;;

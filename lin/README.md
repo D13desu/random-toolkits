@@ -1,4 +1,4 @@
-# Linux Toolkit v0.6.0
+# Linux Toolkit v0.7.0
 
 Portable Linux diagnostics and carefully confirmed maintenance actions in one Bash menu.
 
@@ -17,6 +17,8 @@ The concise launcher is:
 ```bash
 curl -fsSL https://tools.d0xd.com/lin/ | bash
 ```
+
+Menus support Up/Down plus Enter, Home/End, number plus Enter, and letter shortcuts. Escape, Backspace with no pending digits, or B returns; the main menu also offers Q to quit. The last selected action is remembered for each menu. Arrow movement repaints only the two changed rows. Small terminals, `TERM=dumb`, and terminals without cursor capabilities use typed selection; after resizing, the current selection also falls back to typed input.
 
 Interactive input is read from `/dev/tty`, so the menu continues to work when the script is piped to Bash. Bash 4 or newer is required.
 

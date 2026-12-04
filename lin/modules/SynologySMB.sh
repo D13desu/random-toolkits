@@ -129,7 +129,8 @@ syn_smb_menu() {
         lin_menu_item 8 'SMB service status'
         lin_menu_item 9 'Relevant recent logs'
         lin_menu_item 0 'Back'
-        choice=$(lin_read 'Select: ') || return
+        lin_menu_read || return
+        choice=$LIN_MENU_CHOICE
         case $choice in
             1) syn_smb_view sessions || true ;; 2) syn_smb_view processes || syn_emit '[UNAVAILABLE] Process view failed/unsupported.' ;;
             3) syn_smb_view shares || syn_emit '[UNAVAILABLE] Share view failed/unsupported.' ;;

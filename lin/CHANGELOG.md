@@ -1,5 +1,12 @@
 # Linux Toolkit changes
 
+## 0.7.0
+
+- Add Bash arrow-key selection and row-only repainting to the main menu and all submenus, including Synology.
+- Retain numeric/letter shortcuts, add Home/End and selection memory, and keep data-entry/confirmation prompts explicit.
+- Read keys from `/dev/tty` for `curl | bash`; fall back to typed input for small/dumb terminals or resizing.
+- Add pseudo-terminal tests for piped execution, repainting, key handling, terminal restoration and fallback.
+
 ## 0.6.0
 
 - Remove the unused Sysinternals-style menu, its module and associated command-line checks.
