@@ -26,6 +26,7 @@ const DRAFT_KEY = 'd0xd-editor-drafts-v1', PREF_KEY = 'd0xd-editor-recovery';
 const label = key => ({ text: 'Plain text', powershell: 'PowerShell', shell: 'Bash / Shell', javascript: 'JavaScript', typescript: 'TypeScript', json: 'JSON', yaml: 'YAML', html: 'HTML', css: 'CSS', python: 'Python', sql: 'SQL', xml: 'XML', markdown: 'Markdown' })[key];
 const resolvedLanguage = tab => tab.language === 'auto' ? detectLanguage(tab.name) : tab.language;
 function extension(tab) {
+  if (tab.large) return [];
   switch (resolvedLanguage(tab)) {
     case 'javascript': return javascript({ jsx: true });
     case 'typescript': return javascript({ typescript: true, jsx: true });
@@ -51,6 +52,7 @@ function scheduleDrafts() {
 function writeDrafts() {
   if (!$('recovery').checked || pendingRecovery) return;
   try {
+    if (totalSize() / 2 > MAX_DRAFT_BYTES) throw new Error('Large documents exceed the 2 MiB recovery limit; save your files.');
     const data = JSON.stringify({ version: 1, savedAt: new Date().toISOString(), tabs: tabs.map(tab => ({ name: tab.name, text: tab.state.doc.toString(), encoding: tab.encoding, eol: tab.eol, language: tab.language })) });
     if (new TextEncoder().encode(data).length > MAX_DRAFT_BYTES) throw new Error('Drafts exceed the 2 MiB recovery limit; current changes were not stored. Save your files.');
     localStorage.setItem(DRAFT_KEY, data);
@@ -92,24 +94,24 @@ function updateStatus() {
   if (!active || !view) return;
   const position = view.state.selection.main.head, line = view.state.doc.lineAt(position);
   $('cursor').textContent = `Ln ${line.number}, Col ${position - line.from + 1} · ${view.state.doc.lines} lines`;
-  $('document-info').textContent = `${label(resolvedLanguage(active))} · ${active.encoding.toUpperCase()} · ${active.eol}`;
+  $('document-info').textContent = `${active.large ? 'Plain text (large document)' : label(resolvedLanguage(active))} · ${active.encoding.toUpperCase()} · ${active.eol}`;
   $('save-state').textContent = isDirty(active) ? '● Unsaved changes' : 'No unsaved changes';
   document.title = (isDirty(active) ? '● ' : '') + active.name + ' — d0xd editor';
 }
 function createTab({ name, text = '', encoding = 'utf-8', eol = 'LF', language: mode = 'auto', handle = null, recovered = false } = {}) {
   if (tabs.length >= 30) throw new Error('Open up to 30 tabs. Close a tab first.');
-  if (totalSize() + text.length * 2 > MAX_OPEN_BYTES) throw new Error('Open documents are limited to 20 MiB in memory. Close a tab first.');
-  const tab = { id: String(++counter), name: safeName(name || `Untitled-${counter}.txt`), encoding, eol, language: mode, handle, recovered };
+  if (totalSize() + text.length * 2 > MAX_OPEN_BYTES) throw new Error('Open documents are limited to 256 MiB of document text. Close a tab first.');
+  const tab = { id: String(++counter), name: safeName(name || `Untitled-${counter}.txt`), encoding, eol, language: mode, handle, recovered, large: text.length * 2 > 5 * 1024 * 1024 };
   tab.state = EditorState.create({ doc: text, extensions: [
     basicSetup, oneDark, EditorState.tabSize.of(4),
     EditorState.transactionFilter.of(transaction => {
       if (transaction.docChanged && totalSize() - (active?.state.doc.length || 0) * 2 + transaction.newDoc.length * 2 > MAX_OPEN_BYTES) {
-        message('Open documents are limited to 20 MiB in memory. Close a tab or reduce this edit.', true); return [];
+        message('Open documents are limited to 256 MiB of document text. Close a tab or reduce this edit.', true); return [];
       }
       return transaction;
     }),
     EditorView.theme({ '&': { backgroundColor: '#101418' }, '.cm-gutters': { backgroundColor: '#131b22', color: '#8096a7' }, '.cm-activeLine': { backgroundColor: '#20334555' } }),
-    language.of(extension(tab)), wrapping.of($('wrap').checked ? EditorView.lineWrapping : []), indentation.of(indentUnit.of(indent())),
+    language.of(extension(tab)), wrapping.of(!tab.large && $('wrap').checked ? EditorView.lineWrapping : []), indentation.of(indentUnit.of(indent())),
     keymap.of([indentWithTab]),
     EditorView.contentAttributes.of({ 'aria-label': 'Document text', spellcheck: 'false' }),
     EditorView.updateListener.of(update => {
@@ -127,7 +129,8 @@ function activate(tab) {
   active = tab;
   if (!view) view = new EditorView({ state: tab.state, parent: $('editor') });
   else view.setState(tab.state);
-  view.dispatch({ effects: [wrapping.reconfigure($('wrap').checked ? EditorView.lineWrapping : []), indentation.reconfigure(indentUnit.of(indent()))] });
+  view.dispatch({ effects: [wrapping.reconfigure(!active.large && $('wrap').checked ? EditorView.lineWrapping : []), indentation.reconfigure(indentUnit.of(indent()))] });
+  $('wrap').disabled = $('language').disabled = tab.large;
   $('filename').value = tab.name; $('language').value = tab.language; $('encoding').value = tab.encoding; $('eol').value = tab.eol;
   $('editor').setAttribute('aria-labelledby', 'tab-' + tab.id);
   drawTabs(); updateStatus(); view.focus();
@@ -144,10 +147,10 @@ function closeTab(tab) {
   scheduleDrafts();
 }
 async function openFile(file, handle = null) {
-  if (file.size > MAX_FILE_BYTES) throw new Error(`${file.name}: the normal editor opens files up to 5 MiB. Use the Large-file mode link for UTF-8 files up to 1 GiB in desktop Chrome/Edge.`);
+  if (file.size > MAX_FILE_BYTES) throw new Error(`${file.name}: the normal editor opens files up to 100 MiB. Use the Large-file mode link for UTF-8 files up to 1 GiB in desktop Chrome/Edge.`);
   const decoded = decodeFile(new Uint8Array(await file.arrayBuffer()));
-  createTab({ name: file.name, ...decoded, handle });
-  message(decoded.mixed ? `${file.name}: mixed line endings. Saving will normalize them to ${decoded.eol}.` : `Opened ${file.name} locally.`);
+  const tab = createTab({ name: file.name, ...decoded, handle });
+  message(decoded.mixed ? `${file.name}: mixed line endings. Saving will normalize them to ${decoded.eol}.` : `Opened ${file.name} locally.${tab.large ? ' Highlighting and wrapping are disabled for large documents.' : ''}`);
 }
 async function openFiles() {
   if (!window.showOpenFilePicker) { $('file-input').click(); return; }
@@ -209,7 +212,7 @@ $('save').addEventListener('click', () => saveFile()); $('save-as').addEventList
 $('download').addEventListener('click', downloadCopy);
 $('undo').addEventListener('click', () => { undo(view); view.focus(); }); $('redo').addEventListener('click', () => { redo(view); view.focus(); });
 $('find').addEventListener('click', () => find());
-$('wrap').addEventListener('change', () => view.dispatch({ effects: wrapping.reconfigure($('wrap').checked ? EditorView.lineWrapping : []) }));
+$('wrap').addEventListener('change', () => view.dispatch({ effects: wrapping.reconfigure(!active.large && $('wrap').checked ? EditorView.lineWrapping : []) }));
 $('indent').addEventListener('change', () => view.dispatch({ effects: indentation.reconfigure(indentUnit.of(indent())) }));
 $('recovery').addEventListener('change', () => {
   if (!$('recovery').checked) { clearDrafts(); return; }

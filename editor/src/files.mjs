@@ -1,6 +1,6 @@
 // Local file codecs and recovery validation. No filesystem/network/browser storage access.
-export const MAX_FILE_BYTES = 5 * 1024 * 1024;
-export const MAX_OPEN_BYTES = 20 * 1024 * 1024;
+export const MAX_FILE_BYTES = 100 * 1024 * 1024;
+export const MAX_OPEN_BYTES = 256 * 1024 * 1024;
 export const MAX_DRAFT_BYTES = 2 * 1024 * 1024;
 export const LANGUAGES = ['auto', 'text', 'powershell', 'shell', 'json', 'yaml', 'javascript', 'typescript', 'html', 'css', 'python', 'sql', 'xml', 'markdown'];
 export const ENCODINGS = ['utf-8', 'utf-8-bom', 'utf-16le', 'utf-16be'];
@@ -10,7 +10,7 @@ export function detectLanguage(name) {
   return ({ ps1: 'powershell', psm1: 'powershell', psd1: 'powershell', sh: 'shell', bash: 'shell', zsh: 'shell', json: 'json', yaml: 'yaml', yml: 'yaml', js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript', ts: 'typescript', tsx: 'typescript', html: 'html', htm: 'html', css: 'css', py: 'python', sql: 'sql', xml: 'xml', svg: 'xml', md: 'markdown', markdown: 'markdown' })[extension] || 'text';
 }
 export function decodeFile(bytes) {
-  if (bytes.byteLength > MAX_FILE_BYTES) throw new Error('Open text files up to 5 MiB.');
+  if (bytes.byteLength > MAX_FILE_BYTES) throw new Error('Open text files up to 100 MiB.');
   let encoding = 'utf-8', label = 'utf-8', offset = 0;
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) { encoding = 'utf-8-bom'; offset = 3; }
   else if (bytes[0] === 0xff && bytes[1] === 0xfe) { encoding = label = 'utf-16le'; offset = 2; }
@@ -19,12 +19,18 @@ export function decodeFile(bytes) {
   try { original = new TextDecoder(label, { fatal: true, ignoreBOM: true }).decode(bytes.subarray(offset)); }
   catch { throw new Error('Unsupported or invalid text encoding. Use UTF-8 or UTF-16 with a byte-order mark.'); }
   if (original.includes('\0')) throw new Error('This appears to be a binary file. Open a text file instead.');
-  const endings = original.match(/\r\n|\r|\n/g) || [];
-  const unique = new Set(endings);
+  // Track only the first ending and the three possible kinds, rather than
+  // allocating an array entry for every line of a large file.
+  let first = '', kinds = 0;
+  const endings = /\r\n|\r|\n/g;
+  for (let match; (match = endings.exec(original));) {
+    first ||= match[0];
+    kinds |= match[0] === '\r\n' ? 1 : match[0] === '\r' ? 2 : 4;
+  }
   return {
     text: original.replace(/\r\n?|\n/g, '\n'), encoding,
-    eol: endings[0] === '\r\n' ? 'CRLF' : endings[0] === '\r' ? 'CR' : 'LF',
-    mixed: unique.size > 1
+    eol: first === '\r\n' ? 'CRLF' : first === '\r' ? 'CR' : 'LF',
+    mixed: Boolean(kinds & (kinds - 1))
   };
 }
 export function encodeFile(text, encoding, eol) {

@@ -14,7 +14,7 @@ For UTF-8 files up to **1 GiB**, use the separate [paged large-file editor](larg
 
 ## Files and saving
 
-Open UTF-8 (with or without BOM) or UTF-16 LE/BE with BOM. Other encodings and apparent binary files are rejected instead of silently replacing invalid characters. Opening is limited to 5 MiB per file, with up to 30 tabs and approximately 20 MiB of UTF-16 document text across tabs. Mixed line endings are reported on opening and normalized to the first detected type when saving. LF, CRLF and CR are selectable; Unicode and trailing newlines are retained.
+Open UTF-8 (with or without BOM) or UTF-16 LE/BE with BOM. Other encodings and apparent binary files are rejected instead of silently replacing invalid characters. Opening is limited to 100 MiB per file, with up to 30 tabs and approximately 256 MiB of UTF-16 document text across tabs. Documents larger than 5 MiB of UTF-16 text use plain text without syntax highlighting or word wrap. Full-document editing, find/replace, undo and saving remain available. Large documents need substantial browser memory; on constrained devices use the paged editor. The text budget excludes undo history and temporary encoding buffers. Mixed line endings are reported on opening and normalized to the first detected type when saving. LF, CRLF and CR are selectable; Unicode and trailing newlines are retained.
 
 In browsers supporting the File System Access API, Open files obtains file handles through the browser picker. Save can write to that file with browser permission; Save as requests a new destination. A successful write marks only the saved document version clean, retaining any edits made while saving.
 
@@ -46,3 +46,5 @@ BROWSER_TEST_URL=http://127.0.0.1:8765 CHROMIUM_PATH=/usr/bin/chromium node test
 ```
 
 These tests use synthetic files and mocked writable handles: no real user file is overwritten. Screenshots are saved under `/tmp`. The editor's CSP allows inline styles for CodeMirror's generated styles and positioning while retaining self-hosted scripts, blocked network connections and disabled embedded objects. Third-party license texts are included in `dist/LICENSES.txt`.
+
+To verify the full regular-editor limit with Chromium and synthetic files, serve the repository and run `node tests/Test-BrowserEditor100MiBUI.cjs`. This checks a real 100 MiB file, edits, undo/redo, a byte-exact Save As, and oversized-file rejection.
