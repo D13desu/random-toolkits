@@ -11,6 +11,7 @@ const assert = require('node:assert/strict');
     page.on('pageerror', e => errors.push(e.message));
     page.on('request', request => { if (new URL(request.url()).origin !== new URL(url).origin) external.push(request.url()); });
     await page.goto(url);
+    await page.locator('[data-tool=json]').click();
     await page.locator('#input').fill('{"a":1}');
     await page.locator('#run').click();
     assert.equal(await page.locator('#output').inputValue(), '{\n  "a": 1\n}');

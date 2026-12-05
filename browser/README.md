@@ -14,7 +14,7 @@ Utilities:
 
 ## File comparison
 
-Choose **Open files** under Text comparison for UTF-8 files up to **50 MiB each**. A leading UTF-8 BOM is accepted and ignored for comparison; malformed UTF-8 and apparent binary data are rejected. Files are read in 1 MiB chunks inside a dedicated worker, with read progress followed by an indeterminate comparison stage. The page terminates comparison work after 60 seconds; the worker's own budget is 55 seconds. Very dissimilar files may hit that limit.
+Choose **Open files** under Diff Checker for UTF-8 files up to **50 MiB each**. A leading UTF-8 BOM is accepted and ignored for comparison; malformed UTF-8 and apparent binary data are rejected. Files are read in 1 MiB chunks inside a dedicated worker, with read progress followed by an indeterminate comparison stage. The page terminates comparison work after 60 seconds; the worker's own budget is 55 seconds. Very dissimilar files may hit that limit.
 
 This mode keeps decoded lines and compact diff segments in worker memory rather than constructing a giant result string or copying inputs into textareas. Memory still grows with file size and line count: this is not constant-memory or disk-backed comparison. A **1,000,000-line guard per file** prevents pathological inputs from consuming excessive indexing memory. Desktop browsers are recommended; availability depends on device memory.
 
