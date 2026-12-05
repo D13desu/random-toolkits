@@ -46,9 +46,23 @@ export function calculateCIDR(value) {
     Broadcast: prefix >= 31 ? 'Not applicable (/31 point-to-point or /32 host)' : address(end)
   };
 }
+export const HASH_HEX_LENGTHS = Object.freeze({ 'SHA-256': 64, 'SHA-384': 96, 'SHA-512': 128, 'SHA-1': 40, MD5: 32 });
 export async function hashBytes(bytes, algorithm = 'SHA-256') {
-  if (!['SHA-256', 'SHA-384', 'SHA-512'].includes(algorithm)) throw new Error('Unsupported hash algorithm.');
-  const digest = await crypto.subtle.digest(algorithm, bytes);
+  if (!Object.hasOwn(HASH_HEX_LENGTHS, algorithm)) throw new Error('Unsupported hash algorithm.');
+  let digest;
+  if (algorithm === 'MD5') {
+    const { md5 } = await import('./vendor/md5.mjs');
+    const input = ArrayBuffer.isView(bytes) ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes);
+    const hash = md5.create();
+    try {
+      for (let offset = 0; offset < input.length; offset += 1024 * 1024) {
+        hash.update(input.subarray(offset, offset + 1024 * 1024));
+        // Yield between chunks so large files do not monopolize the page.
+        if (offset + 1024 * 1024 < input.length) await new Promise(resolve => setTimeout(resolve, 0));
+      }
+      digest = hash.digest();
+    } finally { hash.destroy(); }
+  } else digest = await crypto.subtle.digest(algorithm, bytes);
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
