@@ -194,3 +194,9 @@ footer > a:last-child { margin-left: auto; font-size: 11px; color: var(--muted);
 .file-page-controls label { margin: 0 0 0 auto; }
 #file-row { width: 100px; padding: 5px; font-size: 11px; background: var(--input); color: var(--ink); border: 1px solid var(--line); border-radius: 4px; }
 @media (max-width: 640px) { .file-page-controls label { margin-left: 0; } .file-column-headings, .file-diff-row { grid-template-columns: 48px 48px 20px minmax(0, 1fr); } }
+
+/* Unified dark diff colors, with stronger emphasis for changed words. */
+.file-diff-row[data-kind=added] { background: #193322; color: #d4ead9; }
+.file-diff-row[data-kind=removed] { background: #3c2023; color: #f0d4d4; }
+.file-diff-row[data-kind=added] .diff-word-change { background: #285d38; outline: 1px solid #347647; border-radius: 2px; }
+.file-diff-row[data-kind=removed] .diff-word-change { background: #783336; outline: 1px solid #954146; border-radius: 2px; }
