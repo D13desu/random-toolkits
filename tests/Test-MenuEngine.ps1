@@ -186,7 +186,7 @@ Assert ($choice -eq '3' -and $script:CategoryClears -eq 1) 'Windows root arrows 
 Assert (@($script:CategoryWrites | Where-Object {$_.Text.TrimStart([char]10).Length -gt 40}).Count -eq 0) 'Narrow-terminal headings, page status and controls cannot wrap into extra rows'
 Assert (@($script:CategoryWrites | Where-Object {$_.Text -match '^Summary '}).Count -eq 9) 'All Windows summary lines remain visible'
 Assert (@($script:CategoryWrites | Where-Object {$_.Text -match '\[99\]'}).Count -eq 0) 'Off-page category options are not drawn below the terminal'
-Assert (($script:CategoryWrites | Where-Object {$_.Text -match 'Page 1/2'}).Count -eq 1) 'Short root menu shows page status and controls'
+Assert (@($script:CategoryWrites | Where-Object {$_.Text -match 'Page 1/2'}).Count -eq 1) 'Short root menu shows page status and controls'
 $script:CategoryClears=0
 foreach($answer in @('Next','Select')){$script:IncrementalAnswers.Enqueue($answer)}
 $choice=Read-PcCategoryMenu -Title Windows -Items $rootItems -State @{} -Description $summary -Root
