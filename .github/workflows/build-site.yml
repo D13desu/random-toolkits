@@ -20,6 +20,9 @@ jobs:
         shell: pwsh
         run: ./tests/Sync-Site.ps1
 
+      - name: Test local browser tools
+        run: node --test tests/Test-BrowserTools.mjs
+
       - name: Test registry module
         shell: pwsh
         env:
