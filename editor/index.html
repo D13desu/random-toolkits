@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A local browser text editor with tabs, syntax highlighting, find and replace, and file open/save.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Text editor — d0xd tools</title>
+  <link rel="stylesheet" href="/browser/style.css">
+  <link rel="stylesheet" href="/editor/editor.css">
+  <script type="module" src="/editor/dist/editor.js"></script>
+</head>
+<body>
+  <header class="topbar"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">&gt;_</span>d0xd<span class="brand-suffix"> / editor</span></a><nav aria-label="Primary"><a href="/">Browser tools</a><a href="https://github.com/D13desu/random-toolkits">Source</a></nav><span class="local-badge"><i aria-hidden="true"></i> Files stay local</span></header>
+  <main class="editor-main">
+    <div class="editor-heading"><div><p class="eyebrow">LOCAL WORKBENCH</p><h1>Text editor</h1><p>Open a file, make a change, save a copy. Nothing uploaded.</p></div><div class="recovery-control"><label><input id="recovery" type="checkbox"> Remember drafts on this device</label><small>Off by default. Stores document text in this browser.</small><button type="button" class="quiet" id="delete-drafts">Delete saved drafts</button></div></div>
+    <div id="recovery-banner" class="notice" hidden>Saved drafts are available on this browser. <button id="restore-drafts" type="button" class="quiet">Restore drafts</button><button id="dismiss-drafts" type="button" class="quiet">Delete drafts</button></div>
+    <section class="editor-shell" aria-label="Text editor workbench">
+      <div class="editor-toolbar" role="toolbar" aria-label="File and edit actions"><button type="button" class="quiet" id="new">New tab</button><button type="button" class="quiet" id="open">Open files</button><button type="button" class="primary" id="save">Save</button><button type="button" class="quiet" id="save-as">Save as…</button><button type="button" class="quiet" id="download">Download copy</button><span class="toolbar-divider"></span><button type="button" class="quiet" id="undo">Undo</button><button type="button" class="quiet" id="redo">Redo</button><button type="button" class="quiet" id="find">Find / Replace</button><label class="wrap-option"><input id="wrap" type="checkbox" checked> Word wrap</label></div>
+      <input id="file-input" type="file" multiple hidden>
+      <div id="tabs" role="tablist" aria-label="Open documents"></div>
+      <div class="editor-options"><label>Filename <input id="filename" type="text" autocomplete="off" spellcheck="false" maxlength="180" aria-label="Filename"></label><label>Language <select id="language"><option value="auto">Auto (filename)</option><option value="text">Plain text</option><option value="powershell">PowerShell</option><option value="shell">Bash / Shell</option><option value="json">JSON</option><option value="yaml">YAML</option><option value="javascript">JavaScript</option><option value="typescript">TypeScript</option><option value="html">HTML</option><option value="css">CSS</option><option value="python">Python</option><option value="sql">SQL</option><option value="xml">XML</option><option value="markdown">Markdown</option></select></label><label>Encoding <select id="encoding"><option value="utf-8">UTF-8</option><option value="utf-8-bom">UTF-8 + BOM</option><option value="utf-16le">UTF-16 LE + BOM</option><option value="utf-16be">UTF-16 BE + BOM</option></select></label><label>Line endings <select id="eol"><option>LF</option><option>CRLF</option><option>CR</option></select></label><label>Indent <select id="indent"><option value="2">2 spaces</option><option value="4">4 spaces</option><option value="tab">Tabs</option></select></label></div>
+      <div id="editor" role="tabpanel" aria-label="Active document"></div>
+      <div class="editor-status"><span id="cursor">Ln 1, Col 1</span><span id="document-info">Plain text · UTF-8 · LF</span><span id="save-state">No unsaved changes</span></div>
+    </section>
+    <div id="message" role="status" aria-live="polite"></div>
+    <p class="editor-help"><kbd>Ctrl/⌘ S</kbd> Save · <kbd>Ctrl/⌘ F</kbd> Find · <kbd>Ctrl/⌘ H</kbd> Replace · <kbd>Tab</kbd> Indent · Files up to 5 MiB · <a href="/editor/README.md" target="_blank" rel="noopener">Help &amp; limits</a></p>
+    <p class="editor-help" id="save-help">Save can write to a file only with your permission. Download copy never overwrites the original. Scripts and HTML are edited as text and are never executed.</p>
+    <noscript><p class="notice">Enable JavaScript to use the editor.</p></noscript>
+  </main>
+</body>
+</html>
