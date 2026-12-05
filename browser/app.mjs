@@ -1,3 +1,4 @@
+import { TextDiffModel } from './text-diff-model.mjs';
 import { YAMLRunner } from './yaml-client.mjs';
 import { formatJSON, encode, calculateCIDR, hashBytes, convertTimestamp, cleanupText, HASH_HEX_LENGTHS } from './tools.mjs';
 import { DiffRunner } from './diff-client.mjs';
@@ -7,7 +8,8 @@ const diffRunner = new DiffRunner();
 const yamlRunner = new YAMLRunner();
 const $ = id => document.getElementById(id);
 const fileRunner = new FileDiffRunner();
-const fileView = new FileDiffView(fileRunner, { error: error => { status(error.message, true); $('file-export').disabled = true; } });
+let textDiff = null;
+const fileView = new FileDiffView({ range: (start, count) => textDiff ? Promise.resolve(textDiff.range(start, count)) : fileRunner.range(start, count) }, { error: error => { status(error.message, true); $('file-export').disabled = true; } });
 const definitions = {
   yaml: { title: 'YAML Formatter', category: 'STRUCTURED DATA', description: 'Validate and format YAML with 2-space indentation. Preserves comments, anchors and large integers. Up to 1 MiB; processed locally in a background worker.', label: 'YAML input', placeholder: 'name: example\nservices: [web, database]', action: 'Format YAML' },
   json: { title: 'JSON formatter', category: 'STRUCTURED DATA', description: 'Format or minify JSON and check its syntax.', label: 'JSON input', placeholder: '{"hello":"world","ready":true}', action: 'Format JSON', operations: [['pretty', 'Format · 2-space indentation'], ['compact', 'Minify']] },
@@ -21,7 +23,7 @@ const definitions = {
 let active = 'diff', generation = 0;
 function status(message, error = false) { $('status').textContent = message; $('status').dataset.error = String(error); }
 function invalidateWork() {
-  generation++; yamlRunner.cancel(); diffRunner.cancel(); fileRunner.cancel(); fileView.reset();
+  generation++; textDiff = null; yamlRunner.cancel(); diffRunner.cancel(); fileRunner.cancel(); fileView.reset();
   $('cancel-diff').hidden = true; $('diff-progress').hidden = true; $('file-export').disabled = true;
 }
 function fileMode() { return active === 'diff' && $('diff-source').value === 'files'; }
@@ -29,7 +31,7 @@ function updateDiffMode() {
   const files = fileMode();
   $('diff-source-field').hidden = active !== 'diff'; $('diff-file-fields').hidden = !files;
   $('diff-before-file').required = files; $('diff-after-file').required = files;
-  $('text-fields').hidden = active === 'hash' || files; $('output').hidden = files;
+  $('text-fields').hidden = active === 'hash' || files; $('output').hidden = active === 'diff';
   document.querySelector('.output-heading').hidden = files;
 }
 function clear() {
@@ -104,6 +106,8 @@ $('tool-form').addEventListener('submit', async event => {
           message = `${summary.added} added · ${summary.removed} removed · ${summary.rows} result rows. Preview and download normalize CRLF to LF.`;
         } else {
           const diff = await diffRunner.run($('input').value, $('second').value);
+          if (token !== generation) return;
+          textDiff = new TextDiffModel(diff.text); fileView.show(textDiff.summary); $('file-export').disabled = false;
           result = diff.text; message = diff.added || diff.removed ? `${diff.added} added · ${diff.removed} removed` : 'The texts are identical.';
         }
         break;
@@ -133,7 +137,7 @@ $('tool-form').addEventListener('submit', async event => {
 });
 $('copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText($('output').value); status('Result copied.'); }
-  catch { $('output').focus(); $('output').select(); status('Select and copy the result using your keyboard.'); }
+  catch { $('output').hidden = false; $('output').focus(); $('output').select(); status('Select and copy the result using your keyboard.'); }
 });
 
 $('operation').addEventListener('change', () => {
@@ -160,7 +164,7 @@ $('file-export').addEventListener('click', async () => {
   $('file-export').disabled = true; $('run').disabled = true; $('cancel-diff').hidden = false;
   $('diff-progress').hidden = false; $('diff-progress').removeAttribute('value'); status('Preparing the full comparison locally…');
   try {
-    const blob = await fileRunner.exportBlob();
+    const blob = textDiff ? new Blob([$('output').value], { type: 'text/plain;charset=utf-8' }) : await fileRunner.exportBlob();
     if (token !== generation) return;
     const url = URL.createObjectURL(blob), link = document.createElement('a');
     link.href = url; link.download = 'comparison.diff.txt'; document.body.append(link); link.click(); link.remove();
@@ -168,6 +172,6 @@ $('file-export').addEventListener('click', async () => {
   } catch (error) {
     if (token === generation) { fileRunner.cancel(); fileView.reset(); status(error.message, error.name !== 'AbortError'); }
   } finally {
-    if (token === generation) { $('file-export').disabled = !fileRunner.worker; $('run').disabled = false; $('cancel-diff').hidden = true; $('diff-progress').hidden = true; }
+    if (token === generation) { $('file-export').disabled = !textDiff && !fileRunner.worker; $('run').disabled = false; $('cancel-diff').hidden = true; $('diff-progress').hidden = true; }
   }
 });

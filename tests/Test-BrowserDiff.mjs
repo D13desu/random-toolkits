@@ -1,3 +1,4 @@
+import { TextDiffModel } from '../browser/text-diff-model.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { compareText } from '../browser/diff-engine.mjs';
@@ -80,4 +81,19 @@ test('Timeout, worker failure and unsupported browsers report errors and free re
   await assert.rejects(new DiffRunner({ WorkerClass: null }).run('a', 'b'), /Worker support/);
   await assert.rejects(runner.run('a'.repeat(MAX_DIFF_INPUT_BYTES + 1), ''), /2 MiB/);
   assert.equal(runner.pending, null);
+});
+
+
+test('Highlighted text rows retain source line numbers and exact word spans', () => {
+  const model = new TextDiffModel('  heading\n- color = red; size = small\n+ color = blue; size = large\n+ extra\n  end');
+  const rows = model.range(0, 5);
+  assert.deepEqual(rows.map(r => [r.oldLine, r.newLine, r.kind]), [[1,1,'same'],[2,null,'removed'],[null,2,'added'],[null,3,'added'],[3,4,'same']]);
+  for (const row of rows.slice(1,3)) assert.equal(row.spans.map(p => p.text).join(''), row.text);
+  assert.deepEqual(rows[1].spans.filter(p => p.changed).map(p => p.text), ['red','small']);
+  assert.deepEqual(rows[2].spans.filter(p => p.changed).map(p => p.text), ['blue','large']);
+  assert.equal(model.summary.firstChangeRow, 1);
+  const long = new TextDiffModel('- ' + 'a'.repeat(3999) + '😀z\n+ x');
+  assert.equal(long.range(0,1)[0].text, 'a'.repeat(3999));
+  assert.equal(long.range(0,1)[0].truncated, true);
+  assert.equal(new TextDiffModel('').summary.rows, 0);
 });

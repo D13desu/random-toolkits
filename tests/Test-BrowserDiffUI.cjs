@@ -18,6 +18,17 @@ const fill = (page, selector, value) => page.locator(selector).evaluate((element
     await fill(page, '#second', original.join('\n')); await page.locator('#run').click();
     await page.waitForFunction(() => document.getElementById('status').textContent === '2 added · 1 removed');
     assert.match(await page.locator('#output').inputValue(), /- config10000=original\n\+ config10000=updated/);
+    await page.waitForFunction(() => document.querySelectorAll('.diff-word-change').length > 0);
+    assert.equal(await page.locator('#output').isVisible(), false);
+    assert.ok(await page.locator('.file-diff-row').count() <= 60);
+    assert.equal(await page.locator('.file-diff-row[data-kind=removed] .diff-word-change').first().innerText(), 'original');
+    assert.equal(await page.locator('.file-diff-row[data-kind=added] .diff-word-change').first().innerText(), 'updated');
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.locator('#copy').click();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), await page.locator('#output').inputValue());
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#file-export').click()]);
+    assert.equal(await require('node:fs/promises').readFile(await download.path(), 'utf8'), await page.locator('#output').inputValue());
+    await page.screenshot({path:'/tmp/diff-highlighting.png',fullPage:true});
     assert.equal(await page.locator('#cancel-diff').isVisible(), false);
     const before = Array.from({ length: 30000 }, (_, i) => `old-${i}`).join('\n');
     const after = Array.from({ length: 30000 }, (_, i) => `new-${i}`).join('\n');
@@ -36,6 +47,10 @@ const fill = (page, selector, value) => page.locator(selector).evaluate((element
     await fill(page, '#input', 'one'); await fill(page, '#second', 'two'); await page.locator('#run').click();
     await page.waitForFunction(() => document.getElementById('status').textContent === '1 added · 1 removed');
     assert.equal(await page.locator('#output').inputValue(), '- one\n+ two');
+    await fill(page, '#input', '<img src=x onerror=alert(1)> red');
+    await fill(page, '#second', '<img src=x onerror=alert(1)> blue'); await page.locator('#run').click();
+    await page.waitForFunction(() => document.querySelector('.diff-word-change')?.textContent === 'red');
+    assert.equal(await page.locator('#file-result img').count(), 0, 'Diff content must remain inert text');
     await fill(page, '#input', 'é'.repeat(1024 * 1024 + 1)); await page.locator('#run').click();
     await page.waitForFunction(() => document.getElementById('status').textContent.includes('2 MiB'));
     assert.equal(await page.locator('#output').inputValue(), '');

@@ -27,7 +27,7 @@ export class FileDiffView {
     this.page = Math.max(0, this.page);
     const begin = this.page * PAGE_ROWS, count = Math.min(PAGE_ROWS, this.summary.rows - begin);
     this['file-diff-spacer'].style.height = Math.max(1, count * ROW_HEIGHT) + 'px';
-    this['file-page'].textContent = this.summary.rows ? `Rows ${begin + 1}–${begin + count} of ${this.summary.rows} · Page ${this.page + 1}/${Math.ceil(this.summary.rows / PAGE_ROWS)}` : 'Both files are empty.';
+    this['file-page'].textContent = this.summary.rows ? `Rows ${begin + 1}–${begin + count} of ${this.summary.rows} · Page ${this.page + 1}/${Math.ceil(this.summary.rows / PAGE_ROWS)}` : 'Both inputs are empty.';
     this['file-prev'].disabled = this.page === 0;
     this['file-next'].disabled = begin + count >= this.summary.rows;
     this['file-go'].disabled = !this.summary.rows;
@@ -63,6 +63,15 @@ export class FileDiffView {
         const text = row.text.replace(/\r/g, '[CR]').replace(/\u2028/g, '[U+2028]').replace(/\u2029/g, '[U+2029]') + (row.truncated ? ' … [preview shortened; download contains the full line]' : '');
         for (const value of [row.oldLine ?? '', row.newLine ?? '', row.kind === 'added' ? '+' : row.kind === 'removed' ? '−' : ' ', text]) {
           const cell = document.createElement('span'); cell.textContent = String(value); element.append(cell);
+        }
+        if (row.spans) {
+          const cell = element.lastElementChild;
+          cell.replaceChildren(...row.spans.map(part => {
+            const span = document.createElement('span');
+            if (part.changed) span.className = 'diff-word-change';
+            span.textContent = part.text.replace(/\r/g, '[CR]').replace(/\u2028/g, '[U+2028]').replace(/\u2029/g, '[U+2029]');
+            return span;
+          }));
         }
         return element;
       }));
