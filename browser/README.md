@@ -7,7 +7,7 @@ Utilities:
 - JSON formatting/minification. Invalid JSON and numbers outside JavaScript's safe integer/finite range are rejected to avoid silently changing large numeric identifiers; represent those IDs as strings.
 - Line comparison uses jsdiff’s Myers algorithm in a dedicated Web Worker, without the previous 1,000-line cap or quadratic table. Up to 2 MiB of UTF-8 input per side and 8 MiB of output; the engine has a 9-second computation budget and the page terminates its worker after 10 seconds including startup. Highly dissimilar inputs may hit the time limit. There is no synchronous main-thread fallback. Cancel comparison, input edits, Clear, tool switching and page navigation terminate pending work; late results are discarded. CRLF and LF are treated equally; blank lines and trailing newlines remain significant. Inputs are never uploaded.
 - UTF-8 Base64 and URL component encoding/decoding. Binary Base64 that is not valid UTF-8 is rejected.
-- SHA-256, SHA-384 and SHA-512 using Web Crypto, with optional expected-hash comparison. Files are read into memory, bounded to 100 MiB. Requires HTTPS or localhost. No file data leaves the browser.
+- SHA-256, SHA-384, SHA-512 and SHA-1 using Web Crypto, plus a self-hosted MD5 implementation from @noble/hashes, with optional expected-hash comparison. Files are read into memory, bounded to 100 MiB. Requires HTTPS or localhost. SHA-1 and MD5 are provided for legacy checksum comparisons; SHA-256 or stronger is recommended. MD5 is processed in 1 MiB batches with a yield between batches. No file data leaves the browser.
 - IPv4 CIDR calculation including /0, /31 point-to-point and /32 host boundaries. IPv6 is outside this version's scope.
 - Timestamp conversion at `/#timestamp`: explicitly select Unix seconds (up to three fractional digits), integer milliseconds, ISO 8601 with `Z`/offset, UTC calendar time, or local calendar time. Outputs Unix seconds/milliseconds, UTC ISO, local time with offset and the browser's IANA zone. Invalid dates, local DST gaps and repeated wall times are rejected; use an explicit ISO offset to resolve ambiguity. Use current time reads the device clock. Calendar input is `YYYY-MM-DD HH:mm[:ss[.SSS]]`; ISO input uses `T` and a zone. Device time-zone rules come from the browser, with no server lookup.
 - Text cleanup at `/#cleanup`: trim lines/trailing whitespace, remove blank lines, deduplicate (exact or Unicode lowercase comparison), natural A–Z/Z–A sorting (English collation, case-insensitive), collapse spaces/tabs, uppercase/lowercase, and normalize line endings to LF. Keeps first occurrences and preserves a final newline when a line operation leaves any lines. A terminating newline is not sorted as an extra blank line. Up to 1 MiB of UTF-8 input. Reveal shows whitespace and Unicode control/format/separator characters as labeled markers, retaining visible line breaks. It inspects the original line endings instead of normalizing them. Use result as input lets users chain operations explicitly; collapsing spaces/tabs intentionally changes indentation.
@@ -24,9 +24,9 @@ Full downloads are assembled from bounded chunks as a Blob in the worker, with a
 
 Input is cleared when switching tools or using Clear. No tool reads the clipboard or executes entered content. Existing toolkit links serve shell scripts and remain separate from the browser utilities.
 
-## Diff build
+## Browser library builds
 
-The small `vendor/diff.mjs` bundle and license notice are committed. Maintain `src/diff-library.mjs` and the exact versions in `package.json`/`package-lock.json`; rebuild with:
+The small `vendor/diff.mjs` and `vendor/md5.mjs` bundles and their license notices are committed. Maintain `src/diff-library.mjs` and the exact versions in `package.json`/`package-lock.json`; rebuild with:
 
 ```sh
 npm ci --prefix browser

@@ -36,6 +36,18 @@ const assert = require('node:assert/strict');
     assert.match(await page.locator('#output').inputValue(), /^ba7816/);
     await page.locator('#expected').fill('0'.repeat(64)); await page.locator('#run').click();
     await page.waitForFunction(() => document.getElementById('status').textContent.startsWith('Mismatch'));
+    for (const [algorithm, expected] of [['SHA-1', 'a9993e364706816aba3e25717850c26c9cd0d89d'], ['MD5', '900150983cd24fb0d6963f7d28e17f72']]) {
+      await page.locator('#operation').selectOption(algorithm);
+      await page.locator('#expected').fill(expected.toUpperCase());
+      await page.locator('#run').click();
+      await page.waitForFunction(() => document.getElementById('status').textContent.startsWith('Match'));
+      assert.equal(await page.locator('#output').inputValue(), expected);
+      await page.locator('#expected').fill('0'.repeat(expected.length)); await page.locator('#run').click();
+      await page.waitForFunction(() => document.getElementById('status').textContent.startsWith('Mismatch'));
+      await page.locator('#expected').fill('0'.repeat(expected.length - 1)); await page.locator('#run').click();
+      await page.waitForFunction(() => document.getElementById('status').textContent.startsWith('Expected hash must'));
+      assert.equal(await page.locator('#output').inputValue(), '');
+    }
     await page.locator('[data-tool=cidr]').click();
     await page.locator('#input').fill('192.168.1.42/24'); await page.locator('#run').click();
     assert.match(await page.locator('#output').inputValue(), /192\.168\.1\.0\/24/);
