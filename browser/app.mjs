@@ -1,24 +1,27 @@
+import { YAMLRunner } from './yaml-client.mjs';
 import { formatJSON, encode, calculateCIDR, hashBytes, convertTimestamp, cleanupText, HASH_HEX_LENGTHS } from './tools.mjs';
 import { DiffRunner } from './diff-client.mjs';
 import { FileDiffRunner } from './file-diff-client.mjs';
 import { FileDiffView } from './file-diff-view.mjs';
 const diffRunner = new DiffRunner();
+const yamlRunner = new YAMLRunner();
 const $ = id => document.getElementById(id);
 const fileRunner = new FileDiffRunner();
 const fileView = new FileDiffView(fileRunner, { error: error => { status(error.message, true); $('file-export').disabled = true; } });
 const definitions = {
+  yaml: { title: 'YAML Formatter', category: 'STRUCTURED DATA', description: 'Validate and format YAML with 2-space indentation. Preserves comments, anchors and large integers. Up to 1 MiB; processed locally in a background worker.', label: 'YAML input', placeholder: 'name: example\nservices: [web, database]', action: 'Format YAML' },
   json: { title: 'JSON formatter', category: 'STRUCTURED DATA', description: 'Format or minify JSON and check its syntax.', label: 'JSON input', placeholder: '{"hello":"world","ready":true}', action: 'Format JSON', operations: [['pretty', 'Format · 2-space indentation'], ['compact', 'Minify']] },
-  diff: { title: 'Text comparison', category: 'SIDE BY SIDE', description: 'Compare pasted text up to 2 MiB per side, or UTF-8 files up to 50 MiB each. Processing stays in a background worker; CRLF/LF are treated equally.', label: 'Before', placeholder: 'Paste the original text…', action: 'Compare text' },
+  diff: { title: 'Diff Checker', category: 'SIDE BY SIDE', description: 'Compare pasted text up to 2 MiB per side, or UTF-8 files up to 50 MiB each. Processing stays in a background worker; CRLF/LF are treated equally.', label: 'Before', placeholder: 'Paste the original text…', action: 'Compare text' },
   encoding: { title: 'Encoding utilities', category: 'TEXT TRANSFORMATIONS', description: 'Encode or decode UTF-8 text with Base64 or URL component encoding.', label: 'Text input', placeholder: 'Paste text to encode or decode…', action: 'Convert text', operations: [['base64-encode', 'Text → Base64'], ['base64-decode', 'Base64 → UTF-8 text'], ['url-encode', 'Text → URL component'], ['url-decode', 'URL component → text']] },
   hash: { title: 'File hashes', category: 'FILE INTEGRITY', description: 'Calculate a file digest locally. SHA-1 and MD5 support legacy checksums. Use SHA-256 or stronger for integrity checks; a hash does not verify the publisher.', action: 'Calculate hash', operations: [['SHA-256', 'SHA-256'], ['SHA-384', 'SHA-384'], ['SHA-512', 'SHA-512'], ['SHA-1', 'SHA-1'], ['MD5', 'MD5']] },
   timestamp: { title: 'Timestamp converter', category: 'LOG & TIME ANALYSIS', description: 'Choose the input format explicitly. Local time uses this device’s time zone; ISO dates require Z or a UTC offset.', label: 'Timestamp or date/time', placeholder: '1735689600', action: 'Convert timestamp', operations: [['unix-s', 'Unix seconds (up to 3 decimal places)'], ['unix-ms', 'Unix milliseconds'], ['iso', 'ISO 8601 · explicit offset / Z'], ['utc', 'Calendar date/time · UTC'], ['local', 'Calendar date/time · local zone']] },
   cleanup: { title: 'Text cleanup', category: 'TEXT TRANSFORMATIONS', description: 'Sort, deduplicate, clean whitespace, or change case. Up to 1 MiB. Cleanup outputs LF line endings; reveal shows the original characters.', label: 'Text input', placeholder: 'Paste a list, log excerpt, or text to clean…', action: 'Clean up text', operations: [['trim-lines', 'Trim each line'], ['trim-trailing', 'Remove trailing spaces / tabs'], ['remove-blank', 'Remove blank / whitespace-only lines'], ['unique', 'Remove duplicate lines · exact'], ['unique-insensitive', 'Remove duplicate lines · ignore case'], ['sort-asc', 'Sort lines A–Z · natural, ignore case'], ['sort-desc', 'Sort lines Z–A · natural, ignore case'], ['collapse', 'Collapse spaces / tabs · changes indentation'], ['upper', 'UPPERCASE'], ['lower', 'lowercase'], ['lf', 'Normalize line endings to LF'], ['reveal', 'Reveal whitespace / hidden characters']] },
   cidr: { title: 'CIDR calculator', category: 'NETWORK PLANNING', description: 'Calculate an IPv4 subnet. /31 uses point-to-point semantics; /32 describes a single host.', label: 'IPv4 address / prefix', placeholder: '192.168.1.10/24', action: 'Calculate subnet' }
 };
-let active = 'json', generation = 0;
+let active = 'diff', generation = 0;
 function status(message, error = false) { $('status').textContent = message; $('status').dataset.error = String(error); }
 function invalidateWork() {
-  generation++; diffRunner.cancel(); fileRunner.cancel(); fileView.reset();
+  generation++; yamlRunner.cancel(); diffRunner.cancel(); fileRunner.cancel(); fileView.reset();
   $('cancel-diff').hidden = true; $('diff-progress').hidden = true; $('file-export').disabled = true;
 }
 function fileMode() { return active === 'diff' && $('diff-source').value === 'files'; }
@@ -59,7 +62,7 @@ function show(tool) {
 }
 function route() {
   const key = location.hash.slice(1);
-  if (definitions[key]) show(key);
+  show(definitions[key] ? key : 'diff');
 }
 document.querySelectorAll('[data-tool]').forEach(link => link.addEventListener('click', event => {
   event.preventDefault();
@@ -69,7 +72,7 @@ document.querySelectorAll('[data-tool]').forEach(link => link.addEventListener('
 }));
 window.addEventListener('hashchange', route);
 window.addEventListener('popstate', route);
-show(definitions[location.hash.slice(1)] ? location.hash.slice(1) : 'json');
+show(definitions[location.hash.slice(1)] ? location.hash.slice(1) : 'diff');
 $('clear').addEventListener('click', () => { clear(); (active === 'hash' ? $('file') : $('input')).focus(); });
 $('tool-form').addEventListener('input', () => {
   // Invalidate pending hashes and results whenever their inputs change.
@@ -84,6 +87,7 @@ $('tool-form').addEventListener('submit', async event => {
   try {
     let result, message = 'Done. Processed locally.', mismatch = false;
     switch (tool) {
+      case 'yaml': status('Formatting YAML locally in the background…'); result = await yamlRunner.run($('input').value); message = 'Valid YAML. Formatted with 2-space indentation.'; break;
       case 'json': result = formatJSON($('input').value, $('operation').value === 'compact'); message = 'Valid JSON. ' + ($('operation').value === 'compact' ? 'Minified.' : 'Formatted.'); break;
       case 'diff': {
         $('cancel-diff').hidden = false; status('Comparing locally in the background…');
@@ -149,7 +153,7 @@ $('apply-result').addEventListener('click', () => {
 });
 
 $('cancel-diff').addEventListener('click', () => { diffRunner.cancel(); fileRunner.cancel(); fileView.reset(); });
-window.addEventListener('pagehide', () => { diffRunner.cancel(); fileRunner.cancel(); });
+window.addEventListener('pagehide', () => { yamlRunner.cancel(); diffRunner.cancel(); fileRunner.cancel(); });
 $('diff-source').addEventListener('change', updateDiffMode);
 $('file-export').addEventListener('click', async () => {
   const token = generation;

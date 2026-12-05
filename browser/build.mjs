@@ -9,6 +9,11 @@ const metadata = JSON.parse(await readFile('node_modules/diff/package.json', 'ut
 const license = await readFile('node_modules/diff/LICENSE', 'utf8');
 await writeFile('vendor/LICENSE-diff.txt', `jsdiff ${metadata.version}\nhttps://github.com/kpdecker/jsdiff\n\n${license}`);
 console.log(`Built self-hosted jsdiff ${metadata.version}.`);
+await build({ entryPoints: ['src/yaml-library.mjs'], bundle: true, minify: true, format: 'esm', target: ['es2022'], outfile: 'vendor/yaml.mjs', legalComments: 'eof' });
+const yaml = JSON.parse(await readFile('node_modules/yaml/package.json', 'utf8'));
+const yamlLicense = await readFile('node_modules/yaml/LICENSE', 'utf8');
+await writeFile('vendor/LICENSE-yaml.txt', `yaml ${yaml.version}\nhttps://github.com/eemeli/yaml\n\n${yamlLicense}`);
+console.log(`Built self-hosted YAML ${yaml.version}.`);
 
 await build({ entryPoints: ['src/md5-library.mjs'], bundle: true, minify: true, format: 'esm', target: ['es2022'], outfile: 'vendor/md5.mjs', legalComments: 'eof' });
 const hashes = JSON.parse(await readFile('node_modules/@noble/hashes/package.json', 'utf8'));
