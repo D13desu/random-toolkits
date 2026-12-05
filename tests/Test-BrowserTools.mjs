@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatJSON, encode, compareText, calculateCIDR, hashBytes } from '../browser/tools.mjs';
+import { spawnSync } from 'node:child_process';
+import { formatJSON, encode, compareText, calculateCIDR, hashBytes, convertTimestamp, parseTimestamp, cleanupText } from '../browser/tools.mjs';
 test('JSON formats, minifies and rejects malformed input', () => {
   assert.equal(formatJSON('{"a":[1,true]}'), '{\n  "a": [\n    1,\n    true\n  ]\n}');
   assert.equal(formatJSON(' { "a": 1 } ', true), '{"a":1}');
@@ -38,4 +39,60 @@ test('File hashing matches published digest vectors', async () => {
   assert.equal(await hashBytes(new Uint8Array()), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
   assert.equal((await hashBytes(new Uint8Array(), 'SHA-512')).length, 128);
   await assert.rejects(() => hashBytes(new Uint8Array(), 'MD5'));
+});
+
+test('Timestamps use explicit units and preserve negative/fractional epoch values', () => {
+  assert.throws(() => parseTimestamp('1'.repeat(129), 'unix-ms'));
+  assert.equal(convertTimestamp('0', 'unix-s').UTC, '1970-01-01T00:00:00.000Z');
+  assert.equal(convertTimestamp('1735689600', 'unix-s').UTC, '2025-01-01T00:00:00.000Z');
+  assert.equal(convertTimestamp('1735689600000', 'unix-ms').UTC, '2025-01-01T00:00:00.000Z');
+  assert.equal(convertTimestamp('-0.001', 'unix-s')['Unix milliseconds'], '-1');
+  assert.equal(convertTimestamp('-1', 'unix-ms')['Unix seconds'], '-0.001');
+  assert.equal(convertTimestamp('1.01', 'unix-s')['Unix milliseconds'], '1010');
+  assert.equal(convertTimestamp('8640000000000000', 'unix-ms').UTC, '+275760-09-13T00:00:00.000Z');
+  for (const [value, mode] of [['1.0001', 'unix-s'], ['1e3', 'unix-s'], ['1.5', 'unix-ms'], ['8640000000000001', 'unix-ms'], ['9007199254740993', 'unix-s'], ['', 'unix-s']]) assert.throws(() => parseTimestamp(value, mode));
+});
+test('Calendar conversion validates dates and requires an ISO zone', () => {
+  assert.equal(convertTimestamp('2024-02-29T23:59:59.999-05:30', 'iso').UTC, '2024-03-01T05:29:59.999Z');
+  assert.equal(convertTimestamp('2026-12-05 09:30', 'utc').UTC, '2026-12-05T09:30:00.000Z');
+  assert.equal(convertTimestamp('0099-01-01 00:00:00', 'utc').UTC, '0099-01-01T00:00:00.000Z');
+  for (const value of ['2025-02-29 12:00', '2026-04-31 12:00', '2026-12-05 24:00', '2026-12-05 10:60', '2026-12-05 10:30:60']) assert.throws(() => parseTimestamp(value, 'utc'));
+  for (const value of ['2026-12-05T10:30:00', '2026-12-05T10:30:00+24:00', '2026-12-05T10:30:00+01:60']) assert.throws(() => parseTimestamp(value, 'iso'));
+});
+test('Local calendar parsing detects DST gaps and repeated times, including half-hour changes', () => {
+  const moduleURL = new URL('../browser/tools.mjs', import.meta.url).href;
+  for (const [zone, gap, fold, ordinary, expected] of [
+    ['Europe/Madrid', '2026-03-29 02:30', '2026-10-25 02:30', '2026-12-05 10:30', '2026-12-05T09:30:00.000Z'],
+    ['Australia/Lord_Howe', '2026-10-04 02:15', '2026-04-05 01:45', '2026-12-05 10:30', '2026-12-04T23:30:00.000Z']
+  ]) {
+    const script = `import assert from 'node:assert/strict'; import { convertTimestamp, parseTimestamp } from ${JSON.stringify(moduleURL)};
+      assert.throws(() => parseTimestamp(${JSON.stringify(gap)}, 'local'), /does not exist/);
+      assert.throws(() => parseTimestamp(${JSON.stringify(fold)}, 'local'), /occurs twice/);
+      assert.equal(convertTimestamp(${JSON.stringify(ordinary)}, 'local').UTC, ${JSON.stringify(expected)});`;
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, TZ: zone }, encoding: 'utf8' });
+    assert.equal(child.status, 0, child.stderr || child.error?.message);
+  }
+});
+test('Cleanup preserves meaningful lines and stable duplicate ordering', () => {
+  assert.equal(cleanupText('file10\r\nFile2\r\nfile1\r\n', 'sort-asc'), 'file1\nFile2\nfile10\n');
+  assert.equal(cleanupText('a\nb\n', 'sort-desc'), 'b\na\n');
+  assert.equal(cleanupText('a\nA\na\nb\n', 'unique'), 'a\nA\nb\n');
+  assert.equal(cleanupText('a\nA\na\nb\n', 'unique-insensitive'), 'a\nb\n');
+  assert.equal(cleanupText('a\na', 'unique'), 'a');
+  assert.equal(cleanupText('b\na\n\n', 'sort-asc'), '\na\nb\n');
+  assert.equal(cleanupText('', 'sort-asc'), '');
+});
+test('Cleanup whitespace, Unicode case and visible markers remain explicit', () => {
+  assert.equal(cleanupText('  a \t\n\tb  ', 'trim-lines'), 'a\nb');
+  assert.equal(cleanupText('  a \t\n\tb  ', 'trim-trailing'), '  a\n\tb');
+  assert.equal(cleanupText(' \n\t\na\n', 'remove-blank'), 'a\n');
+  assert.equal(cleanupText(' \n\t\n', 'remove-blank'), '');
+  assert.equal(cleanupText('a  \tb\nc', 'collapse'), 'a b\nc');
+  assert.equal(cleanupText('España 😀', 'upper'), 'ESPAÑA 😀');
+  assert.equal(cleanupText('ESPAÑA 😀', 'lower'), 'españa 😀');
+  assert.equal(cleanupText('a\r\nb\rc', 'lf'), 'a\nb\nc');
+  assert.equal(cleanupText('a\t\u00a0\u200b\u202e\r\n', 'reveal'), 'a[TAB][NBSP][ZERO WIDTH SPACE][RIGHT-TO-LEFT OVERRIDE][CR][LF]\n');
+  assert.equal(cleanupText('\0\u2028', 'reveal'), '[U+0000][U+2028]');
+  assert.throws(() => cleanupText('a'.repeat(1024 * 1024 + 1), 'upper'));
+  assert.throws(() => cleanupText('a', 'unknown'));
 });

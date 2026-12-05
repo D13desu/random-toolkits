@@ -170,3 +170,6 @@ footer > a:last-child { margin-left: auto; font-size: 11px; color: var(--muted);
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 
 @media (max-width: 380px) { .topbar .brand-suffix { display: none; } }
+
+.utility-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 640px) { .output-heading { gap: 8px; flex-wrap: wrap; } }

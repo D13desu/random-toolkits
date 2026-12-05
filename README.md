@@ -1,6 +1,6 @@
 # Random Toolkits
 
-The [tools.d0xd.com homepage](https://tools.d0xd.com/) includes five browser utilities: JSON formatting, text comparison, Base64/URL conversion, file hashes and IPv4 CIDR calculation. They process data locally without uploads, third-party scripts or input persistence. Existing `/win`, `/lin` and `/m365` script endpoints remain available. See [browser tools maintenance](browser/README.md).
+The [tools.d0xd.com homepage](https://tools.d0xd.com/) includes seven browser utilities: JSON formatting, text comparison, Base64/URL conversion, file hashes, IPv4 CIDR calculation, timestamp conversion and text cleanup. They process data locally without uploads, third-party scripts or input persistence. Existing `/win`, `/lin` and `/m365` script endpoints remain available. See [browser tools maintenance](browser/README.md).
 
 The [local text editor](https://tools.d0xd.com/editor/) adds tabs, syntax highlighting, regex find/replace and local file open/save. Draft recovery is opt-in. See [editor help and build instructions](editor/README.md).
 
