@@ -12,6 +12,16 @@ Utilities:
 - Timestamp conversion at `/#timestamp`: explicitly select Unix seconds (up to three fractional digits), integer milliseconds, ISO 8601 with `Z`/offset, UTC calendar time, or local calendar time. Outputs Unix seconds/milliseconds, UTC ISO, local time with offset and the browser's IANA zone. Invalid dates, local DST gaps and repeated wall times are rejected; use an explicit ISO offset to resolve ambiguity. Use current time reads the device clock. Calendar input is `YYYY-MM-DD HH:mm[:ss[.SSS]]`; ISO input uses `T` and a zone. Device time-zone rules come from the browser, with no server lookup.
 - Text cleanup at `/#cleanup`: trim lines/trailing whitespace, remove blank lines, deduplicate (exact or Unicode lowercase comparison), natural A–Z/Z–A sorting (English collation, case-insensitive), collapse spaces/tabs, uppercase/lowercase, and normalize line endings to LF. Keeps first occurrences and preserves a final newline when a line operation leaves any lines. A terminating newline is not sorted as an extra blank line. Up to 1 MiB of UTF-8 input. Reveal shows whitespace and Unicode control/format/separator characters as labeled markers, retaining visible line breaks. It inspects the original line endings instead of normalizing them. Use result as input lets users chain operations explicitly; collapsing spaces/tabs intentionally changes indentation.
 
+## File comparison
+
+Choose **Open files** under Text comparison for UTF-8 files up to **50 MiB each**. A leading UTF-8 BOM is accepted and ignored for comparison; malformed UTF-8 and apparent binary data are rejected. Files are read in 1 MiB chunks inside a dedicated worker, with read progress followed by an indeterminate comparison stage. The page terminates comparison work after 60 seconds; the worker's own budget is 55 seconds. Very dissimilar files may hit that limit.
+
+This mode keeps decoded lines and compact diff segments in worker memory rather than constructing a giant result string or copying inputs into textareas. Memory still grows with file size and line count: this is not constant-memory or disk-backed comparison. A **1,000,000-line guard per file** prevents pathological inputs from consuming excessive indexing memory. Desktop browsers are recommended; availability depends on device memory.
+
+The viewer opens at the first change and renders at most 60 rows at a time. It uses 10,000-row pages to avoid browser maximum-scroll-height limits, with previous/next-page and go-to-row controls. Source line numbers and added/removed colors are shown. Previews shorten lines after 4,000 UTF-16 code units (without splitting surrogate pairs); full text remains in the worker and is included in Download full comparison. CRLF is normalized to LF; lone CR characters remain data and are labeled in previews. A final newline remains significant. This is a line comparison, not a byte-integrity check.
+
+Full downloads are assembled from bounded chunks as a Blob in the worker, with a 25-second assembly budget and 30-second page-side operation deadline. No result is uploaded or written to an original file. The result worker is retained for browsing/export until Clear, an input/mode change, a new comparison, tool switching or page navigation; those actions terminate it and reject stale pending requests.
+
 Input is cleared when switching tools or using Clear. No tool reads the clipboard or executes entered content. Existing toolkit links serve shell scripts and remain separate from the browser utilities.
 
 ## Diff build
@@ -30,7 +40,7 @@ CI rebuilds the bundle and removes `browser/node_modules` before creating the Pa
 CI runs the transformation tests with Node.js 22+:
 
 ```sh
-node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs
+node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs tests/Test-BrowserFileDiff.mjs
 ```
 
 Serve the repository over HTTP for local browser testing (ES modules do not load reliably via `file://`):
@@ -54,3 +64,9 @@ BROWSER_TEST_URL=http://127.0.0.1:8765 CHROMIUM_PATH=/usr/bin/chromium node test
 ```
 
 The diff suite also checks reconstruction and minimal edit counts against a small reference implementation, large sparse changes, byte limits, cancellation/restart, worker failures and unsupported browsers.
+
+The file suite includes real 50 MiB synthetic file comparisons, chunk-boundary/UTF-8 tests, format consistency, preview truncation and persistent-worker lifecycle checks. An optional Chromium test creates two temporary 50 MiB files, checks responsiveness, distant-row navigation, bounded DOM, full download and cancellation, then deletes the fixtures:
+
+```sh
+BROWSER_TEST_URL=http://127.0.0.1:8765 CHROMIUM_PATH=/usr/bin/chromium node tests/Test-BrowserFileDiffUI.cjs
+```

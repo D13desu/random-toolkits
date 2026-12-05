@@ -30,14 +30,23 @@
           <div class="workspace-header"><div><p class="eyebrow" id="tool-category">STRUCTURED DATA</p><h3 id="tool-title">JSON formatter</h3></div><button id="clear" class="quiet" type="button">Clear tool</button></div>
           <p id="tool-description" class="description">Format or minify JSON and check its syntax.</p>
           <form id="tool-form" autocomplete="off">
+            <div class="field" id="diff-source-field" hidden><label for="diff-source">Comparison input</label><select id="diff-source"><option value="text">Paste text · up to 2 MiB per side</option><option value="files">Open files · up to 50 MiB per file</option></select></div>
+            <div id="diff-file-fields" hidden><div class="field"><label for="diff-before-file">Before file</label><input id="diff-before-file" type="file"></div><div class="field"><label for="diff-after-file">After file</label><input id="diff-after-file" type="file"></div><p class="description">UTF-8 text · up to 50 MiB and 1,000,000 lines per file · 60-second processing limit. Large comparisons use substantial memory; a desktop browser is recommended. Files stay local.</p></div>
             <div id="text-fields"><div class="field"><label for="input" id="input-label">JSON input</label><textarea id="input" spellcheck="false" placeholder='{"hello":"world","ready":true}'></textarea></div><div class="field" id="second-field" hidden><label for="second">After</label><textarea id="second" spellcheck="false" placeholder="Paste the updated text…"></textarea></div></div>
             <div class="field" id="operation-field"><label for="operation">Operation</label><select id="operation"></select></div>
             <div id="file-fields" hidden><div class="file-drop"><label for="file">Choose a file to hash</label><input id="file" type="file"><p>Stays on your device · Up to 100 MiB</p></div><div class="field"><label for="expected">Expected hash <span>(optional)</span></label><input id="expected" type="text" spellcheck="false" autocomplete="off" placeholder="Paste a hash to compare…"></div></div>
             <div class="utility-actions"><button type="submit" id="run" class="primary">Format JSON <span aria-hidden="true">→</span></button><button type="button" class="quiet" id="cancel-diff" hidden>Cancel comparison</button><button type="button" class="quiet" id="now" hidden>Use current time</button></div>
           </form>
-          <div id="status" role="status" aria-live="polite"></div>
+          <div id="status" role="status" aria-live="polite"></div><progress id="diff-progress" aria-label="File comparison progress" max="100" hidden></progress>
           <div class="output-heading"><label for="output">Result</label><div class="utility-actions"><button id="apply-result" class="quiet" type="button" hidden disabled>Use result as input</button><button id="copy" class="quiet" type="button" disabled>Copy result</button></div></div>
           <textarea id="output" readonly spellcheck="false" placeholder="Your result will appear here."></textarea>
+          <section id="file-result" hidden aria-label="File comparison result">
+            <div class="file-result-toolbar"><span id="file-page"></span><button type="button" class="quiet" id="file-export">Download full comparison</button></div>
+            <div class="file-column-headings"><span>Before</span><span>After</span><span></span><span>Text · + added, − removed</span></div>
+            <div id="file-diff-scroll" role="region" aria-label="Comparison lines. Scroll or use the row and page controls." tabindex="0"><div id="file-diff-spacer"><div id="file-diff-rows"></div></div></div>
+            <div class="file-page-controls"><button type="button" class="quiet" id="file-prev">Previous page</button><button type="button" class="quiet" id="file-next">Next page</button><label for="file-row">Go to row</label><input type="number" id="file-row" min="1" step="1" placeholder="1"><button type="button" class="quiet" id="file-go">Go</button></div>
+            <p class="workspace-note">Only visible rows are loaded. Pages contain 10,000 rows. Preview lines are shortened after 4,000 characters; downloads contain full text. CRLF is normalized to LF; this is a line comparison, not a byte-for-byte integrity check.</p>
+          </section>
           <p class="workspace-note">No uploads, accounts, or saved input. Clear this tool when you’re done.</p>
         </div>
       </div>

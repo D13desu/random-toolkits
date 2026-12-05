@@ -32,7 +32,7 @@ jobs:
           npm run build --prefix browser
 
       - name: Test local browser tools
-        run: node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs
+        run: node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs tests/Test-BrowserFileDiff.mjs
 
       - name: Test registry module
         shell: pwsh
