@@ -2,6 +2,8 @@
 
 Open [tools.d0xd.com/editor/](https://tools.d0xd.com/editor/) for a browser text editor based on CodeMirror 6. The editor runs locally with bundled assets: no CDN, uploads, analytics or execution of document contents.
 
+For UTF-8 files up to **1 GiB**, use the separate [paged large-file editor](large/README.md). It supports page editing and streamed Save As in desktop Chrome/Edge, with explicit page/history/memory limits. The normal editor below retains its full-document workflow.
+
 ## Editing
 
 - Multiple tabs with individual undo/redo history, line numbers, bracket matching, folding, indentation and word wrap.
@@ -31,10 +33,10 @@ Source: `src/app.mjs` and `src/files.mjs`. Build dependencies and exact versions
 ```sh
 npm ci --prefix editor
 npm run build --prefix editor
-node --test tests/Test-BrowserEditor.mjs
+node --test tests/Test-BrowserEditor.mjs tests/Test-BrowserLargeEditor.mjs
 ```
 
-Commit the generated `dist/editor.js` and `dist/LICENSES.txt`. CI rebuilds them and removes `editor/node_modules` before uploading the site artifact. The rest of the site remains static. No service worker is installed.
+Commit the generated `dist/editor.js`, `dist/large-editor.js` and `dist/LICENSES.txt`. CI rebuilds them and removes `editor/node_modules` before uploading the site artifact. The rest of the site remains static. No service worker is installed.
 
 For optional browser integration tests, serve the repository on localhost and use an environment with Playwright and Chromium:
 

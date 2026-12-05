@@ -24,7 +24,7 @@ jobs:
         run: |
           npm ci --prefix editor --no-audit --no-fund
           npm run build --prefix editor
-          node --test tests/Test-BrowserEditor.mjs
+          node --test tests/Test-BrowserEditor.mjs tests/Test-BrowserLargeEditor.mjs
 
       - name: Build local diff engine
         run: |

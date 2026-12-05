@@ -144,7 +144,7 @@ function closeTab(tab) {
   scheduleDrafts();
 }
 async function openFile(file, handle = null) {
-  if (file.size > MAX_FILE_BYTES) throw new Error(`${file.name}: open files up to 5 MiB.`);
+  if (file.size > MAX_FILE_BYTES) throw new Error(`${file.name}: the normal editor opens files up to 5 MiB. Use the Large-file mode link for UTF-8 files up to 1 GiB in desktop Chrome/Edge.`);
   const decoded = decodeFile(new Uint8Array(await file.arrayBuffer()));
   createTab({ name: file.name, ...decoded, handle });
   message(decoded.mixed ? `${file.name}: mixed line endings. Saving will normalize them to ${decoded.eol}.` : `Opened ${file.name} locally.`);
