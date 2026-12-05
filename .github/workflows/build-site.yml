@@ -26,8 +26,13 @@ jobs:
           npm run build --prefix editor
           node --test tests/Test-BrowserEditor.mjs
 
+      - name: Build local diff engine
+        run: |
+          npm ci --prefix browser --no-audit --no-fund
+          npm run build --prefix browser
+
       - name: Test local browser tools
-        run: node --test tests/Test-BrowserTools.mjs
+        run: node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs tests/Test-BrowserFileDiff.mjs
 
       - name: Test registry module
         shell: pwsh
@@ -71,8 +76,8 @@ jobs:
         shell: pwsh
         run: ./tests/Test-CertificateTls.ps1
 
-      - name: Remove editor build dependencies from site artifact
-        run: rm -rf editor/node_modules
+      - name: Remove browser build dependencies from site artifact
+        run: rm -rf editor/node_modules browser/node_modules
 
       - name: Upload generated site
         uses: actions/upload-pages-artifact@v3
