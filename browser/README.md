@@ -4,6 +4,7 @@ The root `index.html` is the GitHub Pages homepage. `style.css` supplies the res
 
 Utilities:
 
+- YAML formatting at `/#yaml`: validates syntax and duplicate keys, formats block collections with 2-space indentation, and preserves comments, anchors, document boundaries and large integers. Accepts multiple documents. Unknown tags are reported rather than silently interpreted. Uses the self-hosted `yaml` parser without converting documents to JavaScript objects or expanding aliases. Up to 1 MiB in a disposable worker with a 10-second deadline; input changes, Clear, navigation and tool switching cancel pending work.
 - JSON formatting/minification. Invalid JSON and numbers outside JavaScript's safe integer/finite range are rejected to avoid silently changing large numeric identifiers; represent those IDs as strings.
 - Line comparison uses jsdiff’s Myers algorithm in a dedicated Web Worker, without the previous 1,000-line cap or quadratic table. Up to 2 MiB of UTF-8 input per side and 8 MiB of output; the engine has a 9-second computation budget and the page terminates its worker after 10 seconds including startup. Highly dissimilar inputs may hit the time limit. There is no synchronous main-thread fallback. Cancel comparison, input edits, Clear, tool switching and page navigation terminate pending work; late results are discarded. CRLF and LF are treated equally; blank lines and trailing newlines remain significant. Inputs are never uploaded.
 - UTF-8 Base64 and URL component encoding/decoding. Binary Base64 that is not valid UTF-8 is rejected.
@@ -24,9 +25,9 @@ Full downloads are assembled from bounded chunks as a Blob in the worker, with a
 
 Input is cleared when switching tools or using Clear. No tool reads the clipboard or executes entered content. Existing toolkit links serve shell scripts and remain separate from the browser utilities.
 
-## Diff build
+## Browser library builds
 
-The small `vendor/diff.mjs` bundle and license notice are committed. Maintain `src/diff-library.mjs` and the exact versions in `package.json`/`package-lock.json`; rebuild with:
+The `vendor/diff.mjs` and `vendor/yaml.mjs` bundles and their license notices are committed. Maintain `src/diff-library.mjs` and the exact versions in `package.json`/`package-lock.json`; rebuild with:
 
 ```sh
 npm ci --prefix browser
@@ -55,7 +56,7 @@ Optional end-to-end checks require Playwright installed in the development envir
 BROWSER_TEST_URL=http://127.0.0.1:8765 CHROMIUM_PATH=/usr/bin/chromium node tests/Test-BrowserUI.cjs
 ```
 
-The checks exercise all seven utilities, errors, hashing/matching, input clearing, mobile width and absence of external page requests. Screenshots are saved under `/tmp`. They do not publish or deploy the site.
+The checks exercise all eight utilities, errors, hashing/matching, input clearing, mobile width and absence of external page requests. Screenshots are saved under `/tmp`. They do not publish or deploy the site.
 
 Worker lifecycle/responsiveness checks use synthetic input, a real processing timeout and worker termination (about 10 seconds):
 

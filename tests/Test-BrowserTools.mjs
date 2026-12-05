@@ -1,3 +1,5 @@
+import { YAMLRunner } from '../browser/yaml-client.mjs';
+import { formatYAML } from '../browser/yaml-engine.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -95,4 +97,49 @@ test('Cleanup whitespace, Unicode case and visible markers remain explicit', () 
   assert.equal(cleanupText('\0\u2028', 'reveal'), '[U+0000][U+2028]');
   assert.throws(() => cleanupText('a'.repeat(1024 * 1024 + 1), 'upper'));
   assert.throws(() => cleanupText('a', 'unknown'));
+});
+
+
+test('YAML formatting preserves comments, exact integers, anchors and multiple documents', () => {
+  const input = '# services\nbase: &base {port: 443, hosts: [web, api]}\ncopy: *base\nid: 9007199254740993123\nquoted: "yes"\n';
+  const output = formatYAML(input);
+  assert.match(output, /# services/);
+  assert.match(output, /base: &base\n  port: 443\n  hosts:\n    - web\n    - api/);
+  assert.match(output, /copy: \*base/);
+  assert.match(output, /id: 9007199254740993123/);
+  assert.match(output, /quoted: "yes"/);
+  assert.equal(formatYAML(output), output);
+  assert.equal(formatYAML('---\na: 1\n---\nb: 2\n'), '---\na: 1\n---\nb: 2\n');
+  assert.equal(formatYAML('# only a comment\n'), '# only a comment\n');
+  assert.equal(formatYAML(''), '');
+  assert.equal(formatYAML('script: |\n  echo hello\n  echo world\n'), 'script: |\n  echo hello\n  echo world\n');
+});
+test('YAML rejects syntax errors, duplicate keys, unknown tags and oversized UTF-8 input', () => {
+  for (const input of ['a: [one, two', 'a: 1\na: 2', 'a: !unknown value', 'a: *missing']) assert.throws(() => formatYAML(input));
+  assert.throws(() => formatYAML('a'.repeat(1024 * 1024 + 1)), /1 MiB/);
+  assert.throws(() => formatYAML('é'.repeat(600000)), /1 MiB/);
+});
+
+
+test('YAML workers release resources on success, cancellation, timeout and unsupported browsers', async () => {
+  const workers = [];
+  class Worker {
+    constructor() { workers.push(this); }
+    postMessage(input) { this.input = input; }
+    terminate() { this.terminated = true; }
+  }
+  const runner = new YAMLRunner({ WorkerClass: Worker });
+  const result = runner.run('a: 1');
+  workers[0].onmessage({ data: { ok: true, result: 'a: 1\n' } });
+  assert.equal(await result, 'a: 1\n'); assert.equal(workers[0].terminated, true);
+  const canceled = assert.rejects(runner.run('b: 2'), { name: 'AbortError' });
+  runner.cancel(); await canceled; assert.equal(workers[1].terminated, true);
+  const next = runner.run('c: 3');
+  workers[1].onmessage({ data: { ok: true, result: 'stale' } });
+  assert.notEqual(runner.pending, null);
+  workers[2].onmessage({ data: { ok: true, result: 'c: 3\n' } });
+  assert.equal(await next, 'c: 3\n');
+  const timeout = new YAMLRunner({ WorkerClass: Worker, timeoutMs: 1 });
+  await assert.rejects(timeout.run('a: 1'), /exceeded/); assert.equal(workers[3].terminated, true);
+  await assert.rejects(new YAMLRunner({ WorkerClass: null }).run('a: 1'), /Web Worker/);
 });
