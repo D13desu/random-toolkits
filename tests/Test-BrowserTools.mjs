@@ -2,6 +2,7 @@ import { YAMLRunner } from '../browser/yaml-client.mjs';
 import { formatYAML } from '../browser/yaml-engine.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { formatJSON, encode, compareText, calculateCIDR, hashBytes, convertTimestamp, parseTimestamp, cleanupText } from '../browser/tools.mjs';
 test('JSON formats, minifies and rejects malformed input', () => {
@@ -40,7 +41,18 @@ test('File hashing matches published digest vectors', async () => {
   assert.equal(await hashBytes(new TextEncoder().encode('abc')), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
   assert.equal(await hashBytes(new Uint8Array()), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
   assert.equal((await hashBytes(new Uint8Array(), 'SHA-512')).length, 128);
-  await assert.rejects(() => hashBytes(new Uint8Array(), 'MD5'));
+  assert.equal(await hashBytes(new TextEncoder().encode('abc'), 'SHA-1'), 'a9993e364706816aba3e25717850c26c9cd0d89d');
+  assert.equal(await hashBytes(new Uint8Array(), 'SHA-1'), 'da39a3ee5e6b4b0d3255bfef95601890afd80709');
+  assert.equal(await hashBytes(new TextEncoder().encode('abc'), 'MD5'), '900150983cd24fb0d6963f7d28e17f72');
+  assert.equal(await hashBytes(new Uint8Array(), 'MD5'), 'd41d8cd98f00b204e9800998ecf8427e');
+  // Padding boundaries, binary data, byte-offset views and multiple 1 MiB batches.
+  for (const length of [55, 56, 63, 64, 65, 1024 * 1024 + 97]) {
+    const bytes = Uint8Array.from({ length: length + 8 }, (_, i) => i % 256).subarray(3, length + 3);
+    for (const algorithm of ['MD5', 'SHA-1']) {
+      assert.equal(await hashBytes(bytes, algorithm), createHash(algorithm.toLowerCase().replace('-', '')).update(bytes).digest('hex'));
+    }
+  }
+  await assert.rejects(() => hashBytes(new Uint8Array(), 'SHA-999'));
 });
 
 test('Timestamps use explicit units and preserve negative/fractional epoch values', () => {

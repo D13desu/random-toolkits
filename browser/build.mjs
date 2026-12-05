@@ -14,3 +14,9 @@ const yaml = JSON.parse(await readFile('node_modules/yaml/package.json', 'utf8')
 const yamlLicense = await readFile('node_modules/yaml/LICENSE', 'utf8');
 await writeFile('vendor/LICENSE-yaml.txt', `yaml ${yaml.version}\nhttps://github.com/eemeli/yaml\n\n${yamlLicense}`);
 console.log(`Built self-hosted YAML ${yaml.version}.`);
+
+await build({ entryPoints: ['src/md5-library.mjs'], bundle: true, minify: true, format: 'esm', target: ['es2022'], outfile: 'vendor/md5.mjs', legalComments: 'eof' });
+const hashes = JSON.parse(await readFile('node_modules/@noble/hashes/package.json', 'utf8'));
+const hashesLicense = await readFile('node_modules/@noble/hashes/LICENSE', 'utf8');
+await writeFile('vendor/LICENSE-noble-hashes.txt', `@noble/hashes ${hashes.version}\nhttps://github.com/paulmillr/noble-hashes\n\n${hashesLicense}`);
+console.log(`Built self-hosted MD5 (@noble/hashes ${hashes.version}).`);
