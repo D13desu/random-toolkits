@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="description" content="Paged local UTF-8 editing up to 1 GiB with streamed Save As. Desktop file-system access required.">
+  <title>Large-file editor — d0xd tools</title>
+  <link rel="stylesheet" href="/browser/style.css">
+  <link rel="stylesheet" href="/editor/editor.css">
+  <script type="module" src="/editor/dist/large-editor.js"></script>
+</head>
+<body>
+  <header class="topbar"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">&gt;_</span>d0xd<span class="brand-suffix"> / large editor</span></a><nav aria-label="Primary"><a href="/editor/">Normal editor</a><a href="/">Browser tools</a></nav><span class="local-badge"><i aria-hidden="true"></i> Files stay local</span></header>
+  <main class="editor-main">
+    <div class="editor-heading"><div><p class="eyebrow">BOUNDED-MEMORY EDITING</p><h1>Large-file editor</h1><p>UTF-8 files up to 1 GiB. Edit one source page at a time; stream the full result to a different file.</p></div></div>
+    <p class="notice" id="large-capability">Requires file-system access in desktop Chrome/Edge. The original file is never overwritten. There is no draft recovery in this mode.</p>
+    <section class="editor-shell" aria-label="Large-file editing workbench">
+      <div class="editor-toolbar" role="toolbar" aria-label="Large file actions"><button type="button" class="quiet" id="large-open">Open file</button><button type="button" class="primary" id="large-save" disabled>Save as new file…</button><button type="button" class="quiet" id="large-cancel" hidden>Cancel save</button><button type="button" class="quiet" id="large-undo" disabled>Undo page edit</button><button type="button" class="quiet" id="large-redo" disabled>Redo</button><button type="button" class="quiet" id="large-find" disabled>Find / Replace in page</button><label class="wrap-option"><input id="large-wrap" type="checkbox" checked> Word wrap</label></div>
+      <div class="editor-options large-navigation"><span id="large-file-info">No file selected</span><button type="button" class="quiet" id="large-prev" disabled>Previous page</button><label>Source page <input id="large-page" type="number" min="1" value="1" step="1" aria-label="Source page"></label><span id="large-page-count">/ 1</span><button type="button" class="quiet" id="large-go" disabled>Go</button><button type="button" class="quiet" id="large-next" disabled>Next page</button></div>
+      <div id="large-editor" aria-label="Current source page"></div>
+      <div class="editor-status"><span id="large-cursor">Page line 1, Col 1</span><span id="large-range">UTF-8 · 256 KiB source pages</span><span id="large-dirty">No unsaved changes</span></div>
+    </section>
+    <progress id="large-progress" max="100" aria-label="Save progress" hidden></progress>
+    <div id="large-message" role="status" aria-live="polite"></div>
+    <p class="editor-help"><kbd>Ctrl+S</kbd> Save as new file · <kbd>Ctrl+F</kbd> Find in page · <kbd>Ctrl+H</kbd> Replace in page · Undo history resets when changing pages.</p>
+    <p class="editor-help">Pages follow original source-byte positions. Edited pages may grow to 1 MiB; staged replacement bytes are capped at 32 MiB. Saving validates UTF-8 across the entire result and preserves untouched bytes and original line endings. Desktop recommended. <a href="/editor/large/README.md" target="_blank" rel="noopener">Help &amp; limits</a></p>
+    <noscript><p class="notice">Enable JavaScript to use the editor.</p></noscript>
+  </main>
+</body>
+</html>

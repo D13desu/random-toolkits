@@ -4,9 +4,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 process.chdir(path.dirname(fileURLToPath(import.meta.url)));
 await mkdir('dist', { recursive: true });
-const result = await build({ entryPoints: ['src/app.mjs'], bundle: true, minify: true, format: 'esm', target: ['es2022'], outfile: 'dist/editor.js', metafile: true, legalComments: 'eof' });
+const results = [];
+for (const [source, output] of [['app', 'editor'], ['large-app', 'large-editor']]) {
+  results.push(await build({ entryPoints: [`src/${source}.mjs`], bundle: true, minify: true, format: 'esm', target: ['es2022'], outfile: `dist/${output}.js`, metafile: true, legalComments: 'eof' }));
+}
+const inputs = [...new Set(results.flatMap(result => Object.keys(result.metafile.inputs)))];
 const packages = new Map();
-for (const input of Object.keys(result.metafile.inputs).filter(input => input.startsWith('node_modules/'))) {
+for (const input of inputs.filter(input => input.startsWith('node_modules/'))) {
   let directory = path.dirname(input);
   while (directory !== '.' && directory !== 'node_modules') {
     try {
@@ -27,4 +31,4 @@ for (const input of Object.keys(result.metafile.inputs).filter(input => input.st
   }
 }
 await writeFile('dist/LICENSES.txt', 'Bundled editor dependencies\n\n' + [...packages.entries()].sort(([a], [b]) => a.localeCompare(b, 'en')).map(([, value]) => value).join('\n\n---\n\n') + '\n');
-console.log(`Built local editor (${Object.keys(result.metafile.inputs).length} modules).`);
+console.log(`Built local editor (${inputs.length} modules).`);
