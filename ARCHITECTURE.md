@@ -31,7 +31,7 @@ push / pull request
 - The same pattern is used for `m365/index.html`, but its launcher downloads and verifies `M365-Toolkit.ps1` before running it.
 - `lin/modules/*.sh` are assembled into the self-contained Linux release and copied byte-for-byte to `lin/index.html` for `curl https://tools.d0xd.com/lin/ | bash`.
 - Files in `tests/Sync-*.ps1` are build scripts despite living under `tests/`.
-- Never hand-edit a generated `index.html`. Run the appropriate sync script instead.
+- Never hand-edit a generated toolkit `index.html`. Run the appropriate sync script instead. The root homepage and `editor/index.html` are maintained HTML sources.
 
 ## Repository map
 
@@ -501,3 +501,9 @@ Maintain `win/modules/Driver-Updates.ps1`; `tests/Sync-DriverUpdates.ps1` embeds
 ## M365 release version and terminal layouts
 
 `m365/VERSION` supplies the semantic release version. `tests/Sync-M365.ps1` synchronizes the toolkit declaration/comment, launcher version, README heading, embedded menu engine, SHA-256 and published launcher. The runtime banner/cache path reference those declarations rather than separate literals. Record page size reserves measured header rows plus command/navigation/input space; incremental repaint uses no-newline writes. Tests simulate terminal height/cursor movement, a long forwarding-report footer, pagination and resize.
+
+## Browser editor build
+
+The root `index.html` and `browser/` assets are the local browser workbench. `editor/index.html` adds a separate text editor, sharing the workbench palette while loading its own bundled CodeMirror application. Maintain `editor/src/app.mjs`, `editor/src/files.mjs` and `editor/editor.css`; build with `npm ci --prefix editor` and `npm run build --prefix editor`. Commit `editor/dist/editor.js`, generated third-party notices and the dependency lockfile.
+
+The Pages build performs that bundle step and the file-codec/recovery tests before publication, then removes `editor/node_modules` from the artifact. No runtime CDN or network API is used. Recovery storage is explicitly opt-in. See `editor/README.md` for file permissions, download fallback, encoding limits and the optional browser integration suite.

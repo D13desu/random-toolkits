@@ -20,6 +20,12 @@ jobs:
         shell: pwsh
         run: ./tests/Sync-Site.ps1
 
+      - name: Build local text editor
+        run: |
+          npm ci --prefix editor --no-audit --no-fund
+          npm run build --prefix editor
+          node --test tests/Test-BrowserEditor.mjs
+
       - name: Test local browser tools
         run: node --test tests/Test-BrowserTools.mjs
 
@@ -64,6 +70,9 @@ jobs:
       - name: Test certificate and TLS diagnostics
         shell: pwsh
         run: ./tests/Test-CertificateTls.ps1
+
+      - name: Remove editor build dependencies from site artifact
+        run: rm -rf editor/node_modules
 
       - name: Upload generated site
         uses: actions/upload-pages-artifact@v3
