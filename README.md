@@ -1,5 +1,7 @@
 # Random Toolkits
 
+The [tools.d0xd.com homepage](https://tools.d0xd.com/) includes five browser utilities: JSON formatting, text comparison, Base64/URL conversion, file hashes and IPv4 CIDR calculation. They process data locally without uploads, third-party scripts or input persistence. Existing `/win`, `/lin` and `/m365` script endpoints remain available. See [browser tools maintenance](browser/README.md).
+
 Personal system administration, investigation, and troubleshooting tools.
 
 Maintainers: see [Architecture and maintenance](ARCHITECTURE.md) for the source-of-truth map, extension recipes, build process, and GitHub Actions walkthrough.
