@@ -22,6 +22,7 @@ const assert = require('node:assert/strict');
     assert.equal(await page.locator('#output').inputValue(), '');
     await page.locator('[data-tool=diff]').click();
     await page.locator('#input').fill('one\ntwo'); await page.locator('#second').fill('one\nthree'); await page.locator('#run').click();
+    await page.waitForFunction(() => document.getElementById('output').value.includes('- two'));
     assert.match(await page.locator('#output').inputValue(), /- two\n\+ three/);
     await page.locator('[data-tool=encoding]').click();
     await page.locator('#input').fill('España 😀'); await page.locator('#run').click();

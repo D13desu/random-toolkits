@@ -24,7 +24,7 @@ test('Diff produces a reversible line comparison including blank lines', () => {
   assert.equal(compareText('a\r\nb', 'a\nb').removed, 0);
   assert.equal(compareText('', '').text, '');
   assert.equal(compareText('', 'new').text, '+ new');
-  assert.throws(() => compareText('\n'.repeat(1001), ''));
+  assert.equal(compareText('\n'.repeat(1001), '').removed, 1002);
 });
 test('CIDR handles IPv4 boundaries, /31 and /32 without signed overflow', () => {
   assert.equal(calculateCIDR('192.168.1.42/24').Network, '192.168.1.0/24');

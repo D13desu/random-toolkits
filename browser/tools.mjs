@@ -24,28 +24,7 @@ export function encode(value, mode) {
     default: throw new Error('Choose an encoding operation.');
   }
 }
-export function compareText(before, after) {
-  const lines = text => text === '' ? [] : text.replace(/\r\n/g, '\n').split('\n');
-  const a = lines(before), b = lines(after);
-  if (a.length > 1000 || b.length > 1000) throw new Error('Compare up to 1,000 lines per side.');
-  const width = b.length + 1;
-  const table = new Uint16Array((a.length + 1) * width);
-  for (let i = a.length - 1; i >= 0; i--) {
-    for (let j = b.length - 1; j >= 0; j--) {
-      table[i * width + j] = a[i] === b[j] ? 1 + table[(i + 1) * width + j + 1]
-        : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
-    }
-  }
-  const result = [];
-  let i = 0, j = 0, added = 0, removed = 0;
-  while (i < a.length || j < b.length) {
-    if (i < a.length && j < b.length && a[i] === b[j]) { result.push('  ' + a[i++]); j++; }
-    else if (i < a.length && (j === b.length || table[(i + 1) * width + j] >= table[i * width + j + 1])) {
-      result.push('- ' + a[i++]); removed++;
-    } else { result.push('+ ' + b[j++]); added++; }
-  }
-  return { text: result.join('\n'), added, removed };
-}
+export { compareText } from './diff-engine.mjs';
 export function calculateCIDR(value) {
   const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(value.trim());
   if (!match || match.slice(1, 5).some(s => Number(s) > 255 || (s.length > 1 && s[0] === '0')) || Number(match[5]) > 32) {

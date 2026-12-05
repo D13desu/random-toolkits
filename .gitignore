@@ -14,3 +14,4 @@
 
 # Browser editor build dependencies (the bundled output is committed).
 editor/node_modules/
+browser/node_modules/

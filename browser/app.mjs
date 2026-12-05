@@ -1,8 +1,10 @@
-import { formatJSON, encode, compareText, calculateCIDR, hashBytes, convertTimestamp, cleanupText } from './tools.mjs';
+import { formatJSON, encode, calculateCIDR, hashBytes, convertTimestamp, cleanupText } from './tools.mjs';
+import { DiffRunner } from './diff-client.mjs';
+const diffRunner = new DiffRunner();
 const $ = id => document.getElementById(id);
 const definitions = {
   json: { title: 'JSON formatter', category: 'STRUCTURED DATA', description: 'Format or minify JSON and check its syntax.', label: 'JSON input', placeholder: '{"hello":"world","ready":true}', action: 'Format JSON', operations: [['pretty', 'Format · 2-space indentation'], ['compact', 'Minify']] },
-  diff: { title: 'Text comparison', category: 'SIDE BY SIDE', description: 'Compare up to 1,000 lines per side. + added, − removed; line endings are normalized.', label: 'Before', placeholder: 'Paste the original text…', action: 'Compare text' },
+  diff: { title: 'Text comparison', category: 'SIDE BY SIDE', description: 'Compare up to 2 MiB per side in the background. + added, − removed; CRLF/LF are treated equally. Maximum processing time: 10 seconds.', label: 'Before', placeholder: 'Paste the original text…', action: 'Compare text' },
   encoding: { title: 'Encoding utilities', category: 'TEXT TRANSFORMATIONS', description: 'Encode or decode UTF-8 text with Base64 or URL component encoding.', label: 'Text input', placeholder: 'Paste text to encode or decode…', action: 'Convert text', operations: [['base64-encode', 'Text → Base64'], ['base64-decode', 'Base64 → UTF-8 text'], ['url-encode', 'Text → URL component'], ['url-decode', 'URL component → text']] },
   hash: { title: 'File hashes', category: 'FILE INTEGRITY', description: 'Calculate a file digest locally. A matching hash confirms equality, not who published the file.', action: 'Calculate hash', operations: [['SHA-256', 'SHA-256'], ['SHA-384', 'SHA-384'], ['SHA-512', 'SHA-512']] },
   timestamp: { title: 'Timestamp converter', category: 'LOG & TIME ANALYSIS', description: 'Choose the input format explicitly. Local time uses this device’s time zone; ISO dates require Z or a UTC offset.', label: 'Timestamp or date/time', placeholder: '1735689600', action: 'Convert timestamp', operations: [['unix-s', 'Unix seconds (up to 3 decimal places)'], ['unix-ms', 'Unix milliseconds'], ['iso', 'ISO 8601 · explicit offset / Z'], ['utc', 'Calendar date/time · UTC'], ['local', 'Calendar date/time · local zone']] },
@@ -12,7 +14,7 @@ const definitions = {
 let active = 'json', generation = 0;
 function status(message, error = false) { $('status').textContent = message; $('status').dataset.error = String(error); }
 function clear() {
-  generation++;
+  generation++; diffRunner.cancel(); $('cancel-diff').hidden = true;
   for (const id of ['input', 'second', 'output', 'expected', 'file']) $(id).value = '';
   $('copy').disabled = true; $('apply-result').disabled = true; $('run').disabled = false; status('');
 }
@@ -54,19 +56,21 @@ show(definitions[location.hash.slice(1)] ? location.hash.slice(1) : 'json');
 $('clear').addEventListener('click', () => { clear(); (active === 'hash' ? $('file') : $('input')).focus(); });
 $('tool-form').addEventListener('input', () => {
   // Invalidate pending hashes and results whenever their inputs change.
-  generation++; $('output').value = ''; $('copy').disabled = true;
+  generation++; diffRunner.cancel(); $('cancel-diff').hidden = true; $('output').value = ''; $('copy').disabled = true;
   $('apply-result').disabled = true; $('run').disabled = false; status('');
 });
 $('tool-form').addEventListener('submit', async event => {
   event.preventDefault();
   const token = ++generation, tool = active;
+  diffRunner.cancel(); $('cancel-diff').hidden = true;
   $('output').value = ''; $('copy').disabled = true; $('apply-result').disabled = true; status(''); $('run').disabled = true;
   try {
     let result, message = 'Done. Processed locally.', mismatch = false;
     switch (tool) {
       case 'json': result = formatJSON($('input').value, $('operation').value === 'compact'); message = 'Valid JSON. ' + ($('operation').value === 'compact' ? 'Minified.' : 'Formatted.'); break;
       case 'diff': {
-        const diff = compareText($('input').value, $('second').value);
+        $('cancel-diff').hidden = false; status('Comparing locally in the background…');
+        const diff = await diffRunner.run($('input').value, $('second').value);
         result = diff.text; message = diff.added || diff.removed ? `${diff.added} added · ${diff.removed} removed` : 'The texts are identical.';
         break;
       }
@@ -90,8 +94,8 @@ $('tool-form').addEventListener('submit', async event => {
     if (token !== generation) return;
     $('output').value = result; $('copy').disabled = !result; $('apply-result').disabled = tool !== 'cleanup'; status(message, mismatch);
   } catch (error) {
-    if (token === generation) status(error.message || 'Unable to process this input.', true);
-  } finally { if (token === generation) $('run').disabled = false; }
+    if (token === generation) status(error.message || 'Unable to process this input.', error.name !== 'AbortError');
+  } finally { if (token === generation) { $('run').disabled = false; $('cancel-diff').hidden = true; } }
 });
 $('copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText($('output').value); status('Result copied.'); }
@@ -113,3 +117,6 @@ $('apply-result').addEventListener('click', () => {
   $('input').dispatchEvent(new Event('input', { bubbles: true }));
   $('input').focus(); status('Result moved to input. Choose another cleanup operation to continue.');
 });
+
+$('cancel-diff').addEventListener('click', () => diffRunner.cancel());
+window.addEventListener('pagehide', () => diffRunner.cancel());
