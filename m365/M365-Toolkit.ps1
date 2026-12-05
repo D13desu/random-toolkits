@@ -1,6 +1,6 @@
 #requires -Version 7.4
-# M365 Toolkit 0.6.1 - LIVE ONLY - read-only investigation
-$script:M365ToolkitVersion='0.6.1'
+# M365 Toolkit 0.6.2 - LIVE ONLY - read-only investigation
+$script:M365ToolkitVersion='0.6.2'
 $ErrorActionPreference = 'Stop'
 $script:OutDir = Join-Path $PSScriptRoot 'reports'
 # BEGIN M365 MENU ENGINE
@@ -276,24 +276,33 @@ function Read-PcCategoryMenu {
     for($i=0;$i -lt $Items.Count;$i++){if($Items[$i].Id -eq $State.SelectedId){$selected=$i;break}}
     while($true){
         if($redraw){
-            $width=120;$rowTops=@{};$layout=$null
+            $width=120;$rowTops=@{};$layout=$null;$pageSize=[math]::Max(1,$Items.Count)
             $cursorControl=$keyboard -and (Test-PcMenuCursorControl)
             if($keyboard){Clear-Host;try{$layout=Get-PcCategoryLayout;$width=$layout.Width}catch{}}
-            Write-Host ("`n"+(Get-PcMenuHeading $Title)) -ForegroundColor Cyan
+            # The Windows root has a full system summary. Leave space for that
+            # header, page status, controls and both prompt rows before drawing.
+            if($keyboard -and $layout -and $layout.Height -gt 0){
+                $descriptionRows=@($Description | Where-Object {$_}).Count
+                $pageSize=[math]::Max(1,[math]::Min($Items.Count,$layout.Height-$descriptionRows-7))
+            }
+            $page=[int][math]::Floor($selected/[double]$pageSize)
+            $pageStart=$page*$pageSize;$pageEnd=[math]::Min($Items.Count,$pageStart+$pageSize)
+            Write-Host ("`n"+(Format-PcMenuText (Get-PcMenuHeading $Title) $width)) -ForegroundColor Cyan
             foreach($line in $Description){if($line){$descriptionColor=if($Root){Get-PcMainSummaryColor $line}else{'DarkGray'};Write-Host (Format-PcMenuText $line $width) -ForegroundColor $descriptionColor}}
-            for($i=0;$i -lt $Items.Count;$i++){
+            for($i=$pageStart;$i -lt $pageEnd;$i++){
                 if($cursorControl){$rowTops[$i]=Get-PcMenuCursorTop}
                 Write-PcCategoryItem $Items[$i] ($keyboard -and $i -eq $selected) $width
             }
+            if($Items.Count -gt $pageSize){Write-Host (Format-PcMenuText ('Page {0}/{1} | PgUp/PgDn | Home/End' -f ($page+1),[math]::Ceiling($Items.Count/[double]$pageSize)) $width)}
             if($Root){
-                if($keyboard){Write-Host 'Arrows + Enter or number + Enter | Ctrl+C: quit'}
-                else{Write-Host 'Number + Enter | Ctrl+C: quit'}
-            }elseif($keyboard){Write-Host 'Arrows + Enter or number + Enter | Esc/Backspace/B/0: back'}
-            else{Write-Host 'Number + Enter | B / 0: back'}
+                if($keyboard){Write-Host (Format-PcMenuText 'Arrows + Enter or number + Enter | Ctrl+C: quit' $width)}
+                else{Write-Host (Format-PcMenuText 'Number + Enter | Ctrl+C: quit' $width)}
+            }elseif($keyboard){Write-Host (Format-PcMenuText 'Arrows + Enter or number + Enter | Esc/Backspace/B/0: back' $width)}
+            else{Write-Host (Format-PcMenuText 'Number + Enter | B / 0: back' $width)}
             $promptTop=if($cursorControl){Get-PcMenuCursorTop}else{-1}
             if($cursorControl){
                 $previous=-1
-                for($rowIndex=0;$rowIndex -lt $Items.Count;$rowIndex++){
+                for($rowIndex=$pageStart;$rowIndex -lt $pageEnd;$rowIndex++){
                     $top=$rowTops[$rowIndex]
                     if($top -le $previous -or $top -lt $layout.Top -or $top -ge $promptTop){$cursorControl=$false};$previous=$top
                 }
@@ -313,12 +322,14 @@ function Read-PcCategoryMenu {
             'UP'{$selected=[math]::Max(0,$selected-1)}
             'DOWN'{$selected=[math]::Min($Items.Count-1,$selected+1)}
             'FIRST'{$selected=0} 'LAST'{$selected=$Items.Count-1}
+            'NEXT'{$selected=[math]::Min($Items.Count-1,$selected+$pageSize)}
+            'PREVIOUS'{$selected=[math]::Max(0,$selected-$pageSize)}
             {$_ -in @('SELECT','')}{if($Items.Count){$item=$Items[$selected]}}
             default{$item=$Items | Where-Object Key -EQ $answer.Trim() | Select-Object -First 1;if(-not $item){Write-Warning 'Choose a listed number or shortcut.';Wait-PcMenuReturn}}
         }
         if($selected -ge 0 -and $selected -lt $Items.Count){$State.SelectedId=[string]$Items[$selected].Id}
         if(-not $item){
-            if($cursorControl -and $answer.Trim().ToUpperInvariant() -in @('UP','DOWN','FIRST','LAST')){
+            if($cursorControl -and [int][math]::Floor($selected/[double]$pageSize) -eq $page -and $answer.Trim().ToUpperInvariant() -in @('UP','DOWN','FIRST','LAST','NEXT','PREVIOUS')){
                 try{
                     foreach($index in @($oldSelected,$selected | Select-Object -Unique)){
                         if($index -ge 0 -and $index -lt $Items.Count){
