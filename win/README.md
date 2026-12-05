@@ -186,3 +186,5 @@ The interactive launcher displays `Loading tools...` before collecting the compl
 - Pausing includes security updates. The presets can conflict with domain/MDM/WSUS configuration. Protected service keys may deny writes; the toolkit does not change ownership, ACLs, service runtime state or scheduled tasks, and does not reboot. A successful read-back is not proof that Windows will honor the pause or resume updates. Validate behavior on the target Windows build; managed policies can reapply values.
 
 Release assets verified against published SHA-256: pause `6dfe36e0e6ee17f15029b935ef1c7e6560e7db1e6437dba0d9c368fbf5c87160`; resume `81928ce7f4fac0fa40d9859c5ac392caeb4fce490bc355293935afb017138d3f`. Source attribution: Aetherinox, [MIT license](https://github.com/Aetherinox/pause-windows-updates/blob/1.6.0/LICENSE).
+
+Category menus fit their options below the full system summary. Use arrows and Enter to select, PgUp/PgDn to change pages, Home/End to jump, or a number and Enter to open any option, including one on another page. Same-page movement repaints only the selection.

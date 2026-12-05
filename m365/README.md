@@ -1,4 +1,4 @@
-# M365 Toolkit v0.6.1
+# M365 Toolkit v0.6.2
 
 Read-only Microsoft 365 investigation toolkit, based on the supplied v0.3.4.
 

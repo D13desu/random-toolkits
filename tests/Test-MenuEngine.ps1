@@ -131,10 +131,10 @@ Assert ($script:IncrementalClears -eq 1) 'Interactive result transitions use the
 
 # Category navigation must update two rows without scrolling or clearing the frame.
 $script:CategoryCursor=0;$script:CategoryClears=0;$script:CategoryReads=0
-$script:CategoryResize=$false;$script:CategoryFailure=$false
+$script:CategoryResize=$false;$script:CategoryFailure=$false;$script:CategoryHeight=40;$script:CategoryWidth=80
 $script:CategoryWrites=[Collections.Generic.List[object]]::new()
 function Get-PcCategoryLayout {
- [pscustomobject]@{Width=80;Height=$(if($script:CategoryResize -and $script:CategoryReads -ge 1){35}else{40});Top=0}
+ [pscustomobject]@{Width=$script:CategoryWidth;Height=$(if($script:CategoryResize -and $script:CategoryReads -ge 1){35}else{$script:CategoryHeight});Top=0}
 }
 function Write-Host {
  param($Object,$ForegroundColor,[switch]$NoNewline)
@@ -173,3 +173,32 @@ $script:CategoryResize=$false;$script:CategoryFailure=$true;$script:CategoryClea
 foreach($answer in @('Down','Select')){$script:IncrementalAnswers.Enqueue($answer)}
 $choice=Read-PcCategoryMenu -Title Fallback -Items $categoryItems -State @{}
 Assert ($choice -eq '2' -and $script:CategoryClears -eq 2) 'Cursor failure falls back to full rendering without losing the choice'
+
+
+# Reproduce the Windows root: nine summary lines and eighteen options in 30 rows.
+$script:CategoryFailure=$false;$script:CategoryHeight=30;$script:CategoryWidth=40;$script:CategoryReads=0;$script:CategoryClears=0
+$script:CategoryWrites.Clear()
+$rootItems=@(1..17 | ForEach-Object {New-PcMenuItem ([string]$_) ("Option $_")})+@(New-PcMenuItem '99' 'Toolkit cleanup')
+$summary=@(1..9 | ForEach-Object {"Summary $_"})
+foreach($answer in @('Down','Down','Select')){$script:IncrementalAnswers.Enqueue($answer)}
+$choice=Read-PcCategoryMenu -Title Windows -Items $rootItems -State @{} -Description $summary -Root
+Assert ($choice -eq '3' -and $script:CategoryClears -eq 1) 'Windows root arrows repaint in place with the full summary in a 30-row terminal'
+Assert (@($script:CategoryWrites | Where-Object {$_.Text.TrimStart([char]10).Length -gt 40}).Count -eq 0) 'Narrow-terminal headings, page status and controls cannot wrap into extra rows'
+Assert (@($script:CategoryWrites | Where-Object {$_.Text -match '^Summary '}).Count -eq 9) 'All Windows summary lines remain visible'
+Assert (@($script:CategoryWrites | Where-Object {$_.Text -match '\[99\]'}).Count -eq 0) 'Off-page category options are not drawn below the terminal'
+Assert (($script:CategoryWrites | Where-Object {$_.Text -match 'Page 1/2'}).Count -eq 1) 'Short root menu shows page status and controls'
+$script:CategoryClears=0
+foreach($answer in @('Next','Select')){$script:IncrementalAnswers.Enqueue($answer)}
+$choice=Read-PcCategoryMenu -Title Windows -Items $rootItems -State @{} -Description $summary -Root
+Assert ($choice -eq '15' -and $script:CategoryClears -eq 2) 'PageDown selects the corresponding option on the next page'
+foreach($answer in @('Last','Previous','Select')){$script:IncrementalAnswers.Enqueue($answer)}
+$choice=Read-PcCategoryMenu -Title Windows -Items $rootItems -State @{} -Description $summary -Root
+Assert ($choice -eq '4') 'End and PageUp keep category selection bounded across pages'
+foreach($answer in @('99')){$script:IncrementalAnswers.Enqueue($answer)}
+$state=@{}
+$choice=Read-PcCategoryMenu -Title Windows -Items $rootItems -State $state -Description $summary -Root
+Assert ($choice -eq '99' -and $state.SelectedId -eq '99') 'Numeric shortcuts still open off-page Windows options'
+foreach($answer in @('Select')){$script:IncrementalAnswers.Enqueue($answer)}
+$script:CategoryClears=0
+$choice=Read-PcCategoryMenu -Title Windows -Items $rootItems -State $state -Description $summary -Root
+Assert ($choice -eq '99' -and $script:CategoryClears -eq 1) 'Returning to an off-page category retains its selection and page'
