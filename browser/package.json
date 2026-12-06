@@ -7,6 +7,7 @@
   },
   "dependencies": {
     "@noble/hashes": "2.0.1",
+    "@sqlite.org/sqlite-wasm": "3.54.1-build1",
     "diff": "8.0.2",
     "wasmagic": "1.0.12",
     "yaml": "2.9.1"

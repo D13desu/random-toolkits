@@ -1,0 +1,5 @@
+Official @sqlite.org/sqlite-wasm 3.54.1-build1
+https://github.com/sqlite/sqlite-wasm
+https://sqlite.org/wasm/
+
+SQLite C and SQLite-origin JS are public domain. The ESM bundle retains its Emscripten MIT/NCSA and SQLite notices at the start of sqlite3.mjs. The npm packaging project declares Apache-2.0. See README.md for provenance and license links.

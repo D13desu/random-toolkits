@@ -1,0 +1,101 @@
+label {
+  display: block;
+  margin: 10px 0 6px;
+}
+.facts {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 8px 18px;
+}
+.facts dt {
+  color: var(--muted);
+}
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, Consolas, monospace;
+}
+textarea {
+  width: 100%;
+  resize: vertical;
+  font:
+    13px/1.5 ui-monospace,
+    Consolas,
+    monospace;
+  background: var(--input);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 12px;
+  border-radius: 4px;
+}
+#object {
+  width: 100%;
+}
+#warnings {
+  color: #efbf75;
+  overflow-wrap: anywhere;
+}
+.records {
+  max-height: 300px;
+}
+td {
+  max-width: 500px;
+  overflow-wrap: anywhere;
+}
+td button {
+  font:
+    12px ui-monospace,
+    Consolas,
+    monospace;
+  text-align: left;
+  max-width: 480px;
+  overflow-wrap: anywhere;
+}
+pre {
+  max-height: 500px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--input);
+  border: 1px solid var(--line);
+  padding: 14px;
+  font:
+    12px/1.6 ui-monospace,
+    Consolas,
+    monospace;
+}
+#detail {
+  height: 320px;
+}
+#page {
+  align-self: center;
+}
+.viewer-actions label {
+  margin: 0;
+}
+.topbar {
+  flex-wrap: wrap;
+}
+.filter-grid {
+  grid-template-columns: 2fr 1fr 1fr;
+}
+#source dd {
+  user-select: text;
+}
+@media (max-width: 600px) {
+  .viewer-shell {
+    padding: 16px;
+  }
+  .viewer-panel {
+    padding: 16px;
+  }
+  .filter-grid {
+    grid-template-columns: 1fr;
+  }
+  .facts {
+    grid-template-columns: 1fr;
+  }
+  .facts dd {
+    margin-bottom: 8px;
+  }
+}

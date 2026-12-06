@@ -8,6 +8,8 @@ The [XML formatter and tree viewer](https://tools.d0xd.com/inspect/#xml) preserv
 
 The [local investigation tools](https://tools.d0xd.com/forensics/#har) add HAR network analysis, Windows LNK metadata inspection and binary strings/carving. See [help and limits](forensics/README.md).
 
+The [SQLite viewer](https://tools.d0xd.com/sqlite/) browses tables and views, runs read-only SQL, exports results and inspects BLOBs locally, with optional committed WAL snapshot recovery. See [help and limits](sqlite/README.md).
+
 Personal system administration, investigation, and troubleshooting tools.
 
 Maintainers: see [Architecture and maintenance](ARCHITECTURE.md) for the source-of-truth map, extension recipes, build process, and GitHub Actions walkthrough.
