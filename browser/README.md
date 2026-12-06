@@ -72,3 +72,7 @@ The file suite includes real 50 MiB synthetic file comparisons, chunk-boundary/U
 ```sh
 BROWSER_TEST_URL=http://127.0.0.1:8765 CHROMIUM_PATH=/usr/bin/chromium node tests/Test-BrowserFileDiffUI.cjs
 ```
+
+## Local file viewers
+
+The homepage also links to `/viewer/#evtx`, `/viewer/#logs` and `/viewer/#csv`. These standalone viewers use our own JavaScript EVTX and CSV readers and run entirely on the device, with explicit opt-in offline support. See [viewer help](../viewer/README.md) for parsing coverage, limits and tests.

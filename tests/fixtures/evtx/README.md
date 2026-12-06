@@ -1,0 +1,1 @@
+Public test data from https://github.com/omerbenamram/evtx/tree/master/samples, used under the repository MIT licence included here. No parser code is used. See provenance.json for first-chunk fixture transformations. These files are public test evidence, never client uploads.

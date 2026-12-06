@@ -31,6 +31,11 @@ jobs:
           npm ci --prefix browser --no-audit --no-fund
           npm run build --prefix browser
 
+      - name: Build and test local file viewers
+        run: |
+          node viewer/build.mjs
+          node --test tests/Test-FileViewers.mjs
+
       - name: Test local browser tools
         run: node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs tests/Test-BrowserFileDiff.mjs
 

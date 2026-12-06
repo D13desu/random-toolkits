@@ -1,0 +1,18 @@
+{
+  "system.evtx": {
+    "source": "system.evtx",
+    "transform": "First chunk only; file header range/count/next-record/checksum adjusted."
+  },
+  "sysmon.evtx": {
+    "source": "sysmon.evtx",
+    "transform": "First chunk only; file header range/count/next-record/checksum adjusted."
+  },
+  "forwarded.evtx": {
+    "source": "Archive-ForwardedEvents-test.evtx",
+    "transform": "First chunk only; file header range/count/next-record/checksum adjusted."
+  },
+  "security.evtx": {
+    "source": "Security_short_selected.evtx",
+    "transform": "Unmodified."
+  }
+}
