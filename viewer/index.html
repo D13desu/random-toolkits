@@ -33,9 +33,10 @@
 </form>
 <div class="results-toolbar"><span id="result-count"></span><div class="viewer-actions"><button id="export-csv" type="button">Export filtered CSV</button><button id="export-json" type="button">Export filtered JSON</button></div></div>
 <p class="description" id="csv-sort-help" hidden>Click a column heading to sort. Cells preview up to 500 characters; select a row for full values.</p>
+<p class="description">Click a record, then use ↑/↓ to move through the filtered results, including across pages. Applied search matches are highlighted; up to 2,000 highlights per table page and detail view.</p>
 <div class="table-scroll" tabindex="0" role="region" aria-label="Loaded file records"><table><thead id="columns"></thead><tbody id="rows"></tbody></table></div>
 <div class="viewer-actions pagination"><button id="previous" type="button">Previous</button><span id="page"></span><button id="next" type="button">Next</button></div>
-<section class="record-details" aria-labelledby="detail-title"><div class="results-toolbar"><h3 id="detail-title">Record details</h3><button id="copy-detail" type="button" disabled>Copy details</button></div><p id="detail-note">Select a row to inspect its complete contents.</p><pre id="detail" tabindex="0"></pre></section>
+<section class="record-details" aria-labelledby="detail-title"><div class="results-toolbar"><h3 id="detail-title">Record details</h3><button id="copy-detail" type="button" disabled>Copy details</button></div><p id="detail-note">Select a row to inspect its complete contents. Use ↑/↓ in the table or details to move between records.</p><pre id="detail" tabindex="0"></pre></section>
 </div>
 <p class="viewer-limits">Files stay in memory until Clear, changing viewers, or leaving the page. Up to 50,000 loaded records and 64 MiB of decoded payload. Exports include only loaded, filtered records. CSV exports neutralize spreadsheet formulas.</p>
 <p class="description" id="evtx-note">EVTX parsing is our own JavaScript implementation. This is a read-only investigation aid: unsupported or damaged records are reported. Decoded XML is available; provider-specific message resources and forensic recovery of deleted records are not included.</p>
