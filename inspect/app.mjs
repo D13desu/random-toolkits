@@ -1,5 +1,7 @@
+import { INSPECTION_TIMEOUT_MS } from "./libmagic.mjs";
 import { parseXml, formatXml, xmlTree } from "./xml.mjs";
 const $ = (id) => document.getElementById(id);
+let inspectionTimer;
 let rows = [],
   selected = 0,
   page = 0,
@@ -213,6 +215,7 @@ $("tree").onkeydown = (event) => {
   renderTree(true);
 };
 function cancel() {
+  clearTimeout(inspectionTimer);
   worker?.terminate();
   worker = null;
   $("cancel").hidden = true;
@@ -264,6 +267,10 @@ $("analyse").onclick = () => {
   $("file-status").textContent = "Inspecting file and calculating SHA-256…";
   worker = new Worker("./worker.mjs", { type: "module" });
   worker.onmessage = ({ data }) => {
+    if (data.progress) {
+      $("file-status").textContent = data.progress;
+      return;
+    }
     cancel();
     if (data.error) {
       $("file-status").textContent = data.error;
@@ -277,6 +284,11 @@ $("analyse").onclick = () => {
     $("file-status").textContent =
       "Inspection worker failed. Clear and try again.";
   };
+  inspectionTimer = setTimeout(() => {
+    cancel();
+    $("file-status").textContent =
+      "Inspection exceeded 45 seconds and was stopped. Try a smaller file or retry after the engine has downloaded.";
+  }, INSPECTION_TIMEOUT_MS);
   worker.postMessage({ file });
 };
 function facts(target, values) {
@@ -326,14 +338,20 @@ function renderReport() {
   const r = report;
   $("file-results").hidden = false;
   $("export").disabled = false;
-  $("file-status").textContent =
-    "Inspection complete. Identification is based on signatures and bounded metadata parsing.";
+  $("file-status").textContent = r.identification?.fallback
+    ? "Inspection complete. Basic detection only: libmagic was unavailable."
+    : "Inspection complete. Identified locally with libmagic; detailed PE analysis is shown when available.";
   facts("file-summary", {
     Filename: r.name,
     Bytes: r.size,
     Format: r.format,
-    Confidence: r.confidence,
-    "Extension check": r.extensionCheck,
+    "Identification engine":
+      r.identification?.engine || "Basic built-in detector",
+    ...(r.basicDetection?.extensions.length
+      ? {
+          "Basic extension check": `${r.basicDetection.format}: ${r.basicDetection.extensionCheck}`,
+        }
+      : {}),
     "SHA-256": r.sha256,
   });
   $("hex").textContent = r.preview;

@@ -136,10 +136,7 @@ const { createHash } = require("node:crypto");
         .getElementById("file-status")
         .textContent.startsWith("Inspection complete"),
     );
-    assert.match(
-      await page.locator("#file-summary").innerText(),
-      /Windows Portable Executable/,
-    );
+    assert.match(await page.locator("#file-summary").innerText(), /PE32\+/);
     assert.match(await page.locator("#pe-headers").innerText(), /x64/);
     assert.match(await page.locator("#imports").innerText(), /KERNEL32.dll/);
     assert.match(await page.locator("#signature").innerText(), /NOT verified/);
@@ -155,6 +152,9 @@ const { createHash } = require("node:crypto");
       createHash("sha256").update(bytes).digest("hex"),
     );
     assert.equal(report.pe.resources[0].type, "Manifest");
+    assert.match(report.identification.engine, /libmagic 5.48/);
+    assert.equal(report.identification.fallback, undefined);
+    assert.match(report.format, /PE32\+/);
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(
       await page.evaluate(
@@ -192,7 +192,10 @@ const { createHash } = require("node:crypto");
       { timeout: 30000 },
     );
     assert.match(await page.locator("#file-summary").innerText(), /104857600/);
-    assert.match(await page.locator("#file-summary").innerText(), /PNG image/);
+    assert.match(
+      await page.locator("#file-summary").innerText(),
+      /libmagic 5.48/,
+    );
     await page.evaluate(() => {
       const transfer = new DataTransfer();
       transfer.items.add(

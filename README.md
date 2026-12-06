@@ -4,7 +4,7 @@ The [tools.d0xd.com homepage](https://tools.d0xd.com/) includes local file inves
 
 The [local text editor](https://tools.d0xd.com/editor/) adds tabs, syntax highlighting, regex find/replace and local file open/save. Draft recovery is opt-in. See [editor help and build instructions](editor/README.md).
 
-The [XML formatter and tree viewer](https://tools.d0xd.com/inspect/#xml) preserves mixed content and explores node paths. The [file inspector](https://tools.d0xd.com/inspect/#file) identifies signatures and reads Windows PE headers, imports, resources and embedded certificate metadata locally. See [help and limits](inspect/README.md).
+The [XML formatter and tree viewer](https://tools.d0xd.com/inspect/#xml) preserves mixed content and explores node paths. The [file inspector](https://tools.d0xd.com/inspect/#file) uses a self-hosted libmagic database to identify formats and reads Windows PE headers, imports, resources and embedded certificate metadata locally. See [help and limits](inspect/README.md).
 
 Personal system administration, investigation, and troubleshooting tools.
 

@@ -8,6 +8,7 @@
   "dependencies": {
     "@noble/hashes": "2.0.1",
     "diff": "8.0.2",
+    "wasmagic": "1.0.12",
     "yaml": "2.9.1"
   },
   "devDependencies": {

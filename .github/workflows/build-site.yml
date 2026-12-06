@@ -26,7 +26,7 @@ jobs:
           npm run build --prefix editor
           node --test tests/Test-BrowserEditor.mjs tests/Test-BrowserLargeEditor.mjs
 
-      - name: Build local diff engine
+      - name: Build self-hosted browser libraries
         run: |
           npm ci --prefix browser --no-audit --no-fund
           npm run build --prefix browser
@@ -42,7 +42,7 @@ jobs:
           node --test tests/Test-Eml.mjs
 
       - name: Test local file inspector
-        run: node --test tests/Test-Inspector.mjs
+        run: node --test tests/Test-Inspector.mjs tests/Test-Libmagic.mjs
 
       - name: Test local browser tools
         run: node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs tests/Test-BrowserFileDiff.mjs
