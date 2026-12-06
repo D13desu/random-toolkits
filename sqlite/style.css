@@ -38,18 +38,28 @@ textarea {
 .records {
   max-height: 300px;
 }
-td {
-  max-width: 500px;
-  overflow-wrap: anywhere;
+.records table {
+  width: max-content;
+  min-width: 100%;
 }
-td button {
+.records td {
+  max-width: none;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.records td button {
+  display: block;
+  width: max-content;
+  max-width: 480px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
   font:
     12px ui-monospace,
     Consolas,
     monospace;
   text-align: left;
-  max-width: 480px;
-  overflow-wrap: anywhere;
 }
 pre {
   max-height: 500px;
