@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>HAR, LNK &amp; binary tools — d0xd</title>
+    <link rel="stylesheet" href="/browser/style.css" />
+    <link rel="stylesheet" href="/viewer/style.css" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/"
+        >&gt;_ d0xd <span class="brand-suffix">/ investigate</span></a
+      >
+      <nav aria-label="Site">
+        <a href="/">Browser tools</a><a href="/inspect/#file">File inspector</a
+        ><a href="/viewer/">Log viewers</a>
+      </nav>
+    </header>
+    <main class="viewer-shell">
+      <section class="viewer-intro">
+        <p class="eyebrow">BROWSER INVESTIGATION · LOCAL ONLY</p>
+        <h1>Follow the evidence.</h1>
+        <p class="lede">
+          Explore network captures, Windows shortcuts and binary contents
+          without uploading or executing files.
+        </p>
+      </section>
+      <nav class="viewer-tabs" aria-label="Investigation tool">
+        <a href="#har">HAR analyser</a><a href="#lnk">LNK analyser</a
+        ><a href="#binary">Strings &amp; carving</a>
+      </nav>
+      <section class="viewer-panel">
+        <div class="viewer-heading">
+          <h2 id="title">HAR analyser</h2>
+          <a href="./README.md">Help &amp; limits</a>
+        </div>
+        <p id="description" class="description"></p>
+        <div class="file-picker">
+          <label for="file">Choose a local file</label
+          ><input id="file" type="file" />
+          <p id="limit"></p>
+        </div>
+        <div id="binary-options" hidden>
+          <label for="min-length">Minimum string length</label
+          ><input id="min-length" type="number" min="4" max="256" value="4" />
+        </div>
+        <div class="viewer-actions">
+          <button id="analyse" class="primary" type="button">
+            Analyse locally</button
+          ><button id="cancel" type="button" hidden>Cancel</button
+          ><button id="clear" type="button">Clear</button>
+        </div>
+        <p id="status" role="status" aria-live="polite">No file open.</p>
+        <div id="results" hidden>
+          <dl id="source" class="facts"></dl>
+          <div id="summary" class="summary-grid"></div>
+          <dl id="lnk-target" class="facts" hidden></dl>
+          <ul id="warnings"></ul>
+          <div class="viewer-actions">
+            <button id="export" type="button">Export analysis JSON</button
+            ><button id="strings-export" type="button" hidden>
+              Export filtered strings (.txt)</button
+            ><button id="copy" type="button">Copy selected details</button
+            ><label id="reveal-label" class="check"
+              ><input id="reveal" type="checkbox" />Show sensitive HAR values
+              (also includes them in exports)</label
+            >
+          </div>
+          <div id="list-options">
+            <label for="search">Search loaded data</label
+            ><input
+              id="search"
+              type="search"
+              placeholder="Filter requests or strings…"
+            />
+            <div class="viewer-actions">
+              <label for="view">View</label
+              ><select id="view"></select
+              ><label id="sort-label" for="sort">Order</label
+              ><select id="sort">
+                <option value="time">Timeline</option>
+                <option value="slow">Slowest first</option>
+                <option value="status">Status</option>
+              </select>
+            </div>
+            <p id="count" class="description"></p>
+            <div
+              class="table-scroll records"
+              tabindex="0"
+              aria-label="Analysis records; use up and down arrows to select"
+            >
+              <table>
+                <thead id="columns"></thead>
+                <tbody id="rows"></tbody>
+              </table>
+            </div>
+            <div class="viewer-actions">
+              <button id="previous" type="button">Previous</button
+              ><span id="page"></span
+              ><button id="next" type="button">Next</button>
+            </div>
+          </div>
+          <h3 id="detail-title">Selected entry</h3>
+          <div id="timings"></div>
+          <button id="extract" type="button" hidden>
+            Download carved file
+          </button>
+          <pre id="detail" tabindex="0"></pre>
+        </div>
+        <p class="description">
+          Files and references stay local and inert. Clear or leaving the page
+          releases the analysis. No tracking services, targets, URLs or embedded
+          content are contacted.
+        </p>
+      </section>
+    </main>
+    <script type="module" src="./app.mjs"></script>
+  </body>
+</html>

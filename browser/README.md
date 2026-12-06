@@ -80,3 +80,5 @@ The homepage also links to `/viewer/#evtx`, `/viewer/#logs` and `/viewer/#csv`. 
 The local [EML analyser](../eml/README.md) at `/eml/` reads email headers, MIME bodies, routing, inert URLs and attachment hashes using our own JavaScript MIME parser.
 
 The [XML formatter and file inspector](../inspect/README.md) at `/inspect/#xml` and `/inspect/#file` add XML structure navigation and signature / Windows PE metadata analysis. They use native XML parsing, self-hosted libmagic 5.48 (WASMagic 1.0.12 with its full default database) for identification, and our bounded binary reader for detailed PE analysis. The engine is loaded only on explicit file inspection; see the linked help for browser coverage and fallback limits.
+
+The [local investigation tools](../forensics/README.md) at `/forensics/#har`, `/forensics/#lnk` and `/forensics/#binary` analyse HAR captures, shortcut metadata and binary strings/image boundaries in disposable workers. No external dependencies or input persistence.

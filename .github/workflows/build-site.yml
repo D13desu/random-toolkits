@@ -44,6 +44,9 @@ jobs:
       - name: Test local file inspector
         run: node --test tests/Test-Inspector.mjs tests/Test-Libmagic.mjs
 
+      - name: Test local investigation tools
+        run: node --test tests/Test-Forensics.mjs
+
       - name: Test local browser tools
         run: node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs tests/Test-BrowserFileDiff.mjs
 
