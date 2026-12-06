@@ -82,3 +82,5 @@ The local [EML analyser](../eml/README.md) at `/eml/` reads email headers, MIME 
 The [XML formatter and file inspector](../inspect/README.md) at `/inspect/#xml` and `/inspect/#file` add XML structure navigation and signature / Windows PE metadata analysis. They use native XML parsing, self-hosted libmagic 5.48 (WASMagic 1.0.12 with its full default database) for identification, and our bounded binary reader for detailed PE analysis. The engine is loaded only on explicit file inspection; see the linked help for browser coverage and fallback limits.
 
 The [local investigation tools](../forensics/README.md) at `/forensics/#har`, `/forensics/#lnk` and `/forensics/#binary` analyse HAR captures, shortcut metadata and binary strings/image boundaries in disposable workers. No external dependencies or input persistence.
+
+The [SQLite viewer](../sqlite/README.md) at `/sqlite/` uses self-hosted official SQLite WebAssembly for an in-memory read-only snapshot, optional WAL recovery, browsing, SQL, exports and BLOB inspection. The engine is loaded only on explicit open and is copied by the browser library build.

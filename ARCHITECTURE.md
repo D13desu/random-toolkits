@@ -517,3 +517,7 @@ Large-file mode uses separate `file-diff-engine.mjs`, `file-diff-worker.mjs`, `f
 ## Local browser investigation tools
 
 `forensics/` serves HAR, Windows Shell Link and binary strings/carving tools. `har.mjs`, `lnk.mjs` and `binary.mjs` are pure bounded readers, called by a disposable module worker. `app.mjs` owns local file selection, redacted HAR presentation/export, paginated tables, selection and explicit byte-range downloads; input content never becomes active markup or network requests. There is no build step or runtime dependency. CI runs `tests/Test-Forensics.mjs`; optional Chromium coverage is `tests/Test-ForensicsUI.cjs`. Parsing/extraction coverage and caps are documented in `forensics/README.md`.
+
+## Local SQLite viewer
+
+`sqlite/snapshot.mjs` validates SQLite headers and reconstructs committed WAL frames into a private standalone copy. `engine.mjs` uses the official pinned SQLite engine with a read-only deserialised database, authorizer, defensive/untrusted-schema settings and statement-readonly checks. `worker.mjs` owns native state, hashes and bounded BLOB retention; `app.mjs` owns UI state, exports and worker cancellation/reopening. `browser/build.mjs` copies the unchanged official ESM/WASM to `sqlite/vendor/`. CI runs `tests/Test-Sqlite.mjs`; optional browser checks use `tests/Test-SqliteUI.cjs`. See `sqlite/README.md` for limits and provenance.
