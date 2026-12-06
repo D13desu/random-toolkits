@@ -6,6 +6,8 @@ The [local text editor](https://tools.d0xd.com/editor/) adds tabs, syntax highli
 
 The [XML formatter and tree viewer](https://tools.d0xd.com/inspect/#xml) preserves mixed content and explores node paths. The [file inspector](https://tools.d0xd.com/inspect/#file) uses a self-hosted libmagic database to identify formats and reads Windows PE headers, imports, resources and embedded certificate metadata locally. See [help and limits](inspect/README.md).
 
+The [local investigation tools](https://tools.d0xd.com/forensics/#har) add HAR network analysis, Windows LNK metadata inspection and binary strings/carving. See [help and limits](forensics/README.md).
+
 Personal system administration, investigation, and troubleshooting tools.
 
 Maintainers: see [Architecture and maintenance](ARCHITECTURE.md) for the source-of-truth map, extension recipes, build process, and GitHub Actions walkthrough.
