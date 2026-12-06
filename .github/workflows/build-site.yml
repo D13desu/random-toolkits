@@ -41,6 +41,9 @@ jobs:
           node eml/build.mjs
           node --test tests/Test-Eml.mjs
 
+      - name: Test local file inspector
+        run: node --test tests/Test-Inspector.mjs
+
       - name: Test local browser tools
         run: node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs tests/Test-BrowserFileDiff.mjs
 

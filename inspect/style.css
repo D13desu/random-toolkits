@@ -1,0 +1,133 @@
+.viewer-actions > a {
+  padding: 0.7rem;
+  border: 1px solid var(--border, #34434d);
+  border-radius: 5px;
+}
+.viewer-panel {
+  margin-top: 1.2rem;
+}
+textarea {
+  width: 100%;
+  resize: vertical;
+  font:
+    13px/1.5 ui-monospace,
+    Consolas,
+    monospace;
+  background: #101418;
+  color: #e0e8ed;
+  padding: 12px;
+  border: 1px solid #34434d;
+  border-radius: 4px;
+}
+label {
+  display: block;
+  margin: 0.7rem 0 0.4rem;
+}
+.split {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr;
+  gap: 20px;
+}
+.split > section {
+  min-width: 0;
+}
+.tree {
+  height: 360px;
+  overflow: auto;
+  border: 1px solid #34434d;
+  padding: 8px;
+}
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: max-content;
+}
+.tree-row > button {
+  padding: 5px 8px;
+  text-align: left;
+  font-family: ui-monospace, Consolas, monospace;
+}
+.tree-row[aria-selected="true"] {
+  background: #243c4b;
+}
+.tree-row > .toggle {
+  width: 30px;
+  flex-shrink: 0;
+}
+.tree-indent {
+  width: calc(var(--depth) * 16px);
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 600px;
+  overflow: auto;
+  background: #10161b;
+  border: 1px solid #34434d;
+  padding: 14px;
+  font:
+    12px/1.6 ui-monospace,
+    Consolas,
+    monospace;
+}
+#node-detail {
+  height: 360px;
+  margin-top: 0;
+}
+.facts {
+  display: grid;
+  grid-template-columns: minmax(130px, 190px) 1fr;
+  gap: 8px 18px;
+}
+.facts dt {
+  color: #9eafbc;
+}
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, Consolas, monospace;
+}
+#imports,
+#resources {
+  max-height: 500px;
+  overflow: auto;
+}
+details {
+  border-bottom: 1px solid #34434d;
+  padding: 10px 0;
+}
+summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+input[type="search"] {
+  width: 100%;
+  margin-bottom: 10px;
+}
+#tree-count {
+  align-self: center;
+}
+button:disabled {
+  opacity: 0.5;
+}
+#xml-output {
+  max-height: 400px;
+}
+@media (max-width: 750px) {
+  .split {
+    grid-template-columns: 1fr;
+  }
+  .facts {
+    grid-template-columns: 1fr;
+  }
+  .facts dd {
+    margin-bottom: 10px;
+  }
+  .topbar {
+    flex-wrap: wrap;
+  }
+  .viewer-actions {
+    flex-wrap: wrap;
+  }
+}
