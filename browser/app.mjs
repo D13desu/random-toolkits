@@ -1,6 +1,6 @@
 import { TextDiffModel } from './text-diff-model.mjs';
 import { YAMLRunner } from './yaml-client.mjs';
-import { formatJSON, encode, calculateCIDR, hashBytes, convertTimestamp, cleanupText, HASH_HEX_LENGTHS } from './tools.mjs';
+import { formatJSON, encode, hashBytes, convertTimestamp, cleanupText, HASH_HEX_LENGTHS } from './tools.mjs';
 import { DiffRunner } from './diff-client.mjs';
 import { FileDiffRunner } from './file-diff-client.mjs';
 import { FileDiffView } from './file-diff-view.mjs';
@@ -18,7 +18,6 @@ const definitions = {
   hash: { title: 'File hashes', category: 'FILE INTEGRITY', description: 'Calculate a file digest locally. SHA-1 and MD5 support legacy checksums. Use SHA-256 or stronger for integrity checks; a hash does not verify the publisher.', action: 'Calculate hash', operations: [['SHA-256', 'SHA-256'], ['SHA-384', 'SHA-384'], ['SHA-512', 'SHA-512'], ['SHA-1', 'SHA-1'], ['MD5', 'MD5']] },
   timestamp: { title: 'Timestamp converter', category: 'LOG & TIME ANALYSIS', description: 'Choose the input format explicitly. Local time uses this device’s time zone; ISO dates require Z or a UTC offset.', label: 'Timestamp or date/time', placeholder: '1735689600', action: 'Convert timestamp', operations: [['unix-s', 'Unix seconds (up to 3 decimal places)'], ['unix-ms', 'Unix milliseconds'], ['iso', 'ISO 8601 · explicit offset / Z'], ['utc', 'Calendar date/time · UTC'], ['local', 'Calendar date/time · local zone']] },
   cleanup: { title: 'Text cleanup', category: 'TEXT TRANSFORMATIONS', description: 'Sort, deduplicate, clean whitespace, or change case. Up to 1 MiB. Cleanup outputs LF line endings; reveal shows the original characters.', label: 'Text input', placeholder: 'Paste a list, log excerpt, or text to clean…', action: 'Clean up text', operations: [['trim-lines', 'Trim each line'], ['trim-trailing', 'Remove trailing spaces / tabs'], ['remove-blank', 'Remove blank / whitespace-only lines'], ['unique', 'Remove duplicate lines · exact'], ['unique-insensitive', 'Remove duplicate lines · ignore case'], ['sort-asc', 'Sort lines A–Z · natural, ignore case'], ['sort-desc', 'Sort lines Z–A · natural, ignore case'], ['collapse', 'Collapse spaces / tabs · changes indentation'], ['upper', 'UPPERCASE'], ['lower', 'lowercase'], ['lf', 'Normalize line endings to LF'], ['reveal', 'Reveal whitespace / hidden characters']] },
-  cidr: { title: 'CIDR calculator', category: 'NETWORK PLANNING', description: 'Calculate an IPv4 subnet. /31 uses point-to-point semantics; /32 describes a single host.', label: 'IPv4 address / prefix', placeholder: '192.168.1.10/24', action: 'Calculate subnet' }
 };
 let active = 'diff', generation = 0;
 function status(message, error = false) { $('status').textContent = message; $('status').dataset.error = String(error); }
@@ -48,8 +47,8 @@ function show(tool) {
   $('run').replaceChildren(document.createTextNode(def.action + ' →'));
   $('input-label').textContent = def.label || 'Text input';
   $('input').placeholder = def.placeholder || '';
-  $('input').style.minHeight = ['cidr', 'timestamp'].includes(tool) ? '65px' : '150px';
-  $('output').style.minHeight = ['cidr', 'timestamp'].includes(tool) ? '215px' : '145px';
+  $('input').style.minHeight = tool === 'timestamp' ? '65px' : '150px';
+  $('output').style.minHeight = tool === 'timestamp' ? '215px' : '145px';
   $('input').required = !['hash', 'diff', 'cleanup'].includes(tool);
   $('file').required = tool === 'hash';
   $('text-fields').hidden = tool === 'hash'; $('file-fields').hidden = tool !== 'hash';
@@ -115,7 +114,6 @@ $('tool-form').addEventListener('submit', async event => {
       case 'timestamp': result = Object.entries(convertTimestamp($('input').value, $('operation').value)).map(([label, value]) => `${label.padEnd(18)} ${value}`).join('\n'); break;
       case 'cleanup': result = cleanupText($('input').value, $('operation').value); message = $('operation').value === 'reveal' ? 'Whitespace and hidden characters are shown as labeled markers.' : 'Text cleaned locally. Output uses LF line endings.'; break;
       case 'encoding': result = encode($('input').value, $('operation').value); break;
-      case 'cidr': result = Object.entries(calculateCIDR($('input').value)).map(([label, value]) => `${label.padEnd(18)} ${value}`).join('\n'); break;
       case 'hash': {
         const file = $('file').files[0], algorithm = $('operation').value, expected = $('expected').value.trim().toLowerCase();
         if (!file) throw new Error('Choose a file first.');
