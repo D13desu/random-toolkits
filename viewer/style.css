@@ -39,3 +39,6 @@ tr[data-selected=true] td { outline:1px solid #4f87ab; background:#1d3445; }
 
 #file-names { overflow-wrap:anywhere; }
 .results-toolbar > *, .viewer-heading > * { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+
+mark.search-match { background:#68551c; color:#fff1b5; border-radius:2px; padding:0; }
+#rows tr[data-selected=true] td { border-block-color:#74b8ed; }

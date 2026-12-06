@@ -24,6 +24,10 @@ Independent strict delimited-text reader supporting quoted delimiters, doubled q
 
 CSV exports quote every field and prefix spreadsheet formula-like values with an apostrophe. JSON exports retain original text values. The exported subset follows the most recently applied filters, not unsubmitted edits in filter boxes.
 
+## Navigation and search highlights
+
+Select a record and use Up/Down in the table or detail pane to inspect the previous/next record in the applied filtered order, including across page boundaries. Arrow keys in form fields keep their normal editing behavior. Applied Search loaded data matches are highlighted case-insensitively in visible cells and full details, using text nodes and mark elements. Literal punctuation and Unicode are retained; no regular expression or HTML is interpreted. Highlighting is bounded to 2,000 marks per table page and 2,000 in details to keep large records responsive. Copying and exporting preserve plain text.
+
 ## Limits and lifecycle
 
 Up to eight files, 50 MiB each / 100 MiB combined. CSV opens one file at a time. Up to 50,000 loaded records and 64 MiB of decoded payload; these limits exclude indexing, parser trees, source text and browser overhead. Desktop browsers are recommended. EVTX input is read in 64 KiB chunks. Log/CSV files are decoded in memory. Partial loading and parse problems are always reported. The table shows at most 100 records per page; cell previews are limited to 500 characters, while details/exports retain complete values. Exports are limited to 32 MiB.

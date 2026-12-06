@@ -1,3 +1,4 @@
+import {matchRanges} from '../viewer/highlight.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -80,4 +81,14 @@ test('Literal BinXML, CDATA and XML escaping are decoded without templates',()=>
  v.setUint32(512,0x2a2a,true);v.setUint32(516,size,true);v.setBigUint64(520,1n,true);v.setBigUint64(528,116444736000000000n,true);chunk.set(bytes,536);v.setUint32(512+size-4,size,true);v.setUint32(52,crc32(chunk.subarray(512,512+size)),true);
  const header=new Uint8Array(504);header.set(chunk.subarray(0,120));header.set(chunk.subarray(128,512),120);v.setUint32(124,crc32(header),true);
  const rows=[],issues=[];parseEVTXChunk(chunk,{onRecord:r=>rows.push(r),onError:e=>issues.push(e)});assert.deepEqual(issues,[]);assert.equal(rows.length,1);assert.match(rows[0].xml,/&lt;script&gt;&amp;hello/);
+});
+
+
+test('Search highlighting finds literal case-insensitive matches without altering Unicode offsets',()=>{
+ assert.deepEqual(matchRanges('One two ONE','one'),[{start:0,end:3},{start:8,end:11}]);
+ assert.deepEqual(matchRanges('a.b aXb','a.b'),[{start:0,end:3}]);
+ assert.deepEqual(matchRanges('😀İ test İ','i'),[{start:2,end:3},{start:9,end:10}]);
+ assert.deepEqual(matchRanges('<img> & x','<img>'),[{start:0,end:5}]);
+ assert.deepEqual(matchRanges('abc',''),[]);
+ assert.equal(matchRanges('a '.repeat(10000),'a',20).length,20);
 });
