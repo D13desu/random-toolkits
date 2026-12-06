@@ -76,3 +76,5 @@ BROWSER_TEST_URL=http://127.0.0.1:8765 CHROMIUM_PATH=/usr/bin/chromium node test
 ## Local file viewers
 
 The homepage also links to `/viewer/#evtx`, `/viewer/#logs` and `/viewer/#csv`. These standalone viewers use our own JavaScript EVTX and CSV readers and run entirely on the device, with explicit opt-in offline support. See [viewer help](../viewer/README.md) for parsing coverage, limits and tests.
+
+The local [EML analyser](../eml/README.md) at `/eml/` reads email headers, MIME bodies, routing, inert URLs and attachment hashes using our own JavaScript MIME parser.

@@ -36,6 +36,11 @@ jobs:
           node viewer/build.mjs
           node --test tests/Test-FileViewers.mjs
 
+      - name: Build and test local EML analyser
+        run: |
+          node eml/build.mjs
+          node --test tests/Test-Eml.mjs
+
       - name: Test local browser tools
         run: node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs tests/Test-BrowserFileDiff.mjs
 
