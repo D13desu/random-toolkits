@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <title>XML &amp; file inspector — d0xd tools</title>
     <link rel="stylesheet" href="/browser/style.css" />
@@ -109,7 +109,7 @@
           ><button id="clear-file" type="button">Clear</button>
         </div>
         <p id="file-status" role="status" aria-live="polite">
-          Signature identification, SHA-256 and Windows executable metadata.
+          libmagic file identification, SHA-256 and Windows executable metadata.
           Files are never executed.
         </p>
         <div id="file-results" hidden>
