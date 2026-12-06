@@ -78,3 +78,5 @@ BROWSER_TEST_URL=http://127.0.0.1:8765 CHROMIUM_PATH=/usr/bin/chromium node test
 The homepage also links to `/viewer/#evtx`, `/viewer/#logs` and `/viewer/#csv`. These standalone viewers use our own JavaScript EVTX and CSV readers and run entirely on the device, with explicit opt-in offline support. See [viewer help](../viewer/README.md) for parsing coverage, limits and tests.
 
 The local [EML analyser](../eml/README.md) at `/eml/` reads email headers, MIME bodies, routing, inert URLs and attachment hashes using our own JavaScript MIME parser.
+
+The [XML formatter and file inspector](../inspect/README.md) at `/inspect/#xml` and `/inspect/#file` add XML structure navigation and signature / Windows PE metadata analysis. They use native XML parsing and our bounded binary reader, with no external dependencies.

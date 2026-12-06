@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; worker-src 'self'; connect-src 'self'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>XML &amp; file inspector — d0xd tools</title>
+    <link rel="stylesheet" href="/browser/style.css" />
+    <link rel="stylesheet" href="/viewer/style.css" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/"
+        >&gt;_ d0xd <span class="brand-suffix">/ inspect</span></a
+      >
+      <nav aria-label="Site">
+        <a href="/">Browser tools</a><a href="/viewer/">File viewers</a
+        ><a href="/editor/">Editor</a>
+      </nav>
+    </header>
+    <main class="viewer-shell">
+      <section class="viewer-intro">
+        <p class="eyebrow">LOCAL FILE INVESTIGATION</p>
+        <h1>Look inside.</h1>
+        <p class="lede">
+          Format XML, explore its structure and inspect file signatures. Your
+          data stays in this browser.
+        </p>
+      </section>
+      <nav class="viewer-actions" aria-label="Inspector tools">
+        <a href="#xml">XML formatter &amp; tree</a
+        ><a href="#file">File type &amp; PE inspector</a>
+      </nav>
+      <section id="xml-panel" class="viewer-panel">
+        <div class="viewer-heading">
+          <h2>XML formatter &amp; tree viewer</h2>
+          <a href="./README.md">Help &amp; limits</a>
+        </div>
+        <label for="xml-file">Open XML · up to 2 MiB</label
+        ><input
+          id="xml-file"
+          type="file"
+          accept=".xml,.config,.manifest,.svg,text/xml,application/xml"
+        /><label for="xml-input">XML source</label
+        ><textarea
+          id="xml-input"
+          rows="12"
+          spellcheck="false"
+          placeholder="Paste XML here…"
+        ></textarea>
+        <div class="viewer-actions">
+          <label for="indent">Indent</label
+          ><select id="indent">
+            <option value="2">2 spaces</option>
+            <option value="4">4 spaces</option></select
+          ><button id="format" type="button" class="primary">
+            Format &amp; build tree</button
+          ><button id="copy-xml" type="button" disabled>Copy formatted</button
+          ><button id="save-xml" type="button" disabled>Download XML</button
+          ><button id="clear-xml" type="button">Clear</button>
+        </div>
+        <p id="xml-status" role="status" aria-live="polite">
+          Mixed text and xml:space are preserved. DTDs and entity declarations
+          are unsupported.
+        </p>
+        <div id="xml-results" hidden>
+          <label for="tree-search">Find node name, value or path</label
+          ><input id="tree-search" type="search" />
+          <div class="split">
+            <section>
+              <h3>Structure</h3>
+              <div
+                id="tree"
+                class="tree"
+                role="tree"
+                aria-label="XML structure"
+              ></div>
+              <div class="viewer-actions">
+                <button id="tree-prev" type="button">Previous</button
+                ><span id="tree-count"></span
+                ><button id="tree-next" type="button">Next</button>
+              </div>
+            </section>
+            <section>
+              <h3>Selected node</h3>
+              <pre id="node-detail" tabindex="0"></pre>
+            </section>
+          </div>
+          <h3>Formatted XML</h3>
+          <pre id="xml-output" tabindex="0"></pre>
+        </div>
+      </section>
+      <section id="file-panel" class="viewer-panel" hidden>
+        <div class="viewer-heading">
+          <h2>File type &amp; PE inspector</h2>
+          <a href="./README.md">Help &amp; limits</a>
+        </div>
+        <label for="file-input">Choose any file · up to 100 MiB</label
+        ><input id="file-input" type="file" />
+        <div class="viewer-actions">
+          <button id="analyse" class="primary" type="button">
+            Inspect locally</button
+          ><button id="cancel" type="button" hidden>Cancel</button
+          ><button id="export" type="button" disabled>Export report JSON</button
+          ><button id="clear-file" type="button">Clear</button>
+        </div>
+        <p id="file-status" role="status" aria-live="polite">
+          Signature identification, SHA-256 and Windows executable metadata.
+          Files are never executed.
+        </p>
+        <div id="file-results" hidden>
+          <dl id="file-summary" class="facts"></dl>
+          <h3>Observations</h3>
+          <ul id="warnings"></ul>
+          <h3>First 256 bytes</h3>
+          <pre id="hex" tabindex="0"></pre>
+          <div id="pe-results" hidden>
+            <h3>PE headers</h3>
+            <dl id="pe-headers" class="facts"></dl>
+            <h3>Sections</h3>
+            <p class="description">
+              Entropy samples at most the first 256 KiB of each section. High
+              entropy alone is not a malware verdict.
+            </p>
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>RVA</th>
+                    <th>Virtual bytes</th>
+                    <th>File offset</th>
+                    <th>Raw bytes</th>
+                    <th>Access</th>
+                    <th>Entropy / sample bytes</th>
+                  </tr>
+                </thead>
+                <tbody id="sections"></tbody>
+              </table>
+            </div>
+            <h3>Imports &amp; delay imports</h3>
+            <input
+              id="import-search"
+              type="search"
+              aria-label="Filter imports"
+              placeholder="Filter DLL or symbol…"
+            />
+            <div id="imports"></div>
+            <h3>Exports</h3>
+            <pre id="exports" tabindex="0"></pre>
+            <h3>Resources &amp; version information</h3>
+            <div id="resources"></div>
+            <h3>Embedded certificates</h3>
+            <p id="signature"></p>
+            <pre id="certificates" tabindex="0"></pre>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="./app.mjs"></script>
+  </body>
+</html>
