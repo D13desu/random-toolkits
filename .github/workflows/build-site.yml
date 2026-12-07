@@ -20,6 +20,9 @@ jobs:
         shell: pwsh
         run: ./tests/Sync-Site.ps1
 
+      - name: Stamp Browser Workbench deployment version
+        run: node browser/stamp-version.mjs
+
       - name: Build local text editor
         run: |
           npm ci --prefix editor --no-audit --no-fund
