@@ -162,7 +162,7 @@ function headerRef(report, name) {
   const header = report.headers.find(
     (h) => h.name.toLowerCase() === name.toLowerCase(),
   );
-  return header ? { kind: "header", id: header.id, name: header.name } : null;
+  return header ? { kind: "header", id: header.id, name: header.name } : report.format === 'msg' ? {kind:'mapi',property:name} : null;
 }
 function forwarded(report, parseAddresses) {
   const blocks = [],
@@ -264,9 +264,10 @@ export function enrichInvestigation(
     };
   const forward = forwarded(report, parseAddresses),
     isForward = forward.blocks.length > 0;
-  const scope = isForward
+  let scope = isForward
     ? "The available authentication and Received headers describe the outer forwarding message. They do not authenticate the original message quoted in its body. Original delivery headers are not available in these inline quotes."
     : "Authentication and routing are unverified claims in the available outer-message headers; no DNS or cryptographic verification was performed.";
+  if(report.format==='msg'&&!report.msg?.preservedInternetHeaders)scope='Internet authentication headers and original Received routing were not preserved in this MSG. MAPI properties do not establish SPF, DKIM or DMARC results. '+scope;
   if (isForward)
     add(
       "INLINE_FORWARD",
@@ -282,7 +283,7 @@ export function enrichInvestigation(
   ])
     for (const address of report[key])
       identities.push({
-        scope: "Outer " + name,
+        scope: report.format==='msg'&&!report.headers.some(h=>h.name.toLowerCase()===name.toLowerCase())?'MSG '+name+' property':"Outer " + name,
         address,
         evidence: [headerRef(report, name)],
       });
@@ -477,7 +478,7 @@ export function enrichInvestigation(
         name: "Received",
       });
   }
-  indicator("sha256", report.sha256, "Original EML hash", { kind: "source" });
+  indicator("sha256", report.sha256, "Original message hash", { kind: "source" });
   for (const attachment of report.attachments)
     if (attachment.sha256)
       indicator("sha256", attachment.sha256, "Decoded attachment hash", {
@@ -523,13 +524,16 @@ function sourceLabel(ref) {
     ? `${ref.name} (${ref.id})`
     : ref.kind === "part"
       ? `MIME part ${ref.part}${ref.line ? " · readable line " + ref.line : ""} · ${ref.mode}`
-      : ref.kind === "attachment"
+      : ref.kind === "mapi"
+          ? 'MSG property '+ref.property
+          : ref.kind === "attachment"
         ? `Attachment part ${ref.part}`
         : "Original EML bytes";
 }
 export function indicatorExport(report) {
   return {
     sourceSha256: report.sha256,
+    sourceContainer: report.msg?.sourceContainer ?? null,
     scope:
       "Observed indicators, not a malicious-only list. Values are defanged; evidence references retain their message scope.",
     indicators: report.investigation.indicators.map((i) => ({
@@ -545,7 +549,7 @@ export function investigationSummary(report) {
     lines = [
       "EMAIL INVESTIGATION · LOCAL ANALYSIS",
       `Subject: ${report.subject}`,
-      `Original EML SHA-256: ${report.sha256}`,
+      `Original message SHA-256: ${report.sha256 || "Unavailable for embedded storage"}`,
       `Outer From: ${report.from.map((a) => (a.name ? a.name + " " : "") + "<" + a.address + ">").join(", ") || "(not recorded)"}`,
       `Outer date UTC: ${report.dateUTC || "(not recorded)"}`,
       "",
