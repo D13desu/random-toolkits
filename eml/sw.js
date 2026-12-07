@@ -1,5 +1,5 @@
 // Opt-in application-only cache. No message content, attachment or report storage.
-const CACHE='d0xd-eml-c7efbdde4db47945';
+const CACHE='d0xd-eml-b93d0c70fef2fdb1';
 const ASSETS=['/eml/','/eml/index.html','/eml/app.mjs','/eml/parser.mjs','/eml/cfb.mjs','/eml/rtf.mjs','/eml/msg.mjs','/eml/reader.mjs','/eml/investigation.mjs','/eml/worker.mjs','/eml/style.css','/eml/README.md','/browser/style.css','/viewer/style.css'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('d0xd-eml-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));

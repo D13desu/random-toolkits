@@ -1,20 +1,14 @@
 import {readFile,writeFile} from 'node:fs/promises';
-import {execFileSync} from 'node:child_process';
 const root=new URL('../',import.meta.url);
 const {version:base}=JSON.parse(await readFile(new URL('version.json',import.meta.url),'utf8'));
 if(!/^\d+\.\d+\.\d+$/.test(base))throw Error('Browser Workbench base version must be major.minor.patch.');
-let sha=process.env.GITHUB_SHA||'';
-if(!sha){try{sha=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();}catch{}}
-if(sha&&!/^[a-f\d]{40,64}$/i.test(sha))throw Error('Invalid source commit.');
 const run=process.env.GITHUB_RUN_NUMBER||'';
 if(run&&!/^[1-9]\d*$/.test(run))throw Error('Invalid build number.');
-if(process.env.GITHUB_ACTIONS==='true'&&(!run||!sha))throw Error('Deployment version needs a build number and source commit.');
+if(process.env.GITHUB_ACTIONS==='true'&&!run)throw Error('Deployment version needs a build number.');
 const version=run?`${base}+build.${run}`:`${base}-dev`;
-const url=sha?`https://github.com/D13desu/random-toolkits/commit/${sha}`:'https://github.com/D13desu/random-toolkits';
-const title=run?`Deployed source commit ${sha}`:`Local development build${sha?' · '+sha.slice(0,7):''}`;
 const path=new URL('index.html',root),html=await readFile(path,'utf8');
-const pattern=/<a id="workbench-version"[^>]*>[^<]*<\/a>/g;
+const pattern=/<span id="workbench-version"[^>]*>[^<]*<\/span>/g;
 if([...html.matchAll(pattern)].length!==1)throw Error('Expected exactly one homepage version label.');
-const result=html.replace(pattern,`<a id="workbench-version" class="version-badge" data-version="${version}" href="${url}" title="${title}" aria-label="Browser Workbench version ${version}; view source commit">v${version}</a>`);
+const result=html.replace(pattern,`<span id="workbench-version" class="version-badge" data-version="${version}" aria-label="Browser Workbench version ${version}">v${version}</span>`);
 await writeFile(process.argv[2]||path,result);
-console.log(`Stamped Browser Workbench v${version}${sha?' · '+sha.slice(0,7):''}.`);
+console.log(`Stamped Browser Workbench v${version}.`);
