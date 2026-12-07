@@ -83,3 +83,7 @@ The [XML formatter and file inspector](../inspect/README.md) at `/inspect/#xml` 
 The [local investigation tools](../forensics/README.md) at `/forensics/#har`, `/forensics/#lnk` and `/forensics/#binary` analyse HAR captures, shortcut metadata and binary strings/image boundaries in disposable workers. No external dependencies or input persistence.
 
 The [SQLite viewer](../sqlite/README.md) at `/sqlite/` uses self-hosted official SQLite WebAssembly for an in-memory read-only snapshot, optional WAL recovery, browsing, SQL, exports and BLOB inspection. The engine is loaded only on explicit open and is copied by the browser library build.
+
+## Browser Workbench deployment version
+
+The homepage shows its version beside BROWSER WORKBENCH, including on mobile. `version.json` holds the base semantic version. The site workflow runs `node browser/stamp-version.mjs` to stamp `v1.0.0+build.<GitHub run number>` into the deployed HTML, linked to the exact source commit. Each deployment has a distinct build identifier without manually editing the page. Local/source checkouts show `-dev`; no runtime metadata request or JavaScript is needed to display the label. Update the base version deliberately for a named release. CLI toolkit versions are independent.
