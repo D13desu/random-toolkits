@@ -116,8 +116,10 @@ input::file-selector-button { background: #25333f; color: #e3edf6; border: 1px s
 .toolkit-grid .eyebrow { font-size: 9px; color: #8aacc6; margin-bottom: 6px; }
 .toolkit-grid h3 { font-size: 17px; letter-spacing: -.2px; }
 .toolkit-grid p { font-size: 12px; color: var(--muted); min-height: 36px; margin: 9px 0 15px; }
-.toolkit-grid a { font-size: 11px; font-weight: 600; text-decoration: none; display: flex; justify-content: space-between; color: #85bce5; border-top: 1px solid #2e3740; padding-top: 12px; }
-.toolkit-grid a:hover { color: #c0e4ff; }
+.toolkit-grid article { min-width: 0; }
+.toolkit-launch { border-top: 1px solid var(--line); padding-top: 12px; display: flex; align-items: flex-start; gap: 8px; }
+.toolkit-launch code { flex: 1; min-width: 0; font: 11px/1.7 var(--mono); color: #85bce5; overflow-wrap: anywhere; white-space: pre-wrap; user-select: all; }
+.toolkit-launch button { flex-shrink: 0; font-size: 11px; padding: 5px 8px; }
 .terminal-note { font-size: 11px; color: var(--muted); margin-top: 12px; }
 footer { max-width: 1216px; margin: 0 auto; border-top: 1px solid #2b333b; padding: 18px 0 24px; display: flex; align-items: center; gap: 22px; }
 footer .brand { font-size: 14px; gap: 8px; }

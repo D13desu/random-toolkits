@@ -173,3 +173,20 @@ $('file-export').addEventListener('click', async () => {
     if (token === generation) { $('file-export').disabled = !textDiff && !fileRunner.worker; $('run').disabled = false; $('cancel-diff').hidden = true; $('diff-progress').hidden = true; }
   }
 });
+
+for (const button of document.querySelectorAll('[data-copy-command]')) {
+  button.addEventListener('click', async () => {
+    const command = document.getElementById(button.dataset.copyCommand);
+    try {
+      await navigator.clipboard.writeText(command.textContent);
+      button.textContent = 'Copied';
+      setTimeout(() => { button.textContent = 'Copy'; }, 2000);
+    } catch {
+      const selection = window.getSelection(), range = document.createRange();
+      range.selectNodeContents(command);
+      selection.removeAllRanges(); selection.addRange(range);
+      command.focus();
+      button.textContent = 'Copy selected text';
+    }
+  });
+}
