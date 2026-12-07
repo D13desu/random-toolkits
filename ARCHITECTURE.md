@@ -521,3 +521,7 @@ Large-file mode uses separate `file-diff-engine.mjs`, `file-diff-worker.mjs`, `f
 ## Local SQLite viewer
 
 `sqlite/snapshot.mjs` validates SQLite headers and reconstructs committed WAL frames into a private standalone copy. `engine.mjs` uses the official pinned SQLite engine with a read-only deserialised database, authorizer, defensive/untrusted-schema settings and statement-readonly checks. `worker.mjs` owns native state, hashes and bounded BLOB retention; `app.mjs` owns UI state, exports and worker cancellation/reopening. `browser/build.mjs` copies the unchanged official ESM/WASM to `sqlite/vendor/`. CI runs `tests/Test-Sqlite.mjs`; optional browser checks use `tests/Test-SqliteUI.cjs`. See `sqlite/README.md` for limits and provenance.
+
+## EML investigation enrichment
+
+`eml/investigation.mjs` adds bounded inline-forward extraction, Unicode-name inspection, grouped reference comparisons, typed observed indicators and defanged summary/export formatting to the passive MIME report. `parser.mjs` supplies decoded evidence and stable header/MIME IDs; Received IP extraction inspects only connecting from clauses. The UI uses text nodes and evidence buttons to switch to the exact header or MIME representation. The module is included in the opt-in application-only offline allowlist/version hash. Synthetic tests live in `Test-EmlInvestigation.mjs` and `Test-EmlInvestigationUI.cjs`; no client messages are repository fixtures.
