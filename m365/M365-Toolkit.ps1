@@ -1,6 +1,6 @@
 #requires -Version 7.4
-# M365 Toolkit 0.6.2 - LIVE ONLY - read-only investigation
-$script:M365ToolkitVersion='0.6.2'
+# M365 Toolkit 0.6.3 - LIVE ONLY - read-only investigation
+$script:M365ToolkitVersion='0.6.3'
 $ErrorActionPreference = 'Stop'
 $script:OutDir = Join-Path $PSScriptRoot 'reports'
 # BEGIN M365 MENU ENGINE
@@ -14,7 +14,7 @@ function Clear-PcMenuScreen {
 function ConvertFrom-PcMenuKey($Key) {
     switch([string]$Key.Key){
         'UpArrow'{return 'Up'} 'DownArrow'{return 'Down'}
-        'Enter'{return 'Select'} 'Escape'{return 'Back'} 'Backspace'{return 'Back'}
+        'Q'{return 'Back'} 'Enter'{return 'Select'} 'Escape'{return 'Back'} 'Backspace'{return 'Back'}
         'PageUp'{return 'Previous'} 'PageDown'{return 'Next'}
         'Home'{return 'First'} 'End'{return 'Last'}
     }
@@ -28,14 +28,13 @@ function Write-PcMenuSelection([string]$Digits) {
     Write-Host ("`rSelection: {0,-10}" -f ($Digits+'_')) -NoNewline -ForegroundColor Cyan
 }
 function Read-PcMenuInput([bool]$Keyboard) {
-    if(-not $Keyboard){return Read-Host 'Number / Enter: select | B/0: back'}
+    if(-not $Keyboard){$answer=Read-Host 'Number / Enter: select | Q/B/0: back | Ctrl+C: quit';if($answer -match '^(?i:q)$'){return 'Back'};return $answer}
     $digits=''
     Write-PcMenuSelection $digits
     try {
         while($true){
             $key=Read-PcMenuKey
             if(Test-PcMenuQuitKey $key){throw [OperationCanceledException]::new('Windows Toolkit quit requested.')}
-            if($key.Key -eq 'Backspace' -and $digits.Length){$digits=$digits.Substring(0,$digits.Length-1);Write-PcMenuSelection $digits;continue}
             $value=ConvertFrom-PcMenuKey $key
             if($value -match '^\d$'){if($digits.Length -lt 9){$digits+=$value};Write-PcMenuSelection $digits;continue}
             if($value -eq 'Select' -and $digits.Length){return $digits}
@@ -175,7 +174,7 @@ function Show-PcMenu {
             $rowHeights[$i]=Write-PcMenuDisplayItem $rows[$i] $displayKeys[[string]$rows[$i].Id] ($i -eq $selected) $width $menuDetailLines -ExpandedPreview:$ExpandedPreview -Compact:$Compact
         }
         Write-Host ("Page {0}/{1} | {2} items" -f ($page+1),[math]::Max(1,[math]::Ceiling($rows.Count/[double]$size)),$rows.Count)
-        $footer=if($keyboard){'Arrows: select | Enter: open | Esc/Backspace: back'}else{'Number/Enter: open | B/0: back'}
+        $footer=if($keyboard){'Arrows: select | Enter: open | Esc/Backspace/Q: back'}else{'Number/Enter: open | B/0: back'}
         if($rows.Count -gt $size){$footer+=' | N/P: pages'}
         if($Filterable){$footer+=' | F: filter'}
         if($Refreshable){$footer+=' | R: refresh'}
@@ -189,7 +188,7 @@ function Show-PcMenu {
             $choice=$answer.Trim();$open=$false;$navigated=$false;$oldSelected=$selected
             if($Commands.ContainsKey($choice)){return [pscustomobject]@{Action='Command';Command=$choice.ToUpperInvariant();Item=$null;State=$State}}
             switch($choice.ToUpperInvariant()){
-                {$_ -in @('BACK','B','0')}{return [pscustomobject]@{Action='Back';Item=$null;State=$State}}
+                {$_ -in @('BACK','B','Q','0')}{return [pscustomobject]@{Action='Back';Item=$null;State=$State}}
                 'UP'{$selected=[math]::Max(0,$selected-1);$navigated=$true}
                 'DOWN'{$selected=[math]::Min($rows.Count-1,$selected+1);$navigated=$true}
                 'FIRST'{$selected=0;$navigated=$true} 'LAST'{$selected=$rows.Count-1;$navigated=$true}
@@ -297,7 +296,7 @@ function Read-PcCategoryMenu {
             if($Root){
                 if($keyboard){Write-Host (Format-PcMenuText 'Arrows + Enter or number + Enter | Ctrl+C: quit' $width)}
                 else{Write-Host (Format-PcMenuText 'Number + Enter | Ctrl+C: quit' $width)}
-            }elseif($keyboard){Write-Host (Format-PcMenuText 'Arrows + Enter or number + Enter | Esc/Backspace/B/0: back' $width)}
+            }elseif($keyboard){Write-Host (Format-PcMenuText 'Arrows + Enter or number + Enter | Esc/Backspace/Q/B/0: back' $width)}
             else{Write-Host (Format-PcMenuText 'Number + Enter | B / 0: back' $width)}
             $promptTop=if($cursorControl){Get-PcMenuCursorTop}else{-1}
             if($cursorControl){
@@ -316,7 +315,7 @@ function Read-PcCategoryMenu {
         }
         $oldSelected=$selected
         if($null -eq $answer){return 'B'}
-        if($answer.Trim() -in @('Back','B','0')){if($Root){continue};return 'B'}
+        if($answer.Trim() -in @('Back','B','Q','0')){if($Root){continue};return 'B'}
         $item=$null
         switch($answer.Trim().ToUpperInvariant()){
             'UP'{$selected=[math]::Max(0,$selected-1)}
@@ -390,7 +389,7 @@ function Read-M365MenuChoice([string]$Prompt='Select',[switch]$AllowRedraw) {
  try{
   if(-not $script:M365MenuRows.Count){return Read-Host $Prompt}
   $title=[string]$script:M365MenuTitle
-  $choice=Read-PcCategoryMenu -Title $title -Items $script:M365MenuRows -State (Get-M365MenuState ('category:'+ $title))
+  $choice=Read-PcCategoryMenu -Title $title -Items $script:M365MenuRows -State (Get-M365MenuState ('category:'+ $title)) -Root:($title -eq 'Main menu')
   if($choice -eq 'B'){return '0'}
   return $choice
  }finally{Reset-M365Menu}
@@ -1873,4 +1872,4 @@ function Show-M365HealthDashboard {
  }
 }
 
-while($true){Head 'Main menu'; Show-ConnectionSummary; Write-Menu "[1] List all tenant users`n[2] User overview`n[3] Full user investigation`n[4] Mailbox configuration`n[5] Forwarding and inbox rules`n[6] Sign-in activity`n[7] Mailbox permissions`n[8] Conditional Access policies`n`n[H] Microsoft 365 tenant health dashboard`n[G] Microsoft 365 global/public status (no sign-in)`n[F] Tenant-wide mailbox forwarding report`n[M] Mail flow`n[Q] Security and quarantine`n[I] Tenant-wide IP investigation`n[R] Risky users / unusual travel`n[C] Connection management`n`n[0] Exit"; $choice=(Read-M365MenuChoice).Trim().ToUpperInvariant(); if($choice -eq '0'){break}; try { switch($choice){ '1'{Tenant-Users} '2'{User-Overview} '3'{Full-UserInvestigation} '4'{Mailbox} '5'{Rules} '6'{Signins} '7'{Permissions} '8'{ConditionalAccess-Policies} 'I'{Investigate-IP} 'R'{Risk-Menu} 'G'{Show-M365PublicHealthDashboard} 'H'{Show-M365HealthDashboard} 'F'{Show-TenantForwardingReport} 'M'{Mail-FlowMenu} 'Q'{Security-Menu} 'C'{Connection-Menu} default{Write-Host 'Unknown option';Wait-Key} } }catch{Write-Host "Operation failed: $($_.Exception.Message)" -ForegroundColor Red;Wait-Key} }
+while($true){Head 'Main menu'; Show-ConnectionSummary; Write-Menu "[1] List all tenant users`n[2] User overview`n[3] Full user investigation`n[4] Mailbox configuration`n[5] Forwarding and inbox rules`n[6] Sign-in activity`n[7] Mailbox permissions`n[8] Conditional Access policies`n`n[H] Microsoft 365 tenant health dashboard`n[G] Microsoft 365 global/public status (no sign-in)`n[F] Tenant-wide mailbox forwarding report`n[M] Mail flow`n[S] Security and quarantine`n[I] Tenant-wide IP investigation`n[R] Risky users / unusual travel`n[C] Connection management`n`n[0] Back (Ctrl+C to quit)"; $choice=(Read-M365MenuChoice).Trim().ToUpperInvariant(); if($choice -eq '0'){continue}; try { switch($choice){ '1'{Tenant-Users} '2'{User-Overview} '3'{Full-UserInvestigation} '4'{Mailbox} '5'{Rules} '6'{Signins} '7'{Permissions} '8'{ConditionalAccess-Policies} 'I'{Investigate-IP} 'R'{Risk-Menu} 'G'{Show-M365PublicHealthDashboard} 'H'{Show-M365HealthDashboard} 'F'{Show-TenantForwardingReport} 'M'{Mail-FlowMenu} 'S'{Security-Menu} 'C'{Connection-Menu} default{Write-Host 'Unknown option';Wait-Key} } }catch{Write-Host "Operation failed: $($_.Exception.Message)" -ForegroundColor Red;Wait-Key} }

@@ -14,7 +14,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 TOOLKIT = ROOT / 'lin/Linux-Toolkit.sh'
 
 
-def run(script, steps, rows=40, columns=100, terminal_type='xterm'):
+def run(script, steps, rows=40, columns=100, terminal_type='xterm', expected_codes=(0,)):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
     original = termios.tcgetattr(slave)
@@ -28,13 +28,15 @@ def run(script, steps, rows=40, columns=100, terminal_type='xterm'):
     proc.stdin.write(script.encode())
     proc.stdin.close()
     output = b''
+    consumed = 0
     deadline = time.monotonic() + 10
     try:
         for marker, keys in steps:
-            while marker not in output:
+            while marker not in output[consumed:]:
                 assert time.monotonic() < deadline, output
                 if select.select([master], [], [], .1)[0]:
                     output += os.read(master, 65536)
+            consumed = output.index(marker, consumed) + len(marker)
             if keys == b'RESIZE':
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 90, 0, 0))
                 os.write(master, b'\x1b[B')
@@ -46,7 +48,7 @@ def run(script, steps, rows=40, columns=100, terminal_type='xterm'):
                 output += os.read(master, 65536)
         while select.select([master], [], [], .05)[0]:
             output += os.read(master, 65536)
-        assert proc.returncode == 0, output
+        assert proc.returncode in expected_codes, output
         assert termios.tcgetattr(slave) == original, 'Menu left terminal modes changed'
         return output
     finally:
@@ -75,11 +77,11 @@ assert output.count(b'First action') == 3, 'Expected one repaint, plus two initi
 assert b'\x1b[2J' not in output, 'Arrow movement cleared the terminal'
 print('PASS: Arrows repaint only changed rows; Enter and returning selection work with piped stdin')
 
-for keys, expected in [(b'12\n', b'12'), (b'12\x7f\n', b'1'), (b'\x1b[F\n', b'B'),
-                       (b'b', b'B'), (b'\x1b', b'0')]:
+for keys, expected in [(b'12\n', b'12'), (b'12\x7f', b'0'), (b'\x1b[F\n', b'B'),
+                       (b'b', b'B'), (b'q', b'0'), (b'\x1b', b'0')]:
     output = run(fixture + 'show_menu\n', [(b'Select: ', keys)])
     assert b'RESULT:' + expected in output, output
-print('PASS: Multidigit input, editing, End, letter shortcuts and Escape return expected actions')
+print('PASS: Multidigit input, Backspace return, End, letter shortcuts and Escape return expected actions')
 
 output = run(fixture + 'show_menu\n', [(b'Select: ', b'RESIZE'),
              (b'Terminal resized', b'12\n')])
@@ -87,9 +89,9 @@ assert b'RESULT:12' in output, output
 print('PASS: Resize abandons stale cursor coordinates and accepts typed selection')
 
 # This is the actual executable script on stdin, as used by curl | bash.
-output = run(TOOLKIT.read_text(), [(b'Select: ', b'q')])
+output = run(TOOLKIT.read_text(), [(b'Select: ', b'q'), (b'Select: ', b'\x1b'), (b'Select: ', b'\x7f'), (b'Select: ', b'\x03')], expected_codes=(130, -2))
 assert ('LINUX TOOLKIT ' + (ROOT / 'lin/VERSION').read_text().strip()).encode() in output, output
-print('PASS: Full toolkit runs from a pipe and reads quit from /dev/tty')
+print('PASS: Full toolkit runs from a pipe and quits with Ctrl+C from /dev/tty')
 
 for options in [dict(rows=8), dict(columns=30), dict(terminal_type='dumb')]:
     output = run(fixture + 'show_menu\n', [(b'Select: ', b'12\n')], **options)

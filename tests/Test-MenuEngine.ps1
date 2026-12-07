@@ -51,7 +51,7 @@ $null=Read-PcCategoryMenu 'Windows > Concise' @((New-PcMenuItem '1' 'Legacy tool
 $categoryText=$script:Output -join '|'
 Assert ($categoryText -notmatch 'PowerShell 5\.1|descriptive text|Administrator|Preview and remove files') 'Category menus suppress verbose inline descriptions and legacy runtime labels'
 Assert ($categoryText -match 'Modern tool - PowerShell 7\.4\+' -and $categoryText -match 'Cleanup \[CHANGES SYSTEM\]') 'Category menus retain PowerShell 7 requirements and essential change badges'
-$script:Output.Clear();Feed @('B','0','Back','1')
+$script:Output.Clear();Feed @('B','0','Back','Q','1')
 $rootResult=Read-PcCategoryMenu 'Windows' @((New-PcMenuItem '1' 'Open')) @{} -Root
 Assert ($rootResult -eq '1' -and ($script:Output -join '|') -match 'Ctrl\+C: quit') 'Root menu ignores every back control and advertises Ctrl+C as the only quit action'
 Feed @('B');Assert ((Read-PcCategoryMenu 'Windows > Child' @((New-PcMenuItem '1' 'Open')) @{}) -eq 'B') 'Submenus continue to return on back controls'
@@ -95,10 +95,11 @@ Assert (($script:DetailColors -join ',') -eq 'Cyan,Cyan') 'Both description line
 
 $script:RawKeys=New-Object 'Collections.Generic.Queue[ConsoleKeyInfo]'
 function Read-PcMenuKey {if(-not $script:RawKeys.Count){throw 'Unexpected key read'};$script:RawKeys.Dequeue()}
-foreach($pair in @(@('D1','1'),@('D2','2'),@('Backspace',[char]8),@('D0','0'),@('Enter',[char]13))){$script:RawKeys.Enqueue([ConsoleKeyInfo]::new([char]$pair[1],[ConsoleKey]$pair[0],$false,$false,$false))}
+foreach($pair in @(@('D1','1'),@('D2','2'),@('D0','0'),@('Enter',[char]13))){$script:RawKeys.Enqueue([ConsoleKeyInfo]::new([char]$pair[1],[ConsoleKey]$pair[0],$false,$false,$false))}
 $script:Output.Clear()
-Assert ((Read-PcMenuInput $true) -eq '10') 'Visible input supports multidigit selection and Backspace editing'
-Assert (($script:Output -join '|') -match 'Selection: 12_' -and ($script:Output -join '|') -match 'Selection: 10_') 'Typed digits are displayed before submission'
+Assert ((Read-PcMenuInput $true) -eq '120') 'Visible input supports multidigit selection'
+Assert (($script:Output -join '|') -match 'Selection: 12_' -and ($script:Output -join '|') -match 'Selection: 120_') 'Typed digits are displayed before submission'
+foreach($key in @('Backspace','Q')){$script:RawKeys.Enqueue([ConsoleKeyInfo]::new([char]0,[ConsoleKey]$key,$false,$false,$false));Assert ((Read-PcMenuInput $true) -eq 'Back') "$key returns to the parent menu"}
 $script:RawKeys.Enqueue([ConsoleKeyInfo]::new('3',[ConsoleKey]::D3,$false,$false,$false))
 $script:RawKeys.Enqueue([ConsoleKeyInfo]::new([char]27,[ConsoleKey]::Escape,$false,$false,$false))
 Assert ((Read-PcMenuInput $true) -eq 'Back') 'Escape cancels pending numeric input'
