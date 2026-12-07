@@ -10,3 +10,9 @@ pre { max-height:650px; overflow:auto; background:#0f151a; border:1px solid var(
 .result-pass { color:#b6dfbc; }.result-fail { color:#efbaad; }
 #links td:first-child,#attachments td:first-child { min-width:240px; }#attachments td:nth-child(3) { min-width:220px; }
 @media(max-width:540px){.identity-grid { grid-template-columns:minmax(0,1fr); gap:4px; }.identity-grid dd { margin-bottom:10px; }.analysis-tabs button { flex:1 1 30%; }}
+.finding { border:1px solid #425464; border-left:3px solid #d5ab55; padding:12px 16px; margin:10px 0; border-radius:4px; }
+.finding h4 { margin:0 0 8px; }.finding p,#evidence-note { white-space:pre-wrap; overflow-wrap:anywhere; }
+#unicode-names mark { background:#564329; color:#ffe0a6; padding:1px 3px; border-radius:3px; }
+#unicode-names p { font:18px var(--mono); overflow-wrap:anywhere; }
+#forwards article,#unicode-names article { border-bottom:1px solid var(--line); padding:10px 0; }
+#link-comparisons td,#identity-comparisons td { min-width:160px; }#reference-kind { width:100%; margin-bottom:12px; }

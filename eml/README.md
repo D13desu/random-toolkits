@@ -24,6 +24,22 @@ Bodies without a declared charset are attempted as UTF-8. Invalid unencoded UTF-
 
 Review cues describe observable identity/URL differences. They do not classify a message as safe or malicious; legitimate mailing platforms commonly use different From, Reply-To and Return-Path domains.
 
+## Evidence-led investigation
+
+The summary now separates **outer-message identity/authentication** from **unverified inline forwarded claims**. Bounded English/Spanish Gmail/Outlook-style forward markers and From/De, Date/Fecha/Sent/Enviado, Subject/Asunto and To/Para labels are recognised in decoded readable bodies. Matching plain-text/HTML alternatives become one quoted block with separate source references. A subject such as Fwd alone is only a hint. These are body claims, not reconstructed original RFC 5322 headers: available SPF/DKIM/DMARC/ARC reports and Received routing cannot authenticate the original message in an inline quote. For that, obtain the original saved EML. Attached message/rfc822 files still require separate extraction/opening.
+
+Display-name inspection checks outer From/Reply-To names and quoted senders for mixed Latin/Cyrillic/Greek letters and format controls. Confusable characters are highlighted with Unicode codes and script names; an explicitly labelled Latin-lookalike preview uses a small known-character mapping. This is not exhaustive UTS #39 homograph detection, brand verification or a phishing verdict. Ordinary accented Latin names are not flagged just for being non-ASCII; multilingual identities can be legitimate.
+
+The summary presents **displayed URL → actual HTML destination** comparisons, including both portal/password-reset labels when they share one target. Sender domains are compared with displayed website hosts using literal DNS boundaries. No public-suffix/registrable-domain, ownership, reputation or brand assertion is made; legitimate providers commonly use different domains.
+
+The Links view groups repeated values **by reference kind and destination**, keeping text mentions/plain-text alternatives separate from HTML destinations, resources and header references. Different labels and source MIME parts are retained. The default shows HTML/header/resource references; text-only messages fall back to text references. Plain-text mail clients may auto-link those mentions. URL path case is preserved when deduplicating. Copy URL retains the observed raw URL, so use the defanged export when sharing indicators.
+
+Findings have buttons to open the supporting MIME body/HTML source or exact header. Body evidence includes its part ID and readable line when available; the quoted context is shown as inert text. Header IDs are stable within the parsed message. Routing IP extraction is restricted to connecting `from` clauses and validated literal addresses; dotted queue IDs/dates and by-only hosts are not promoted to sender IPs. Routing remains unverified outer-message evidence, not attribution of the original sender.
+
+**Copy investigation summary** produces a defanged text report with source hash, outer identity/date, reported authentication scope, quoted senders, findings and evidence locations. **Export defanged indicators** produces deduplicated observed URLs, domains, sender/mailto addresses, reported routing IPs and message/attachment hashes, retaining roles and evidence references. Values use hxxp(s), [.] and [@] (IPv6 colons are bracketed); raw quotes/URLs are not included in that indicator export. These are not malicious-only blocking lists—text mentions, forwarding infrastructure and legitimate destinations are explicitly labelled. Full analysis JSON continues to retain original values and structured findings.
+
+Enrichment retains 20 distinct forward blocks with 20 source references each, inspects the first 200 sender identities, and keeps up to 100 Unicode-name cues/findings and 2,500 indicators. Summary copying includes the first 50 findings with bounded descriptions. Retention-limit observations flag incomplete enrichment. Existing MIME/body/reference limits still apply. All enrichment remains local; no links, DNS records, reputation systems or tracking services are contacted.
+
 ## Bounds and lifecycle
 
 One message up to 25 MiB. Up to 200 MIME parts / 20 nesting levels, 256 KiB / 2,000 fields per header block, and a 100 MiB cumulative MIME processing budget. Body analysis is limited to 2 MiB per body and 8 MiB across bodies. Content previews show up to 200,000 characters per body representation; original source preview shows up to 256 KiB. Up to 1,000 extracted references; tables preview up to 200 filtered headers/links, with bounded long-cell previews. Observations and view-specific notes identify analysis/preview limits and malformed content. The original source download remains complete.
@@ -36,6 +52,9 @@ Prepare for offline use installs a Service Worker scoped to `/eml/`. Its explici
 
 ## Validation
 
-`node --test tests/Test-Eml.mjs` exercises synthetic RFC/MIME messages, decoded metadata and exact attachment/source hashes, multipart boundaries, encodings and international filenames, untrusted authentication reports, routing, dates, inert HTML, extraction bounds and malformed content.
+`node --test tests/Test-Eml.mjs tests/Test-EmlInvestigation.mjs` exercises synthetic RFC/MIME messages, decoded metadata and exact attachment/source hashes, multipart boundaries, encodings and international filenames, untrusted authentication reports, routing, dates, inert HTML, extraction bounds and malformed content.
 
 With the repository served locally and Playwright/Chromium installed, run `node tests/Test-EmlUI.cjs`. This checks the actual worker/UI, HTML/resource isolation, header/link filtering, body views, byte-exact attachment/original/report downloads, copying, clearing/cancellation, mobile layout and offline reopening. Fixtures use synthetic data and reserved example domains, never client email.
+
+
+`node tests/Test-EmlInvestigationUI.cjs` exercises forward/auth scope, Unicode highlights, comparisons, exact evidence navigation, reference categories, corrected routing IPs, defanged copy/downloads, clearing and mobile layouts against synthetic reserved-domain fixtures. The client's original message and its identifiers are not committed as test data.

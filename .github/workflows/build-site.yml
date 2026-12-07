@@ -39,7 +39,7 @@ jobs:
       - name: Build and test local EML analyser
         run: |
           node eml/build.mjs
-          node --test tests/Test-Eml.mjs
+          node --test tests/Test-Eml.mjs tests/Test-EmlInvestigation.mjs
 
       - name: Test local file inspector
         run: node --test tests/Test-Inspector.mjs tests/Test-Libmagic.mjs

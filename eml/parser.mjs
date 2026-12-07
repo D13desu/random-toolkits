@@ -1,3 +1,4 @@
+import {receivedIPs,enrichInvestigation} from './investigation.mjs';
 // Independent, passive RFC 5322/MIME reader. No HTML execution or network lookups.
 export const MAX_EML_BYTES=25*1024*1024;
 const MAX_HEADERS=256*1024,MAX_PARTS=200,MAX_DEPTH=20,MAX_BODY=2*1024*1024;
@@ -106,8 +107,7 @@ function routing(headers,issue){
   const split=raw.lastIndexOf(';'),date=split<0?'':raw.slice(split+1).trim(),utc=date?mailDate(date):null,clean=withoutComments(split<0?raw:raw.slice(0,split));
   if(date&&!utc)issue('Received header '+(index+1)+' has an unrecognized timestamp.');
   const get=key=>new RegExp('(?:^|\\s)'+key+'\\s+([^\\s;]+)','i').exec(clean)?.[1]||'';
-  const ips=[...new Set((raw.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g)||[]).filter(ip=>ip.split('.').every(n=>Number(n)<=255)))];
-  for(const ip of raw.matchAll(/\[(?:IPv6:)?([a-f\d:]*:[a-f\d:]+)\]/gi))try{ips.push(new URL('http://['+ip[1]+']/').hostname);}catch{}
+  const ips=receivedIPs(split<0?raw:raw.slice(0,split));
   return {ips,headerOrder:index+1,from:get('from'),by:get('by'),protocol:get('with'),for:get('for'),date,utc,raw};
  }).reverse();
  for(let i=0;i<hops.length;i++){hops[i].hop=i+1;hops[i].delaySeconds=i&&hops[i].utc&&hops[i-1].utc?(Date.parse(hops[i].utc)-Date.parse(hops[i-1].utc))/1000:null;if(hops[i].delaySeconds<0)issue('Received timestamps run backwards between hops '+i+' and '+(i+1)+'; server clocks or headers may differ.');}
@@ -128,7 +128,7 @@ function authentication(headers){
 const entities={AMP:'&',LT:'<',GT:'>',QUOT:'"',euro:'€',pound:'£',yen:'¥',ndash:'–',mdash:'—',hellip:'…',lsquo:'‘',rsquo:'’',ldquo:'“',rdquo:'”',amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:' ',colon:':',sol:'/',period:'.',commat:'@',Tab:'\t',NewLine:'\n',copy:'©',reg:'®'};
 export function decodeEntities(text){return text.replace(/&(#x[a-f\d]+|#\d+|[A-Za-z][A-Za-z\d]+);/gi,(all,key)=>{if(key[0]==='#'){const cp=key[1].toLowerCase()==='x'?parseInt(key.slice(2),16):parseInt(key.slice(1),10);return cp>0&&cp<=0x10ffff&&!(cp>=0xd800&&cp<=0xdfff)?String.fromCodePoint(cp):'�';}return Object.hasOwn(entities,key)?entities[key]:all;});}
 export function htmlEvidence(html){
- const links=[],text=[],lower=html.toLowerCase();let at=0,remoteImages=0,limited=false;
+ const links=[],text=[],lower=html.toLowerCase();let at=0,remoteImages=0,limited=false,httpAnchor=false;
  while(at<html.length){const start=html.indexOf('<',at);if(start<0){text.push(decodeEntities(html.slice(at)));break;}text.push(decodeEntities(html.slice(at,start)));
   if(html.startsWith('<!--',start)){const end=html.indexOf('-->',start+4);at=end<0?html.length:end+3;continue;}
   let end=start+1,quote='';for(;end<html.length&&end-start<16384;end++){const c=html[end];if(quote){if(c===quote)quote='';}else if(c==='"'||c==="'")quote=c;else if(c==='>')break;}
@@ -136,9 +136,11 @@ export function htmlEvidence(html){
   const tag=html.slice(start+1,end),name=/^\s*(\/?)\s*([a-z][a-z\d:-]*)/i.exec(tag);at=end+1;if(!name)continue;const key=name[2].toLowerCase();
   if(!name[1]){
    const attrs=[];const tail=tag.slice(name[0].length);const attr=/([^\s=<>"'`]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;for(const m of tail.matchAll(attr))attrs.push([m[1].toLowerCase(),decodeEntities(m[2]??m[3]??m[4]??'')]);
+   if(key==='a'){httpAnchor=attrs.some(([attribute,value])=>attribute==='href'&&/^(?:https?|hxxps?):\/\//i.test(value));if(httpAnchor)text.push(' ');}
    for(const [attribute,value]of attrs){if(!['href','src','action','background','formaction'].includes(attribute)||!value)continue;let label='';if(links.length<1000){if(key==='a'&&attribute==='href'){const close=lower.slice(at,at+2000).indexOf('</a');if(close>=0)label=decodeEntities(html.slice(at,at+close).replace(/<[^>]*>/g,'')).trim();}links.push({url:value,source:key+'['+attribute+']',label});}else limited=true;if(key==='img'&&attribute==='src'&&/^https?:/i.test(value))remoteImages++;}
    if(['script','style','head'].includes(key)){const close=lower.indexOf('</'+key,at);if(close<0)break;const stop=html.indexOf('>',close);at=stop<0?html.length:stop+1;continue;}
   }
+  if(name[1]&&key==='a'&&httpAnchor){text.push(' ');httpAnchor=false;}
   if(['br','p','div','tr','li','h1','h2','h3','table'].includes(key))text.push('\n');
  }
  return {text:text.join('').replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim(),links,remoteImages,limited};
@@ -191,7 +193,7 @@ export async function parseEML(input,{name='message.eml'}={}){
  const get=name=>decodeWords(first(root.headers,name),issue),from=parseAddresses(first(root.headers,'from'),issue),to=parseAddresses(first(root.headers,'to'),issue),cc=parseAddresses(first(root.headers,'cc'),issue),replyTo=parseAddresses(first(root.headers,'reply-to'),issue),returnPath=parseAddresses(first(root.headers,'return-path'),issue);
  for(const header of ['from','subject','date','message-id','return-path','content-type','content-transfer-encoding'])if(values(root.headers,header).length>1)issue('Multiple '+header+' headers are present; summary uses the first.');
  const date=get('date'),dateUTC=date?mailDate(date):null;if(date&&!dateUTC)issue('Date header has no recognized explicit time zone/date; no local time zone was assumed.');
- const headers=root.headers.map(h=>({name:h.name,value:decodeWords(h.value,issue),raw:rawText(h.raw,issue)})),hops=routing(root.headers,issue),auth=authentication(root.headers),cues=[];
+ const headers=root.headers.map((h,index)=>({id:'header-'+(index+1),name:h.name,value:decodeWords(h.value,issue),raw:rawText(h.raw,issue)})),hops=routing(root.headers,issue),auth=authentication(root.headers),cues=[];
  if(replyTo[0]?.domain&&from[0]?.domain&&replyTo[0].domain!==from[0].domain)cues.push('Reply-To domain differs from From: '+replyTo[0].domain+' versus '+from[0].domain+'.');
  if(returnPath[0]?.domain&&from[0]?.domain&&returnPath[0].domain!==from[0].domain)cues.push('Return-Path domain differs from From; this can be expected for mailing services.');
  if(remoteImages)cues.push(remoteImages+' remote image references found; no images were loaded.');
@@ -200,5 +202,5 @@ export async function parseEML(input,{name='message.eml'}={}){
  for(const header of root.headers)if(['list-unsubscribe','content-location','list-archive','list-help'].includes(header.name.toLowerCase()))for(const match of decodeWords(header.value,issue).matchAll(/(?:https?:\/\/|mailto:)[^\s<>"']+/gi))if(links.length<1000)links.push(linkInfo({url:match[0],source:'header '+header.name,label:'',part:'headers'}));
  const report={file:name,size:bytes.length,sha256:await sha256(bytes),subject:get('subject'),from,to,cc,replyTo,returnPath,date,dateUTC,messageId:get('message-id'),headers,hops,authentication:auth,parts,bodies,attachments,links,cues,issues,issueCount,rawHeaders:rawText(root.rawHeaders,issue),rawPreview:rawText(source.slice(0,256*1024),()=>{}),rawTruncated:source.length>256*1024};
  // Header/preview decoding above can add issues; capture the final total.
- report.issueCount=issueCount;return {report,payloads};
+ enrichInvestigation(report,{parseAddresses:value=>parseAddresses(binary(new TextEncoder().encode(value))),issue});report.issueCount=issueCount;return {report,payloads};
 }
