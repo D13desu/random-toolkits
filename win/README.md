@@ -14,7 +14,7 @@ Requires Windows PowerShell 5.0 or later; PowerShell 5.1 or 7 is recommended. Th
 
 - Use arrow keys and Enter, or type a menu number.
 - Use **B**, **Esc**, or **0** to go back.
-- The main menu stays open when a back control is pressed; use **Ctrl+C** to quit the toolkit immediately.
+- Esc, Backspace, Q and B go back from menus; Backspace cancels pending numeric input. The main menu stays open when a back control is pressed; use **Ctrl+C** to quit the toolkit immediately.
 - Main-menu identity, network, hardware, OS, and security summary lines use distinct high-contrast colors.
 - Lists may offer **F** to filter, **R** to refresh, and **N/P** to change pages.
 - Unavailable tools remain visible with their missing requirement.

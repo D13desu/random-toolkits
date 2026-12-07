@@ -1,4 +1,4 @@
-# Random Toolkits | Windows Toolkit 0.28.3
+# Random Toolkits | Windows Toolkit 0.28.4
 
 # Self-contained: local execution and irm ... | iex use the same source.
 [CmdletBinding()]
@@ -9,7 +9,7 @@ param(
     [ValidateRange(1,65535)][int]$Port = 443,
     [string]$DomainController
 )
-$script:PcToolkitVersion='0.28.3'
+$script:PcToolkitVersion='0.28.4'
 
 function Read-PcInput {
     param([string]$Prompt)
@@ -757,7 +757,7 @@ function ConvertFrom-PcEventKey($Key) {
     switch([string]$Key.Key){
         'UpArrow'{return '@UP'} 'DownArrow'{return '@DOWN'}
         'Enter'{return '@ENTER'} 'RightArrow'{return '@ENTER'}
-        'LeftArrow'{return 'B'} 'Backspace'{return 'B'} 'Escape'{return 'B'}
+        'Q'{return 'B'} 'LeftArrow'{return 'B'} 'Backspace'{return 'B'} 'Escape'{return 'B'}
         'PageUp'{return 'P'} 'PageDown'{return 'N'}
         'Home'{return '@HOME'} 'End'{return '@END'}
     }
@@ -768,7 +768,6 @@ function Read-PcEventChoice([bool]$Keyboard,[string]$Prompt='Select') {
     $digits=''
     while($true){
         $key=[Console]::ReadKey($true)
-        if($key.Key -eq 'Backspace' -and $digits.Length){$digits=$digits.Substring(0,$digits.Length-1);continue}
         $command=ConvertFrom-PcEventKey $key
         if($command -match '^\d$'){$digits+=$command;continue}
         if($command -eq '@ENTER' -and $digits.Length){return $digits}
@@ -3007,7 +3006,7 @@ function Clear-PcMenuScreen {
 function ConvertFrom-PcMenuKey($Key) {
     switch([string]$Key.Key){
         'UpArrow'{return 'Up'} 'DownArrow'{return 'Down'}
-        'Enter'{return 'Select'} 'Escape'{return 'Back'} 'Backspace'{return 'Back'}
+        'Q'{return 'Back'} 'Enter'{return 'Select'} 'Escape'{return 'Back'} 'Backspace'{return 'Back'}
         'PageUp'{return 'Previous'} 'PageDown'{return 'Next'}
         'Home'{return 'First'} 'End'{return 'Last'}
     }
@@ -3021,14 +3020,13 @@ function Write-PcMenuSelection([string]$Digits) {
     Write-Host ("`rSelection: {0,-10}" -f ($Digits+'_')) -NoNewline -ForegroundColor Cyan
 }
 function Read-PcMenuInput([bool]$Keyboard) {
-    if(-not $Keyboard){return Read-Host 'Number / Enter: select | B/0: back'}
+    if(-not $Keyboard){$answer=Read-Host 'Number / Enter: select | Q/B/0: back | Ctrl+C: quit';if($answer -match '^(?i:q)$'){return 'Back'};return $answer}
     $digits=''
     Write-PcMenuSelection $digits
     try {
         while($true){
             $key=Read-PcMenuKey
             if(Test-PcMenuQuitKey $key){throw [OperationCanceledException]::new('Windows Toolkit quit requested.')}
-            if($key.Key -eq 'Backspace' -and $digits.Length){$digits=$digits.Substring(0,$digits.Length-1);Write-PcMenuSelection $digits;continue}
             $value=ConvertFrom-PcMenuKey $key
             if($value -match '^\d$'){if($digits.Length -lt 9){$digits+=$value};Write-PcMenuSelection $digits;continue}
             if($value -eq 'Select' -and $digits.Length){return $digits}
@@ -3168,7 +3166,7 @@ function Show-PcMenu {
             $rowHeights[$i]=Write-PcMenuDisplayItem $rows[$i] $displayKeys[[string]$rows[$i].Id] ($i -eq $selected) $width $menuDetailLines -ExpandedPreview:$ExpandedPreview -Compact:$Compact
         }
         Write-Host ("Page {0}/{1} | {2} items" -f ($page+1),[math]::Max(1,[math]::Ceiling($rows.Count/[double]$size)),$rows.Count)
-        $footer=if($keyboard){'Arrows: select | Enter: open | Esc/Backspace: back'}else{'Number/Enter: open | B/0: back'}
+        $footer=if($keyboard){'Arrows: select | Enter: open | Esc/Backspace/Q: back'}else{'Number/Enter: open | B/0: back'}
         if($rows.Count -gt $size){$footer+=' | N/P: pages'}
         if($Filterable){$footer+=' | F: filter'}
         if($Refreshable){$footer+=' | R: refresh'}
@@ -3182,7 +3180,7 @@ function Show-PcMenu {
             $choice=$answer.Trim();$open=$false;$navigated=$false;$oldSelected=$selected
             if($Commands.ContainsKey($choice)){return [pscustomobject]@{Action='Command';Command=$choice.ToUpperInvariant();Item=$null;State=$State}}
             switch($choice.ToUpperInvariant()){
-                {$_ -in @('BACK','B','0')}{return [pscustomobject]@{Action='Back';Item=$null;State=$State}}
+                {$_ -in @('BACK','B','Q','0')}{return [pscustomobject]@{Action='Back';Item=$null;State=$State}}
                 'UP'{$selected=[math]::Max(0,$selected-1);$navigated=$true}
                 'DOWN'{$selected=[math]::Min($rows.Count-1,$selected+1);$navigated=$true}
                 'FIRST'{$selected=0;$navigated=$true} 'LAST'{$selected=$rows.Count-1;$navigated=$true}
@@ -3290,7 +3288,7 @@ function Read-PcCategoryMenu {
             if($Root){
                 if($keyboard){Write-Host (Format-PcMenuText 'Arrows + Enter or number + Enter | Ctrl+C: quit' $width)}
                 else{Write-Host (Format-PcMenuText 'Number + Enter | Ctrl+C: quit' $width)}
-            }elseif($keyboard){Write-Host (Format-PcMenuText 'Arrows + Enter or number + Enter | Esc/Backspace/B/0: back' $width)}
+            }elseif($keyboard){Write-Host (Format-PcMenuText 'Arrows + Enter or number + Enter | Esc/Backspace/Q/B/0: back' $width)}
             else{Write-Host (Format-PcMenuText 'Number + Enter | B / 0: back' $width)}
             $promptTop=if($cursorControl){Get-PcMenuCursorTop}else{-1}
             if($cursorControl){
@@ -3309,7 +3307,7 @@ function Read-PcCategoryMenu {
         }
         $oldSelected=$selected
         if($null -eq $answer){return 'B'}
-        if($answer.Trim() -in @('Back','B','0')){if($Root){continue};return 'B'}
+        if($answer.Trim() -in @('Back','B','Q','0')){if($Root){continue};return 'B'}
         $item=$null
         switch($answer.Trim().ToUpperInvariant()){
             'UP'{$selected=[math]::Max(0,$selected-1)}

@@ -10,14 +10,14 @@ function Read-PcMenuInput {param($Keyboard);if(-not $script:Answers.Count){throw
 function Feed($Values){foreach($value in $Values){$script:Answers.Enqueue($value)}}
 $script:M365ToolkitVersion='0.6.0'
 $script:M365MenuTitle='Main'
-Write-M365MenuOptions "[1] Users`n[H] Health`n[G] Groups`n[Q] Queries`n[I] Identity`n[0] Exit"
+Write-M365MenuOptions "[1] Users`n[H] Health`n[G] Groups`n[S] Security`n[I] Identity`n[0] Exit"
 Feed @('Down','Select')
 Assert ((Read-M365MenuChoice) -eq 'H') 'Category arrows open the highlighted M365 action'
-Write-M365MenuOptions "[1] Users`n[H] Health`n[G] Groups`n[Q] Queries`n[I] Identity`n[0] Exit"
+Write-M365MenuOptions "[1] Users`n[H] Health`n[G] Groups`n[S] Security`n[I] Identity`n[0] Exit"
 Feed @('Select')
 Assert ((Read-M365MenuChoice) -eq 'H') 'Returning to a category remembers the previous selection'
-foreach($key in @('G','Q','I','0')){
- Write-M365MenuOptions "[1] Users`n[G] Groups`n[Q] Queries`n[I] Identity`n[0] Exit"
+foreach($key in @('G','S','I','0')){
+ Write-M365MenuOptions "[1] Users`n[G] Groups`n[S] Security`n[I] Identity`n[0] Exit"
  Feed @($key)
  Assert ((Read-M365MenuChoice) -eq $key) "Existing shortcut $key remains available"
 }
@@ -41,7 +41,7 @@ Assert ((Get-PcMenuPageSize 24 0 100) -eq 15) 'Compact lists use the viewport pa
 ${function:Read-PcMenuInput}=$script:OriginalInput
 $script:RawKeys=[Collections.Generic.Queue[ConsoleKeyInfo]]::new()
 function Read-PcMenuKey {$script:RawKeys.Dequeue()}
-foreach($key in @('G','H','I','J','Q')){
+foreach($key in @('G','H','I','J','S')){
  $script:RawKeys.Enqueue([ConsoleKeyInfo]::new([char]$key,[ConsoleKey]$key,$false,$false,$false))
  Assert ((Read-PcMenuInput $true) -eq $key) "Raw keyboard accepts M365 shortcut $key"
 }
@@ -55,3 +55,10 @@ $launcher=Get-Content (Join-Path $PSScriptRoot '../m365/Launch-M365.ps1') -Raw
 Assert ($toolkit.Contains("`$script:M365ToolkitVersion='$version'") -and $launcher.Contains("`$toolkitVersion = '$version'")) 'Toolkit and launcher version declarations follow VERSION'
 Assert ((Get-FileHash (Join-Path $PSScriptRoot '../m365/Launch-M365.ps1')).Hash -eq (Get-FileHash (Join-Path $PSScriptRoot '../m365/index.html')).Hash) 'Published launcher matches its source'
 Assert ($script:Answers.Count -eq 0) 'All expected input consumed'
+
+# Root back keys must not escape to the launcher.
+function Read-PcMenuInput {$script:Answers.Dequeue()}
+$script:M365MenuTitle='Main menu'
+Write-M365MenuOptions "[1] Users`n[S] Security and quarantine`n[0] Back"
+Feed @('Back','Q','0','S')
+Assert ((Read-M365MenuChoice) -eq 'S') 'M365 root ignores back keys and retains the remapped security shortcut'

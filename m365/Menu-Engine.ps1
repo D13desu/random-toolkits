@@ -22,7 +22,7 @@ function Read-M365MenuChoice([string]$Prompt='Select',[switch]$AllowRedraw) {
  try{
   if(-not $script:M365MenuRows.Count){return Read-Host $Prompt}
   $title=[string]$script:M365MenuTitle
-  $choice=Read-PcCategoryMenu -Title $title -Items $script:M365MenuRows -State (Get-M365MenuState ('category:'+ $title))
+  $choice=Read-PcCategoryMenu -Title $title -Items $script:M365MenuRows -State (Get-M365MenuState ('category:'+ $title)) -Root:($title -eq 'Main menu')
   if($choice -eq 'B'){return '0'}
   return $choice
  }finally{Reset-M365Menu}

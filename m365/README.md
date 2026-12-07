@@ -1,10 +1,10 @@
-# M365 Toolkit v0.6.2
+# M365 Toolkit v0.6.3
 
 Read-only Microsoft 365 investigation toolkit, based on the supplied v0.3.4.
 
 ## Added
 - [M] Mail flow: message trace V2 (up to 90-day lookback, 10-day query chunks), delivery events, transport rules, connectors and domains.
-- [Q] Security and quarantine: search, inspect, preview, export EML locally, and inspect policies.
+- [S] Security and quarantine: search, inspect, preview, export EML locally, and inspect policies.
 - Unified email investigation combining trace and quarantine metadata.
 - JSON and CSV exports in `reports/`. EML exports in `reports/quarantine/`.
 
@@ -32,7 +32,7 @@ Maintain `Launch-M365.ps1`, `M365-Toolkit.ps1`, and `Menu-Engine.ps1` as the web
 
 ## v0.4.0 Interactive menus
 
-Navigation menus now support arrow keys plus Enter, number or letter shortcuts, visible multi-digit input, Esc/Backspace to return, semantic highlighting, and incremental repainting of only the changed rows. Plain `Read-Host` selection remains available when raw console input or cursor positioning is unavailable. Authentication, UPN, date, filter, export, and confirmation prompts remain explicit data-entry fields.
+Navigation menus now support arrow keys plus Enter, number or letter shortcuts, visible multi-digit input, Esc/Backspace/Q to return, semantic highlighting, and incremental repainting of only the changed rows. Plain `Read-Host` selection remains available when raw console input or cursor positioning is unavailable. Authentication, UPN, date, filter, export, and confirmation prompts remain explicit data-entry fields.
 
 Maintain `Menu-Engine.ps1`; `../tests/Sync-M365.ps1` embeds it into the downloadable toolkit before calculating the launcher checksum.
 
@@ -81,3 +81,5 @@ Run `../tests/Sync-M365.ps1` after editing either menu source; changes to the sh
 ## v0.6.1 — category menu repainting
 
 Arrow and Home/End navigation now updates only the changed category rows in both toolkits. The shared engine redraws the frame after terminal resizing or when cursor positioning is unavailable. Existing keyboard shortcuts and selection memory remain available.
+
+Back controls stay on the main menu. Use Ctrl+C to quit. Backspace cancels a pending menu number rather than editing it.

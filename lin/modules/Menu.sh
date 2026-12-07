@@ -88,7 +88,7 @@ lin_main_menu() {
         lin_menu_item '10' 'Docker and Podman inventory'
         lin_menu_item '12' 'Maintenance actions [CHANGES SYSTEM]' "$LIN_YELLOW"
         lin_menu_item '13' 'Synology NAS Troubleshooting'
-        lin_menu_item 'Q' 'Quit' "$LIN_DIM"
+        lin_menu_item 'Q' 'Back (Ctrl+C to quit)' "$LIN_DIM"
         local choice
         lin_menu_read || return 0
         choice=$LIN_MENU_CHOICE
@@ -105,8 +105,8 @@ lin_main_menu() {
             10) lin_show_check containers ;;
             12) lin_maintenance_menu ;;
             13) synology_menu ;;
-            Q|0) return 0 ;;
-            *) lin_warn 'Choose a listed section or Q.' ;;
+            Q|0|B) continue ;;
+            *) lin_warn 'Choose a listed section. Ctrl+C quits.' ;;
         esac
     done
 }

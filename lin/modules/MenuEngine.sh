@@ -61,7 +61,7 @@ lin_menu_read() {
         LIN_MENU_CHOICE=$(lin_read 'Select: ') || return 1
     else
         exec {fd}</dev/tty || return 1
-        printf 'Arrows + Enter | number + Enter | letter | Esc/Backspace: back\nSelect: '
+        printf 'Arrows + Enter | number + Enter | letter | Esc/Backspace/Q: back | Ctrl+C: quit\nSelect: '
         while true; do
             key=''
             IFS= read -r -s -n 1 -u "$fd" key || { exec {fd}<&-; printf '\n'; return 1; }
@@ -97,8 +97,9 @@ lin_menu_read() {
                     else LIN_MENU_CHOICE=0; break; fi ;;
                 '') LIN_MENU_CHOICE=${digits:-${LIN_MENU_KEYS[$selected]}}; break ;;
                 $'\177'|$'\b')
-                    if [[ -n $digits ]]; then digits=${digits%?}; else LIN_MENU_CHOICE=0; break; fi ;;
+                    LIN_MENU_CHOICE=0; break ;;
                 [0-9]) if (( ${#digits} < 9 )); then digits+=$key; fi ;;
+                [qQ]) LIN_MENU_CHOICE=0; break ;;
                 [a-zA-Z])
                     for ((i=0;i<count;i++)); do
                         if [[ ${key^^} == "${LIN_MENU_KEYS[$i]^^}" ]]; then LIN_MENU_CHOICE=${LIN_MENU_KEYS[$i]}; break; fi
@@ -114,6 +115,7 @@ lin_menu_read() {
         exec {fd}<&-
         printf '\n'
     fi
+    case $LIN_MENU_CHOICE in q|Q|$'\033'|$'\177'|$'\b') LIN_MENU_CHOICE=0 ;; esac
     for ((i=0;i<count;i++)); do
         if [[ ${LIN_MENU_CHOICE^^} == "${LIN_MENU_KEYS[$i]^^}" ]]; then
             LIN_MENU_MEMORY[$LIN_MENU_TITLE]=${LIN_MENU_KEYS[$i]}; break
