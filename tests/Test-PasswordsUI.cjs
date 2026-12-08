@@ -17,16 +17,18 @@ const assert = require("node:assert/strict");
       if (!r.url().startsWith("http://127.0.0.1:8765")) external.push(r.url());
     });
     await p.goto("http://127.0.0.1:8765/password/");
+    await p.locator("summary").click();
     await p.locator("#add").click();
     await p.locator("[data-field=text]").fill("string");
     await p.locator("[data-field=mode]").selectOption("position");
     await p.locator("[data-field=position]").fill("3");
     await p.locator("#required").fill("007");
+    await p.locator("#template").fill("!potato<placeholder>123");
     await p.locator("#count").fill("3");
     await p.locator("#generate").click();
     assert.equal(await p.locator(".password-row").count(), 3);
     const value = await p.locator(".password-row input").first().inputValue();
-    assert.equal(value.slice(2, 8), "string");
+    assert.equal(value.slice(9, 15), "string");
     assert.ok([...value].filter((c) => c === "0").length >= 2);
     assert.equal(
       await p.locator(".password-row input").first().getAttribute("type"),
@@ -51,6 +53,8 @@ const assert = require("node:assert/strict");
     await p.locator("#clear").click();
     assert.equal(await p.locator("#fixed").textContent(), "");
     assert.equal(await p.locator("#required").inputValue(), "");
+    assert.equal(await p.locator("#exclude").inputValue(), "/@&%");
+    assert.equal(await p.locator("#template").inputValue(), "<placeholder>");
     assert.equal(await p.locator(".password-row").count(), 0);
     await p.setViewportSize({ width: 390, height: 844 });
     await p.locator("#add").click();
