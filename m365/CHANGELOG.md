@@ -1,5 +1,9 @@
 # M365 Toolkit changes
 
+## 0.7.3
+
+- Remove H/G health entries from the main menu and separate numbered investigations from letter shortcuts with a nonselectable blank line, accounting for it in terminal row budgets.
+
 ## 0.7.2
 
 - Retain Microsoft Graph, Exchange Online and target-user summaries in the main arrow-menu header after screen redraws, without repeating service checks for each arrow movement.
