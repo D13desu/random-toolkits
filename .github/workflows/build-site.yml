@@ -47,6 +47,9 @@ jobs:
       - name: Test local file inspector
         run: node --test tests/Test-Inspector.mjs tests/Test-Libmagic.mjs
 
+      - name: Test GPO report comparisons
+        run: node --test tests/Test-Gpo.mjs
+
       - name: Test local investigation tools
         run: node --test tests/Test-Forensics.mjs
 

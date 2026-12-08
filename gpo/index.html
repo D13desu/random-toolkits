@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>GPO results comparer — d0xd tools</title>
+    <link rel="stylesheet" href="/browser/style.css" />
+    <link rel="stylesheet" href="/viewer/style.css" />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./app.mjs"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/"
+        >&gt;_ d0xd <span class="brand-suffix">/ GPO comparer</span></a
+      >
+      <nav aria-label="Site"><a href="/">Browser tools</a></nav>
+    </header>
+    <main>
+      <section class="intro">
+        <p class="eyebrow">GROUP POLICY RESULTS</p>
+        <h1>Compare effective policy reports.</h1>
+        <p class="lede">
+          Working PC versus affected PC, or before versus after. Two XML
+          exports, processed on your device.
+        </p>
+      </section>
+      <section class="viewer-shell">
+        <h2>Load reports</h2>
+        <p>
+          On each PC run
+          <code>gpresult /x "$env:USERPROFILE\Desktop\gpresult.xml" /f</code> in
+          PowerShell. Use an elevated terminal for computer results; user
+          results describe the account used to run the command. Export both
+          reports in comparable contexts.
+        </p>
+        <div class="inputs">
+          <label
+            >Report A · baseline<input
+              id="a"
+              type="file"
+              accept=".xml,application/xml,text/xml" /></label
+          ><label
+            >Report B · comparison<input
+              id="b"
+              type="file"
+              accept=".xml,application/xml,text/xml"
+          /></label>
+        </div>
+        <p>
+          Up to 2 MiB per report · UTF-8 or UTF-16 · XML only. Nothing uploaded.
+        </p>
+        <div class="viewer-actions">
+          <button id="compare">Compare reports</button
+          ><button id="clear">Clear</button
+          ><button id="export" disabled>Export comparison JSON</button>
+        </div>
+        <p id="status" role="status" aria-live="polite"></p>
+        <p class="auth-note">
+          Differences are observations, not a diagnosis. Only data recorded in
+          both exports can be compared. GPO flags are shown as recorded; missing
+          flags or settings do not prove application, denial, or “not
+          configured.”
+        </p>
+        <div id="results" hidden>
+          <h2>Report coverage</h2>
+          <pre id="coverage"></pre>
+          <p id="warnings"></p>
+          <div class="inputs">
+            <label>Search differences<input id="search" type="search" /></label
+            ><label
+              >Show<select id="kind">
+                <option value="">All differences</option>
+                <option>GPO</option>
+                <option>Setting</option>
+                <option>Context</option>
+                <option>Coverage</option>
+              </select></label
+            >
+          </div>
+          <p id="count"></p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Scope</th>
+                  <th>Type</th>
+                  <th>Policy / setting</th>
+                  <th>Difference</th>
+                  <th>Report A · recorded values</th>
+                  <th>Report B · recorded values</th>
+                  <th>Evidence</th>
+                </tr>
+              </thead>
+              <tbody id="rows"></tbody>
+            </table>
+          </div>
+          <div class="viewer-actions">
+            <button id="previous">Previous</button><span id="page"></span
+            ><button id="next">Next</button>
+          </div>
+          <h2 id="details-title">Select a difference</h2>
+          <p>
+            Setting evidence includes winning GPO references where recorded.
+            Namespaces and XML prefix changes are normalised; repeated
+            identities are retained as groups rather than guessed pairs.
+          </p>
+          <div class="inputs">
+            <div>
+              <h3>Report A</h3>
+              <pre id="before" tabindex="0"></pre>
+            </div>
+            <div>
+              <h3>Report B</h3>
+              <pre id="after" tabindex="0"></pre>
+            </div>
+          </div>
+        </div>
+        <details>
+          <summary>How comparison works and limits</summary>
+          <p>
+            Computer and user scopes are compared separately. GPOs match by
+            GUID, then path/name. Extension records match by extension type and
+            recorded name/key/path fields. Unsupported structures remain generic
+            XML evidence; unnamed settings may appear only in A/B. Changed
+            collection times and extension execution timings are ignored. Policy
+            values, including timestamp values inside settings, remain evidence.
+            XML sibling order is ignored, including lists; order-dependent
+            policy semantics require manual review. This tool does not evaluate
+            AD, OU inheritance, group membership, WMI filters, or live
+            winning-policy precedence.
+          </p>
+        </details>
+      </section>
+    </main>
+  </body>
+</html>
