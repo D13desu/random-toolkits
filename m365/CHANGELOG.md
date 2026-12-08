@@ -1,5 +1,11 @@
 # M365 Toolkit changes
 
+## 0.7.0
+
+- Add isolated, confirmed changes: move one Deleted Items email to Inbox, disable a forwarding inbox rule, and revoke user sign-in sessions.
+- Require typed target confirmation, fresh state, a pre-written local audit record, scoped write authentication and post-action verification. Existing investigation sessions keep their connections.
+- Distinguish read-only views from CHANGES SYSTEM screens.
+
 ## 0.5.0
 
 - Fix record-browser overflow that caused duplicated rows and misplaced arrow-selection highlights in the tenant forwarding report.

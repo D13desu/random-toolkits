@@ -1,6 +1,6 @@
-# M365 Toolkit v0.6.4
+# M365 Toolkit v0.7.0
 
-Read-only Microsoft 365 investigation toolkit, based on the supplied v0.3.4.
+Microsoft 365 investigation toolkit with read-only views and a separate, explicitly confirmed Changes menu.
 
 ## Added
 - [M] Mail flow: message trace V2 (up to 90-day lookback, 10-day query chunks), delivery events, transport rules, connectors and domains.
@@ -74,7 +74,7 @@ Record browsers now budget for the rendered header, action shortcuts, navigation
 
 ## v0.6.0 — shared Windows menu engine
 
-M365 now embeds `win/modules/Menu-Engine.ps1`, with M365-specific adapters in `Menu-Engine.ps1`. Categories remember the last selected action. Report lists remember selection, support arrows, Home/End, Page Up/Down and N/P, and offer F filtering when the report has no custom F command. Existing letter shortcuts, report export/refresh commands and plain-console input remain available. Headers continue to identify M365 and READ ONLY.
+M365 now embeds `win/modules/Menu-Engine.ps1`, with M365-specific adapters in `Menu-Engine.ps1`. Categories remember the last selected action. Report lists remember selection, support arrows, Home/End, Page Up/Down and N/P, and offer F filtering when the report has no custom F command. Existing letter shortcuts, report export/refresh commands and plain-console input remain available. Headers distinguish read-only views from CHANGES SYSTEM sessions.
 
 Run `../tests/Sync-M365.ps1` after editing either menu source; changes to the shared engine also require `../tests/Sync-MenuEngine.ps1` to rebuild Windows.
 
@@ -95,3 +95,13 @@ Up to 500 direct-folder messages are loaded, newest **last-modified** first; chi
 EML exports preserve the MIME bytes returned by Graph (up to 50 MiB per message), with unique filenames and a JSON sidecar containing mailbox/folder, message metadata, export time and SHA-256. These bytes are not asserted to be the original transport bytes. Messages moved/deleted since enumeration may fail export; refresh and retry. Existing evidence files are not overwritten. Exports stay in the local reports directory and may be inspected with the browser Email analyser. Nothing is uploaded to the workbench website.
 
 References: [Graph mail folders](https://learn.microsoft.com/graph/api/resources/mailfolder), [list messages](https://learn.microsoft.com/graph/api/user-list-messages), [MIME export](https://learn.microsoft.com/graph/outlook-get-mime-message).
+
+## Confirmed changes (W)
+
+The Changes menu runs each operation in an isolated PowerShell process. Investigation sessions retain their existing permissions and connections. No live mutation occurs until the operator reviews tenant, actor, target, current state and proposed change, then types the complete displayed `CHANGE <target>` phrase. Blank input, Q, B or any nonmatching response cancels. Before applying, the tool re-reads the target and aborts if the preview has changed. A writable local audit file is required before mutation. Audit records include actor/tenant, target, plan, before/after evidence and outcome. Failures after submission are labelled OutcomeUncertain: review the service state and audit rather than blindly retrying. Audit files may contain sensitive mailbox/account information.
+
+- **Restore one email:** sign in as the affected mailbox user with delegated `Mail.ReadWrite`. Select a message directly in Deleted Items and move it to Inbox. Verify the destination folder by reading the new message ID. Original folder reconstruction, Recoverable Deletions/Purges and retention-only recovery are excluded. Export EML first from D when needed. This process requests no directory/admin scopes.
+- **Disable a forwarding inbox rule:** sign in to Exchange with existing rights to read and disable rules in the target mailbox. Select an enabled rule containing ForwardTo, RedirectTo or ForwardAsAttachmentTo. Disable the whole rule and verify Enabled=false. The rule is retained, but all its actions stop, including non-forwarding actions. Mailbox-level forwarding is unchanged. Outlook client-side rule compatibility can trigger an Exchange prompt; the tool does not force the AlwaysDeleteOutlookRules switch.
+- **Revoke sign-in sessions:** sign in with delegated `User.Read.All` and `User.RevokeSessions.All` plus an appropriate Entra role for the target. Resolve the user and revoke via immutable ID. Verification requires API acknowledgement and an advancing `signInSessionsValidFromDateTime`; delayed/missing timestamp evidence is NotVerified. Refresh-token/session invalidation can take time, and existing access tokens may survive until expiry. This does not block sign-in or reset credentials.
+
+Every operation remains subject to tenant consent, RBAC, conditional access and service availability. Tests use mocked services; no live tenant write is part of development verification.

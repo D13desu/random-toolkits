@@ -3,7 +3,7 @@ $script:M365MenuRows=@()
 $script:M365MenuStates=@{}
 function Get-PcMenuHeading {
  param([string]$Title,[string]$Version=$script:M365ToolkitVersion)
- return "M365 TOOLKIT $script:M365ToolkitVersion | $Title | READ ONLY"
+ return "M365 TOOLKIT $script:M365ToolkitVersion | $Title | $(if($ChangeSession){'CHANGES SYSTEM'}else{'READ-ONLY VIEWS'})"
 }
 function Reset-M365Menu {$script:M365MenuRows=@()}
 function Format-M365MenuText([AllowNull()][string]$Text,[int]$Width=100) {Format-PcMenuText $Text $Width}
