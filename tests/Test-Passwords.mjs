@@ -76,11 +76,11 @@ test("custom alphabet and crypto rejection sampling", () => {
 
 test("templates preserve literal prefix/suffix while defaults exclude / @ & % $ from generated characters", () => {
   for (const template of [
-    "!potato<placeholder>",
-    "<placeholder>!potato",
-    "/@&%$<placeholder>007",
+    "!potato<marker>",
+    "<marker>!potato",
+    "/@&%$<marker>007",
   ]) {
-    const [prefix, suffix] = template.split("<placeholder>");
+    const [prefix, suffix] = template.split("<marker>");
     for (const password of generatePasswords({ template, count: 20 })) {
       assert.ok(password.startsWith(prefix));
       assert.ok(password.endsWith(suffix));
@@ -97,7 +97,7 @@ test("templates preserve literal prefix/suffix while defaults exclude / @ & % $ 
     /exactly one/,
   );
   assert.throws(
-    () => generatePasswords({ template: "<placeholder><placeholder>" }),
+    () => generatePasswords({ template: "<marker><marker>" }),
     /exactly one/,
   );
   assert.throws(() => generatePasswords({ required: "@" }), /excluded/);
