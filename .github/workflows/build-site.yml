@@ -44,6 +44,10 @@ jobs:
           node eml/build.mjs
           node --test tests/Test-Eml.mjs tests/Test-EmlInvestigation.mjs tests/Test-Msg.mjs
 
+      - name: Test deleted email browsing and export
+        shell: pwsh
+        run: ./tests/Test-M365DeletedMail.ps1
+
       - name: Test local file inspector
         run: node --test tests/Test-Inspector.mjs tests/Test-Libmagic.mjs
 

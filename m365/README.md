@@ -1,4 +1,4 @@
-# M365 Toolkit v0.6.3
+# M365 Toolkit v0.6.4
 
 Read-only Microsoft 365 investigation toolkit, based on the supplied v0.3.4.
 
@@ -83,3 +83,15 @@ Run `../tests/Sync-M365.ps1` after editing either menu source; changes to the sh
 Arrow and Home/End navigation now updates only the changed category rows in both toolkits. The shared engine redraws the frame after terminal resizing or when cursor positioning is unavailable. Existing keyboard shortcuts and selection memory remain available.
 
 Back controls stay on the main menu. Use Ctrl+C to quit. Backspace cancels a pending menu number rather than editing it.
+
+## Deleted email browsing and EML export
+
+Choose **D** at the main menu. Mail access opens a separate PowerShell process so the existing admin Graph and Exchange connections stay intact. Use **C** to sign in as the affected user (browser or device code). This mail-only session requests delegated `Mail.Read` and `Mail.Read.Shared`, rather than the toolkit's directory/admin scopes. Tenant consent and conditional-access policy still apply. The connected account and target mailbox are displayed. An Exchange sign-in as a user does not grant Graph mail access, and an admin role alone does not grant access to another mailbox. Use another-mailbox mode only with existing delegated mailbox access. No permissions are granted by the tool. Back returns to the parent toolkit; Ctrl+C retains normal toolkit interruption behavior.
+
+Browse Deleted Items or Recoverable Items → Deletions. These Graph folders do not include Purges, hold-only data, expired retention or permanently removed items; use an authorized Purview/eDiscovery workflow for those. Missing/unavailable folders and permission failures are shown explicitly. No mail is restored, moved, purged or modified.
+
+Up to 500 direct-folder messages are loaded, newest **last-modified** first; child folders are not traversed. Received/modified times are not reliable deletion times. The record browser supports filtering loaded records, metadata, body previews and per-message EML export. Export loaded metadata JSON or explicitly batch-export the first 100 loaded messages. Incomplete enumeration, pagination failures and result caps remain visible in the metadata report.
+
+EML exports preserve the MIME bytes returned by Graph (up to 50 MiB per message), with unique filenames and a JSON sidecar containing mailbox/folder, message metadata, export time and SHA-256. These bytes are not asserted to be the original transport bytes. Messages moved/deleted since enumeration may fail export; refresh and retry. Existing evidence files are not overwritten. Exports stay in the local reports directory and may be inspected with the browser Email analyser. Nothing is uploaded to the workbench website.
+
+References: [Graph mail folders](https://learn.microsoft.com/graph/api/resources/mailfolder), [list messages](https://learn.microsoft.com/graph/api/user-list-messages), [MIME export](https://learn.microsoft.com/graph/outlook-get-mime-message).
