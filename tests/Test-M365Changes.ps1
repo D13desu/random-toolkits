@@ -3,7 +3,7 @@ function Assert($Condition,[string]$Message){if(-not $Condition){throw "FAIL: $M
 $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '../m365/M365-Toolkit.ps1'),[ref]$tokens,[ref]$errors)
 Assert (-not $errors.Count) 'Toolkit parses with Changes session'
-foreach($name in @('Invoke-M365ConfirmedChange','Restore-M365DeletedItem','Revoke-M365Sessions','Disable-M365ForwardingRule','Connect-M365ChangeGraph')){
+foreach($name in @('Invoke-M365ConfirmedChange','Restore-M365DeletedItem','Revoke-M365Sessions','Disable-M365ForwardingRule','Connect-M365ChangeGraph','Get-M365RuleWriteBlockReason','Start-M365Changes')){
  $node=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
  . ([scriptblock]::Create($node.Extent.Text))
 }
@@ -72,8 +72,22 @@ try{
  }
  function Disable-InboxRule {[CmdletBinding(SupportsShouldProcess)]param($Mailbox,$Identity);Assert ($Mailbox -eq 'user@example.test' -and $Identity -eq 'rule') 'Only selected forwarding rule is disabled';$global:ChangeTest.Disabled=$true}
  $global:ChangeTest.Confirmation='CHANGE user@example.test / rule'
- Disable-M365ForwardingRule $context
- Assert $global:ChangeTest.Disabled 'Forwarding rule disabled and re-read for verification'
+ $blocked=$false
+ try{Disable-M365ForwardingRule $context}catch{$blocked=$_.Exception.Message -match 'unrelated client-side Outlook rules'}
+ Assert ($blocked -and -not $global:ChangeTest.Disabled) 'Forwarding rule writes are blocked even when invoked directly'
+ $disable=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Disable-M365ForwardingRule'},$true)
+ Assert ($disable.Extent.Text.Contains('-Confirm:$true') -and -not $disable.Extent.Text.Contains('-Confirm:$false')) 'Retained implementation explicitly preserves native Exchange confirmation'
+ $start=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Start-M365Changes'},$true)
+ Assert (-not $start.Extent.Text.Contains('EXO-Connect') -and $start.Extent.Text.Contains('UNAVAILABLE')) 'Menu and direct forwarding sessions cannot start an Exchange connection'
+ function Head {} function Write-Menu {} function Wait-Key {} function Read-M365MenuChoice {'2'}
+ function Get-Process {throw 'Blocked menu must not spawn a write session'}
+ $ChangeSession=''
+ Start-M365Changes
+ Assert (-not $global:ChangeTest.Disabled) 'Selecting unavailable menu action returns without launching a write session'
+ $ChangeSession='Forwarding'
+ Start-M365Changes
+ Assert (-not $global:ChangeTest.Disabled) 'Direct forwarding session stays blocked before Exchange authentication'
+ $ChangeSession=''
  function Need($module){}
  function Get-MgContext {[pscustomobject]@{Account='actor@example.test';TenantId='tenant'}}
  function Disconnect-MgGraph {[CmdletBinding()]param()}

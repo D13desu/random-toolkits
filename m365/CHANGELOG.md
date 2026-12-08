@@ -1,5 +1,10 @@
 # M365 Toolkit changes
 
+## 0.7.1
+
+- Block forwarding-rule write actions through menu, direct session and function entry until disposable-mailbox validation is completed. Disable-InboxRule can remove unrelated client-side Outlook rules.
+- Preserve native Exchange confirmation explicitly in the retained implementation, document the side effect and validation criteria, and add regression checks.
+
 ## 0.7.0
 
 - Add isolated, confirmed changes: move one Deleted Items email to Inbox, disable a forwarding inbox rule, and revoke user sign-in sessions.

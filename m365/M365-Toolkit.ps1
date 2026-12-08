@@ -1,8 +1,8 @@
 #requires -Version 7.4
-# M365 Toolkit 0.7.0 - LIVE ONLY - investigation and confirmed changes
+# M365 Toolkit 0.7.1 - LIVE ONLY - investigation and confirmed changes
 param([switch]$DeletedMailSession,[ValidateSet('MailRestore','Forwarding','Sessions')][string]$ChangeSession)
 $script:ToolkitPath=$PSCommandPath
-$script:M365ToolkitVersion='0.7.0'
+$script:M365ToolkitVersion='0.7.1'
 $ErrorActionPreference = 'Stop'
 $script:OutDir = Join-Path $PSScriptRoot 'reports'
 # BEGIN M365 MENU ENGINE
@@ -2073,7 +2073,10 @@ function Restore-M365DeletedItem($Context) {
  }
  Invoke-M365ConfirmedChange -Action 'RestoreDeletedItem' -Target ($mailbox+' / '+$item.id) -Context $Context -Plan 'Move this one message from Deleted Items to Inbox. Recoverable Deletions, Purges and retention-only content are excluded. Export EML first from D if required.' -Read $read -Apply $apply -Verify $verify|Out-Host
 }
+function Get-M365RuleWriteBlockReason { return 'Unavailable: Disable-InboxRule can remove unrelated client-side Outlook rules. This action is blocked pending a disposable-mailbox test that preserves an unrelated client-only rule. Use Outlook to review rules manually.' }
 function Disable-M365ForwardingRule($Context) {
+ # Release gate: remove only after documented disposable-mailbox validation. No runtime override.
+ throw (Get-M365RuleWriteBlockReason)
  $mailbox=Ask-UPN
  $resolved=Get-Mailbox -Identity $mailbox -ErrorAction Stop
  $mailbox=[string]$resolved.PrimarySmtpAddress
@@ -2088,9 +2091,9 @@ function Disable-M365ForwardingRule($Context) {
   if(-not $r.Enabled -or -not (@($r.ForwardTo|Where-Object {$_}).Count -or @($r.RedirectTo|Where-Object {$_}).Count -or @($r.ForwardAsAttachmentTo|Where-Object {$_}).Count)){throw 'Rule is no longer an enabled forwarding rule. Refresh first.'}
   [pscustomobject]@{Identity=[string]$r.Identity;Name=$r.Name;Enabled=[bool]$r.Enabled;Description=[string]$r.Description;ForwardTo=@($r.ForwardTo|ForEach-Object {[string]$_});RedirectTo=@($r.RedirectTo|ForEach-Object {[string]$_});ForwardAsAttachmentTo=@($r.ForwardAsAttachmentTo|ForEach-Object {[string]$_})}
  }
- $apply={Disable-InboxRule -Mailbox $mailbox -Identity $identity -Confirm:$false -ErrorAction Stop}
+ $apply={Disable-InboxRule -Mailbox $mailbox -Identity $identity -Confirm:$true -ErrorAction Stop}
  $verify={param($response)$r=Get-InboxRule -Mailbox $mailbox -Identity $identity -IncludeHidden -ErrorAction Stop;[pscustomobject]@{Verified=(@($r).Count -eq 1 -and $r.Enabled -eq $false);Rule=$r|Select-Object Identity,Name,Enabled;Note='Rule retained but disabled. All actions in this rule stop. Mailbox-level forwarding is unchanged.'}}
- Invoke-M365ConfirmedChange -Action 'DisableForwardingInboxRule' -Target ($mailbox+' / '+$identity) -Context $Context -Plan 'Disable this entire inbox rule, including any non-forwarding actions. Do not delete it. Mailbox-level forwarding is unchanged. Exchange may prompt about Outlook client-side rule compatibility; cancel if unsure.' -Read $read -Apply $apply -Verify $verify|Out-Host
+ Invoke-M365ConfirmedChange -Action 'DisableForwardingInboxRule' -Target ($mailbox+' / '+$identity) -Context $Context -Plan 'Disable this entire inbox rule, including any non-forwarding actions. Do not delete it. Mailbox-level forwarding is unchanged. Microsoft warns that this operation can remove unrelated client-side Outlook rules. Native Exchange confirmation must remain enabled; cancel if unsure.' -Read $read -Apply $apply -Verify $verify|Out-Host
 }
 function Revoke-M365Sessions($Context) {
  $upn=Ask-UPN
@@ -2112,20 +2115,16 @@ function Revoke-M365Sessions($Context) {
 function Start-M365Changes {
  if(-not $ChangeSession){
   Head 'Changes [CHANGES SYSTEM]'
-  Write-Menu "[1] Restore one Deleted Items email to Inbox`n[2] Disable one forwarding inbox rule`n[3] Revoke user sign-in sessions`n[0] Back"
+  Write-Menu "[1] Restore one Deleted Items email to Inbox`n[2] Forwarding rule changes UNAVAILABLE (Outlook rule removal risk)`n[3] Revoke user sign-in sessions`n[0] Back"
   $choice=(Read-M365MenuChoice).Trim()
-  $mode=switch($choice){'1'{'MailRestore'} '2'{'Forwarding'} '3'{'Sessions'} default{return}}
+  $mode=switch($choice){'1'{'MailRestore'} '2'{Write-Warning (Get-M365RuleWriteBlockReason);Wait-Key;return} '3'{'Sessions'} default{return}}
   $pwsh=(Get-Process -Id $PID).Path
   & $pwsh -NoLogo -NoProfile -File $script:ToolkitPath -ChangeSession $mode
   return
  }
  try{
   if($ChangeSession -eq 'Forwarding'){
-   EXO-Connect
-   $connections=@(Get-ConnectionInformation -ErrorAction Stop|Where-Object State -eq 'Connected')
-   if($connections.Count -ne 1){throw 'Expected one isolated Exchange connection.'}
-   $context=[pscustomobject]@{Account=$connections[0].UserPrincipalName;TenantId=$connections[0].TenantID;Service='Exchange Online'}
-   Disable-M365ForwardingRule $context
+   Disable-M365ForwardingRule $null # Gate before Exchange authentication, including direct -ChangeSession Forwarding.
   }else{
    $context=Connect-M365ChangeGraph $ChangeSession
    if($ChangeSession -eq 'MailRestore'){Restore-M365DeletedItem $context}else{Revoke-M365Sessions $context}
