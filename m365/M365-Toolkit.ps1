@@ -1,6 +1,8 @@
 #requires -Version 7.4
-# M365 Toolkit 0.6.3 - LIVE ONLY - read-only investigation
-$script:M365ToolkitVersion='0.6.3'
+# M365 Toolkit 0.6.4 - LIVE ONLY - read-only investigation
+param([switch]$DeletedMailSession)
+$script:ToolkitPath=$PSCommandPath
+$script:M365ToolkitVersion='0.6.4'
 $ErrorActionPreference = 'Stop'
 $script:OutDir = Join-Path $PSScriptRoot 'reports'
 # BEGIN M365 MENU ENGINE
@@ -483,8 +485,10 @@ function EXO-Connections {
  return @(Get-ConnectionInformation -ErrorAction SilentlyContinue | Where-Object State -eq 'Connected')
 }
 function Graph-Connect {
+ param([switch]$MailOnly)
  Need 'Microsoft.Graph.Authentication'
  $scopes=@('User.Read.All','Directory.Read.All','AuditLog.Read.All','Reports.Read.All','Policy.Read.All','IdentityRiskyUser.Read.All','IdentityRiskEvent.Read.All','ServiceHealth.Read.All')
+ if($MailOnly){$scopes=@('Mail.Read','Mail.Read.Shared')}
  $defaultChoice=if($IsWindows){'1'}else{'2'}
  Write-Section 'Microsoft Graph authentication'
  Write-Menu "[1] Browser authentication`n[2] Device-code authentication"
@@ -1712,6 +1716,129 @@ function Mail-FlowMenu {
   try{switch($c){'1'{Show-MailTrace} '2'{Show-MailConfiguration} '3'{Investigate-Email} '0'{return}}}catch{Write-Host "Mail flow error: $($_.Exception.Message)" -ForegroundColor Red;Wait-Key}
  }
 }
+function Connect-DeletedMail {
+ Need 'Microsoft.Graph.Authentication'
+ if(Get-MgContext){Disconnect-MgGraph -ErrorAction Stop | Out-Null}
+ Graph-Connect -MailOnly
+}
+function Get-DeletedMailSnapshot {
+ param([string]$Mailbox,[ValidateSet('deleteditems','recoverableitemsdeletions')][string]$Folder,[ValidateRange(1,2000)][int]$Limit=500)
+ if([string]::IsNullOrWhiteSpace($Mailbox)){throw 'Mailbox UPN is required.'}
+ $target=[uri]::EscapeDataString($Mailbox)
+ $base="https://graph.microsoft.com/v1.0/users/$target/mailFolders/$Folder/messages"
+ $uri=$base+'?$top=100&$orderby=lastModifiedDateTime%20desc&$select=id,subject,from,toRecipients,receivedDateTime,lastModifiedDateTime,internetMessageId,hasAttachments,parentFolderId,bodyPreview'
+ $items=[Collections.Generic.List[object]]::new();$seen=[Collections.Generic.HashSet[string]]::new();$visited=[Collections.Generic.HashSet[string]]::new();$failure=$null;$truncated=$false
+ try{
+  while($uri){
+   $next=[uri]$uri
+   if($next.Scheme -ne 'https' -or $next.Host -ne 'graph.microsoft.com' -or $next.Port -ne 443 -or $next.UserInfo -or $next.Fragment -or $next.AbsolutePath -ne ([uri]$base).AbsolutePath){throw 'Rejected an unexpected Graph pagination URL.'}
+   if(-not $visited.Add($uri) -or $visited.Count -gt 100){throw 'Graph pagination repeated or exceeded its limit.'}
+   $page=ConvertFrom-Json -InputObject (Get-GraphRaw $uri) -Depth 100
+   if($null -eq $page.value){throw 'Graph returned no message collection.'}
+   foreach($message in @($page.value)){
+    if(-not $message.id){throw 'Graph returned a message without an ID.'}
+    if($seen.Add([string]$message.id)){
+     if($items.Count -ge $Limit){$truncated=$true;break}
+     $items.Add($message)
+    }
+   }
+   $uri=$page.'@odata.nextLink'
+   if($truncated -or ($items.Count -ge $Limit -and $uri)){$truncated=$true;break}
+  }
+ }catch{$failure=$_.Exception.Message}
+ [pscustomobject]@{Mailbox=$Mailbox;Folder=$Folder;FetchedAtUtc=[datetime]::UtcNow.ToString('o');Items=$items.ToArray();Complete=([string]::IsNullOrEmpty($failure) -and -not $truncated);Truncated=$truncated;Error=$failure;Note='Only messages directly in this folder are listed. Received/modified times are not deletion times. Absence does not prove a message never existed.'}
+}
+function Export-DeletedMailEml {
+ param([string]$Mailbox,[string]$Folder,$Message,[string]$Directory=$script:OutDir)
+ if(-not $Message.id){throw 'Message ID required.'}
+ $uri='https://graph.microsoft.com/v1.0/users/'+[uri]::EscapeDataString($Mailbox)+'/messages/'+[uri]::EscapeDataString([string]$Message.id)+'/$value'
+ $response=$null;$stream=$null;$memory=$null;$file=$null;$manifest=$null;$fileCreated=$false;$manifestCreated=$false
+ try{
+  $response=Invoke-MgGraphRequest -Method GET -Uri $uri -OutputType HttpResponseMessage -ErrorAction Stop
+  if(-not $response.IsSuccessStatusCode){throw "MIME export HTTP $([int]$response.StatusCode). The message may have moved or access may have changed; refresh the list."}
+  $max=50MB
+  if($response.Content.Headers.ContentLength -gt $max){throw 'EML exceeds the 50 MiB export limit.'}
+  $stream=$response.Content.ReadAsStreamAsync().GetAwaiter().GetResult();$memory=[IO.MemoryStream]::new();$buffer=[byte[]]::new(65536)
+  while(($read=$stream.Read($buffer,0,$buffer.Length)) -gt 0){if($memory.Length+$read -gt $max){throw 'EML exceeds the 50 MiB export limit.'};$memory.Write($buffer,0,$read)}
+  if(-not $memory.Length){throw 'Graph returned an empty MIME payload.'}
+  $bytes=$memory.ToArray();$sha=[Security.Cryptography.SHA256]::Create();try{$hash=([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
+  $null=[IO.Directory]::CreateDirectory($Directory);$stem='deleted-mail-'+[guid]::NewGuid().ToString('N');$file=Join-Path $Directory ($stem+'.eml');$manifest=Join-Path $Directory ($stem+'.json')
+  $handle=[IO.File]::Open($file,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write);$fileCreated=$true;try{$handle.Write($bytes,0,$bytes.Length)}finally{$handle.Dispose()}
+  $evidence=[pscustomobject]@{Mailbox=$Mailbox;Folder=$Folder;ExportedAtUtc=[datetime]::UtcNow.ToString('o');Message=$Message;EmlFile=[IO.Path]::GetFileName($file);Bytes=$bytes.Length;SHA256=$hash;Note='MIME bytes returned by Microsoft Graph; not proof of original delivery bytes or deletion time.'}
+  $json=ConvertTo-Json $evidence -Depth 50
+  $handle=[IO.File]::Open($manifest,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write);$manifestCreated=$true;try{$data=[Text.UTF8Encoding]::new($false).GetBytes($json);$handle.Write($data,0,$data.Length)}finally{$handle.Dispose()}
+  return [pscustomobject]@{Eml=$file;Manifest=$manifest;SHA256=$hash}
+ }catch{if($fileCreated){[IO.File]::Delete($file)};if($manifestCreated){[IO.File]::Delete($manifest)};throw}
+ finally{if($stream){$stream.Dispose()};if($memory){$memory.Dispose()};if($response){$response.Dispose()}}
+}
+function Show-DeletedMailFolder {
+ param([string]$Mailbox,[string]$Folder)
+ $snapshot=Get-DeletedMailSnapshot -Mailbox $Mailbox -Folder $Folder
+ while($true){
+  Head 'Deleted email results'
+  Write-Field 'Mailbox' $Mailbox 'Info';Write-Field 'Folder' $Folder;Write-Host 'Newest modified first (not a deletion-time order). Exported EML can be opened in the browser Email analyser.' -ForegroundColor DarkGray;Write-Field 'Loaded messages' $snapshot.Items.Count
+  Write-Field 'Complete enumeration' $snapshot.Complete $(if($snapshot.Complete){'Good'}else{'Warning'})
+  Write-Host $snapshot.Note -ForegroundColor DarkGray
+  if($snapshot.Error){Write-Warning ('Incomplete/unavailable: '+$snapshot.Error)}
+  if($snapshot.Truncated){Write-Warning 'Result cap reached (500). Export covers loaded results only.'}
+  Write-Menu "[1] Browse loaded messages`n[E] Export loaded metadata JSON`n[X] Export up to 100 loaded messages as EML`n[R] Refresh`n[0] Back"
+  switch((Read-M365MenuChoice).Trim().ToUpperInvariant()){
+   '0'{return}
+   'R'{$snapshot=Get-DeletedMailSnapshot -Mailbox $Mailbox -Folder $Folder}
+   'E'{Save-Evidence $snapshot 'deleted-mail-metadata';Wait-Key}
+   'X'{
+    $count=[math]::Min(100,$snapshot.Items.Count)
+    if(-not $count){Write-Warning 'No loaded messages to export.';Wait-Key;continue}
+    if((Read-Host "Export first $count loaded messages to $script:OutDir? Type YES").Trim() -cne 'YES'){continue}
+    foreach($message in @($snapshot.Items|Select-Object -First $count)){try{$saved=Export-DeletedMailEml -Mailbox $Mailbox -Folder $Folder -Message $message;Write-Host "Saved: $($saved.Eml)" -ForegroundColor Green}catch{Write-Warning "Export failed for message $($message.id): $($_.Exception.Message)"}}
+    Wait-Key
+   }
+   '1'{
+    $result=Show-M365RecordMenu $snapshot.Items 'Deleted email messages' {param($row,$index) "$($row.receivedDateTime) | $($row.from.emailAddress.address) | $($row.subject)"}
+    if($result.Action -ne 'Select'){continue}
+    $item=$result.Item
+    while($true){
+     Head 'Deleted email details';Raw-Record $item
+     Write-Menu "[E] Export this message as EML + evidence JSON`n[0] Back"
+     $choice=(Read-M365MenuChoice).Trim().ToUpperInvariant();if($choice -eq '0'){break}
+     if($choice -eq 'E'){try{$saved=Export-DeletedMailEml -Mailbox $Mailbox -Folder $Folder -Message $item;Write-Host "Saved: $($saved.Eml)`nEvidence: $($saved.Manifest)" -ForegroundColor Green}catch{Write-Warning $_.Exception.Message};Wait-Key}
+    }
+   }
+  }
+ }
+}
+function Show-DeletedMail {
+ if(-not $DeletedMailSession){
+  Write-Host 'Opening an isolated mail session. Existing admin Graph and Exchange sessions stay connected. Return here by selecting Back in the mail session.' -ForegroundColor Cyan
+  $pwsh=(Get-Process -Id $PID).Path
+  & $pwsh -NoLogo -NoProfile -File $script:ToolkitPath -DeletedMailSession
+  return
+ }
+ Need 'Microsoft.Graph.Authentication'
+ while($true){
+  Head 'Deleted email browsing and export'
+  $ctx=Get-MgContext -ErrorAction SilentlyContinue
+  Write-Field 'Connected account' $(if($ctx){$ctx.Account}else{'Not connected'}) 'Info'
+  Write-Host 'Sign in as the affected user for their own mailbox. Access to another mailbox requires existing delegated mailbox access; an admin role alone is insufficient.'
+  Write-Host 'Read-only: no restore, move, deletion, permission changes or retention changes. Purged/hold-only records need a separate Purview/eDiscovery workflow.' -ForegroundColor DarkGray
+  Write-Menu "[C] Sign in / switch account for mail access`n[1] My Deleted Items`n[2] My Recoverable Items - Deletions`n[3] Another accessible mailbox`n[0] Back"
+  $choice=(Read-M365MenuChoice).Trim().ToUpperInvariant()
+  if($choice -eq '0'){return}
+  try{
+   if($choice -eq 'C'){Connect-DeletedMail;continue}
+   if($choice -notin @('1','2','3')){continue}
+   if(-not (Get-MgContext)){Connect-DeletedMail};$ctx=Get-MgContext
+   if(-not @($ctx.Scopes|Where-Object {$_ -in @('Mail.Read','Mail.Read.Shared','Mail.ReadWrite','Mail.ReadWrite.Shared')}).Count){throw 'Use C to sign in with mail-read consent. Tenant consent policy may require administrator approval.'}
+   $mailbox=$ctx.Account
+   if($choice -eq '3'){$mailbox=(Read-Host 'Mailbox UPN (blank cancels)').Trim();if(-not $mailbox){continue};$folderChoice=(Read-Host '1: Deleted Items | 2: Recoverable Deletions (blank cancels)').Trim();if($folderChoice -notin @('1','2')){continue}}
+   else{$folderChoice=$choice}
+   if(-not $mailbox){throw 'No signed-in account UPN. Sign in as the affected user using C.'}
+   $folder=if($folderChoice -eq '2'){'recoverableitemsdeletions'}else{'deleteditems'}
+   Show-DeletedMailFolder -Mailbox $mailbox -Folder $folder
+  }catch{Write-Warning $_.Exception.Message;Write-Host '403: check mail-read consent and mailbox access. 404: check mailbox/folder availability. Empty or unavailable results do not prove no deleted mail exists.';Wait-Key}
+ }
+}
+
 function Security-Menu {
  while($true){
   Head 'Security / Quarantine'
@@ -1872,4 +1999,6 @@ function Show-M365HealthDashboard {
  }
 }
 
-while($true){Head 'Main menu'; Show-ConnectionSummary; Write-Menu "[1] List all tenant users`n[2] User overview`n[3] Full user investigation`n[4] Mailbox configuration`n[5] Forwarding and inbox rules`n[6] Sign-in activity`n[7] Mailbox permissions`n[8] Conditional Access policies`n`n[H] Microsoft 365 tenant health dashboard`n[G] Microsoft 365 global/public status (no sign-in)`n[F] Tenant-wide mailbox forwarding report`n[M] Mail flow`n[S] Security and quarantine`n[I] Tenant-wide IP investigation`n[R] Risky users / unusual travel`n[C] Connection management`n`n[0] Back (Ctrl+C to quit)"; $choice=(Read-M365MenuChoice).Trim().ToUpperInvariant(); if($choice -eq '0'){continue}; try { switch($choice){ '1'{Tenant-Users} '2'{User-Overview} '3'{Full-UserInvestigation} '4'{Mailbox} '5'{Rules} '6'{Signins} '7'{Permissions} '8'{ConditionalAccess-Policies} 'I'{Investigate-IP} 'R'{Risk-Menu} 'G'{Show-M365PublicHealthDashboard} 'H'{Show-M365HealthDashboard} 'F'{Show-TenantForwardingReport} 'M'{Mail-FlowMenu} 'S'{Security-Menu} 'C'{Connection-Menu} default{Write-Host 'Unknown option';Wait-Key} } }catch{Write-Host "Operation failed: $($_.Exception.Message)" -ForegroundColor Red;Wait-Key} }
+if($DeletedMailSession){try{Connect-DeletedMail;Show-DeletedMail}finally{if(Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue){Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null}};return}
+
+while($true){Head 'Main menu'; Show-ConnectionSummary; Write-Menu "[1] List all tenant users`n[2] User overview`n[3] Full user investigation`n[4] Mailbox configuration`n[5] Forwarding and inbox rules`n[6] Sign-in activity`n[7] Mailbox permissions`n[8] Conditional Access policies`n`n[H] Microsoft 365 tenant health dashboard`n[G] Microsoft 365 global/public status (no sign-in)`n[D] Deleted email browsing and EML export`n[F] Tenant-wide mailbox forwarding report`n[M] Mail flow`n[S] Security and quarantine`n[I] Tenant-wide IP investigation`n[R] Risky users / unusual travel`n[C] Connection management`n`n[0] Back (Ctrl+C to quit)"; $choice=(Read-M365MenuChoice).Trim().ToUpperInvariant(); if($choice -eq '0'){continue}; try { switch($choice){ '1'{Tenant-Users} '2'{User-Overview} '3'{Full-UserInvestigation} '4'{Mailbox} '5'{Rules} '6'{Signins} '7'{Permissions} '8'{ConditionalAccess-Policies} 'I'{Investigate-IP} 'R'{Risk-Menu} 'G'{Show-M365PublicHealthDashboard} 'H'{Show-M365HealthDashboard} 'F'{Show-TenantForwardingReport} 'M'{Mail-FlowMenu} 'S'{Security-Menu} 'D'{Show-DeletedMail} 'C'{Connection-Menu} default{Write-Host 'Unknown option';Wait-Key} } }catch{Write-Host "Operation failed: $($_.Exception.Message)" -ForegroundColor Red;Wait-Key} }
