@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Password generator — d0xd tools</title>
+    <link rel="stylesheet" href="/browser/style.css" />
+    <link rel="stylesheet" href="/viewer/style.css" />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./app.mjs"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/"
+        >&gt;_ d0xd <span class="brand-suffix">/ passwords</span></a
+      >
+      <nav aria-label="Site"><a href="/">Browser tools</a></nav>
+    </header>
+    <main>
+      <section class="intro">
+        <p class="eyebrow">PASSWORD GENERATOR</p>
+        <h1>Random passwords. Your rules.</h1>
+        <p class="lede">
+          Generate locally with secure browser randomness. Add fixed text,
+          required digits and character limits.
+        </p>
+      </section>
+      <section class="viewer-shell">
+        <h2>Rules</h2>
+        <form id="rules" autocomplete="off">
+          <div class="grid">
+            <label
+              >Length<input
+                id="length"
+                type="number"
+                min="4"
+                max="128"
+                value="20"
+                required /></label
+            ><label
+              >Passwords<input
+                id="count"
+                type="number"
+                min="1"
+                max="20"
+                value="1"
+                required
+            /></label>
+          </div>
+          <fieldset>
+            <legend>Allowed characters and minimum counts</legend>
+            <div class="grid" id="classes">
+              <label
+                ><span
+                  ><input id="lower" type="checkbox" checked /> Lowercase
+                  a–z</span
+                ><input
+                  id="min-lower"
+                  type="number"
+                  min="0"
+                  max="128"
+                  value="1"
+                  aria-label="Minimum lowercase" /></label
+              ><label
+                ><span
+                  ><input id="upper" type="checkbox" checked /> Uppercase
+                  A–Z</span
+                ><input
+                  id="min-upper"
+                  type="number"
+                  min="0"
+                  max="128"
+                  value="1"
+                  aria-label="Minimum uppercase" /></label
+              ><label
+                ><span
+                  ><input id="digits" type="checkbox" checked /> Digits
+                  0–9</span
+                ><input
+                  id="min-digits"
+                  type="number"
+                  min="0"
+                  max="128"
+                  value="1"
+                  aria-label="Minimum digits" /></label
+              ><label
+                ><span
+                  ><input id="symbols" type="checkbox" checked /> Symbols (ASCII
+                  punctuation)</span
+                ><input
+                  id="min-symbols"
+                  type="number"
+                  min="0"
+                  max="128"
+                  value="1"
+                  aria-label="Minimum symbols"
+              /></label>
+            </div>
+          </fieldset>
+          <div class="grid">
+            <label
+              >Additional allowed characters<input
+                id="extra"
+                type="text"
+                spellcheck="false"
+                maxlength="128"
+                placeholder="Optional custom characters" /></label
+            ><label
+              >Exclude characters<input
+                id="exclude"
+                type="text"
+                spellcheck="false"
+                maxlength="128"
+                placeholder="For example: O0Il1" /></label
+            ><label
+              >Required characters (anywhere)<input
+                id="required"
+                type="text"
+                spellcheck="false"
+                maxlength="128"
+                placeholder="007 → two zeroes and one seven"
+            /></label>
+          </div>
+          <h3>Fixed text</h3>
+          <p>
+            Positions start at 1. Fixed text counts toward length and minimums.
+            Multiple blocks may overlap only where their characters agree. All
+            characters must be allowed and not excluded.
+          </p>
+          <div id="fixed"></div>
+          <button id="add" type="button">Add fixed-text rule</button>
+          <div class="viewer-actions">
+            <button id="generate" type="submit">Generate passwords</button
+            ><button id="clear" type="button">Reset and clear</button>
+          </div>
+        </form>
+        <p id="status" role="status" aria-live="polite"></p>
+        <section id="results" hidden>
+          <h2>Generated passwords</h2>
+          <label><input id="visible" type="checkbox" /> Show passwords</label>
+          <div id="passwords"></div>
+        </section>
+        <p class="auth-note">
+          Fixed strings and required patterns reduce unpredictability. Prefer
+          long, fully random passwords when a service allows them. No strength
+          score or entropy guarantee is inferred from these custom rules.
+        </p>
+        <p>
+          Printable ASCII only · 4–128 characters · up to 20 passwords · nothing
+          uploaded or saved by this page. Copied passwords remain in your system
+          clipboard until you replace them. Use a password manager to save them.
+        </p>
+      </section>
+    </main>
+  </body>
+</html>
