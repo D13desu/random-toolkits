@@ -54,7 +54,7 @@ const assert = require("node:assert/strict");
     await p.locator("#clear").click();
     assert.equal(await p.locator("#fixed").textContent(), "");
     assert.equal(await p.locator("#required").inputValue(), "");
-    assert.equal(await p.locator("#exclude").inputValue(), "/@&%");
+    assert.equal(await p.locator("#exclude").inputValue(), "/@&%$");
     assert.equal(await p.locator("#template").inputValue(), "<placeholder>");
     assert.equal(await p.locator("#length").inputValue(), "8");
     assert.equal(await p.locator(".password-row").count(), 0);

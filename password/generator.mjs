@@ -1,4 +1,4 @@
-export const DEFAULT_EXCLUDED = "/@&%";
+export const DEFAULT_EXCLUDED = "/@&%$";
 export const PLACEHOLDER = "<placeholder>";
 export const CLASSES = {
   lower: "abcdefghijklmnopqrstuvwxyz",
