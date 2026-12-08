@@ -1,0 +1,77 @@
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+(async () => {
+  const b = await chromium.launch({
+    executablePath: "/usr/bin/chromium",
+    args: ["--no-sandbox"],
+  });
+  try {
+    const context = await b.newContext({
+      permissions: ["clipboard-read", "clipboard-write"],
+    });
+    const p = await context.newPage(),
+      errors = [],
+      external = [];
+    p.on("pageerror", (e) => errors.push(e.message));
+    p.on("request", (r) => {
+      if (!r.url().startsWith("http://127.0.0.1:8765")) external.push(r.url());
+    });
+    await p.goto("http://127.0.0.1:8765/password/");
+    await p.locator("#add").click();
+    await p.locator("[data-field=text]").fill("string");
+    await p.locator("[data-field=mode]").selectOption("position");
+    await p.locator("[data-field=position]").fill("3");
+    await p.locator("#required").fill("007");
+    await p.locator("#count").fill("3");
+    await p.locator("#generate").click();
+    assert.equal(await p.locator(".password-row").count(), 3);
+    const value = await p.locator(".password-row input").first().inputValue();
+    assert.equal(value.slice(2, 8), "string");
+    assert.ok([...value].filter((c) => c === "0").length >= 2);
+    assert.equal(
+      await p.locator(".password-row input").first().getAttribute("type"),
+      "password",
+    );
+    await p
+      .getByRole("button", { name: "Copy password 1", exact: true })
+      .click();
+    assert.equal(await p.evaluate(() => navigator.clipboard.readText()), value);
+    await p.locator("#visible").check();
+    assert.equal(
+      await p.locator(".password-row input").first().getAttribute("type"),
+      "text",
+    );
+    await p.locator("#exclude").fill("s");
+    assert.equal(await p.locator("#results").isVisible(), false);
+    await p.locator("#generate").click();
+    assert.match(
+      await p.locator("#status").innerText(),
+      /disabled or excluded/,
+    );
+    await p.locator("#clear").click();
+    assert.equal(await p.locator("#fixed").textContent(), "");
+    assert.equal(await p.locator("#required").inputValue(), "");
+    assert.equal(await p.locator(".password-row").count(), 0);
+    await p.setViewportSize({ width: 390, height: 844 });
+    await p.locator("#add").click();
+    assert.ok(
+      await p.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    assert.equal(
+      await p.evaluate(() => localStorage.length + sessionStorage.length),
+      0,
+    );
+    assert.deepEqual(errors, []);
+    assert.deepEqual(external, []);
+    console.log(
+      "PASS: password rules, masked output, exact clipboard, reveal, invalidation, errors, reset, mobile and no external requests/storage.",
+    );
+  } finally {
+    await b.close();
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

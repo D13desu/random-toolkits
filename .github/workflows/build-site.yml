@@ -64,6 +64,9 @@ jobs:
       - name: Test SQLite viewer
         run: node --test tests/Test-Sqlite.mjs
 
+      - name: Test password generator rules
+        run: node --test tests/Test-Passwords.mjs
+
       - name: Test local browser tools
         run: node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs tests/Test-BrowserFileDiff.mjs
 
