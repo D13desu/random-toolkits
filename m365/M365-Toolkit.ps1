@@ -1,8 +1,8 @@
 #requires -Version 7.4
-# M365 Toolkit 0.7.1 - LIVE ONLY - investigation and confirmed changes
+# M365 Toolkit 0.7.2 - LIVE ONLY - investigation and confirmed changes
 param([switch]$DeletedMailSession,[ValidateSet('MailRestore','Forwarding','Sessions')][string]$ChangeSession)
 $script:ToolkitPath=$PSCommandPath
-$script:M365ToolkitVersion='0.7.1'
+$script:M365ToolkitVersion='0.7.2'
 $ErrorActionPreference = 'Stop'
 $script:OutDir = Join-Path $PSScriptRoot 'reports'
 # BEGIN M365 MENU ENGINE
@@ -391,7 +391,8 @@ function Read-M365MenuChoice([string]$Prompt='Select',[switch]$AllowRedraw) {
  try{
   if(-not $script:M365MenuRows.Count){return Read-Host $Prompt}
   $title=[string]$script:M365MenuTitle
-  $choice=Read-PcCategoryMenu -Title $title -Items $script:M365MenuRows -State (Get-M365MenuState ('category:'+ $title)) -Root:($title -eq 'Main menu')
+  $header=if($title -eq 'Main menu'){@($script:M365ConnectionHeader)}else{@()}
+  $choice=Read-PcCategoryMenu -Description $header -Title $title -Items $script:M365MenuRows -State (Get-M365MenuState ('category:'+ $title)) -Root:($title -eq 'Main menu')
   if($choice -eq 'B'){return '0'}
   return $choice
  }finally{Reset-M365Menu}
@@ -1501,6 +1502,9 @@ function Show-ConnectionSummary {
  $g='Disconnected'; $e='Disconnected'
  try { $ctx=Graph-Context; if($ctx){$g="Connected ($($ctx.Account))"} } catch {$g='Status unavailable'}
  try { $connections=@(EXO-Connections); if($connections.Count -gt 0){$e="Connected ($($connections[0].UserPrincipalName))"} } catch {$e='Status unavailable'}
+ $target=if($script:DefaultUPN){$script:DefaultUPN}else{'Not set'}
+ # Cache once per main-menu entry; arrow repaint must not query either service.
+ $script:M365ConnectionHeader=@("Microsoft Graph: $g","Exchange Online: $e","Target user: $target")
  Write-Field 'Microsoft Graph' $g $(if($g -like 'Connected*'){'Good'}else{'Warning'})
  Write-Field 'Exchange Online' $e $(if($e -like 'Connected*'){'Good'}else{'Warning'})
  Write-Field 'Target user' $(if($script:DefaultUPN){$script:DefaultUPN}else{'Not set'}) 'Info'

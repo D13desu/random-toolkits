@@ -1,5 +1,9 @@
 # M365 Toolkit changes
 
+## 0.7.2
+
+- Retain Microsoft Graph, Exchange Online and target-user summaries in the main arrow-menu header after screen redraws, without repeating service checks for each arrow movement.
+
 ## 0.7.1
 
 - Block forwarding-rule write actions through menu, direct session and function entry until disposable-mailbox validation is completed. Disable-InboxRule can remove unrelated client-side Outlook rules.

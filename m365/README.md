@@ -1,4 +1,4 @@
-# M365 Toolkit v0.7.1
+# M365 Toolkit v0.7.2
 
 Microsoft 365 investigation toolkit with read-only views and a separate, explicitly confirmed Changes menu.
 
