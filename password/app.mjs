@@ -5,7 +5,6 @@ function invalidate() {
   $("passwords").replaceChildren();
   $("results").hidden = true;
   $("status").textContent = "";
-  $("visible").checked = false;
 }
 function addRule() {
   if ($("fixed").children.length >= 10) {
@@ -113,7 +112,7 @@ $("rules").addEventListener("submit", (event) => {
       const row = document.createElement("div");
       row.className = "password-row";
       const input = document.createElement("input");
-      input.type = "password";
+      input.type = "text";
       input.readOnly = true;
       input.autocomplete = "off";
       input.spellcheck = false;
@@ -128,10 +127,6 @@ $("rules").addEventListener("submit", (event) => {
           await navigator.clipboard.writeText(input.value);
           $("status").textContent = "Password copied.";
         } catch {
-          input.type = "text";
-          $("visible").checked = true;
-          for (const el of $("passwords").querySelectorAll("input"))
-            el.type = "text";
           input.focus();
           input.select();
           $("status").textContent = "Select and copy the password manually.";
@@ -147,10 +142,6 @@ $("rules").addEventListener("submit", (event) => {
   } catch (error) {
     $("status").textContent = error.message;
   }
-});
-$("visible").addEventListener("change", () => {
-  for (const input of $("passwords").querySelectorAll("input"))
-    input.type = $("visible").checked ? "text" : "password";
 });
 $("clear").addEventListener("click", () => {
   $("rules").reset();
