@@ -1,0 +1,9 @@
+# GPO results comparer
+
+Open `/gpo/` and select two `gpresult /x` XML reports. The reports stay in memory on the device; no fetches, external resources or storage are used. Clear or leaving the page releases the loaded data. JSON export includes source filenames, exact-byte SHA-256 hashes, extracted records and differences; it can contain sensitive system/user information.
+
+Uses the existing bounded XML reader: 2 MiB UTF-8 XML representation, 20,000 elements, 40,000 nodes, 128 levels; DTD/entity declarations rejected. Input files are capped at 2 MiB each, UTF-8 or UTF-16. Processing uses the browser DOM parser on the main thread under these limits.
+
+Requires the Microsoft GroupPolicy/Rsop `Rsop` root. Computer/UserResults are compared separately. GPOs match by GUID (path/name fallback); observed filtering/access/enabled flags are preserved. Direct ExtensionData/Extension records match by extension type, expanded XML element name and recorded Name/KeyName/ValueName/Identifier/Path/ServiceName/AccountName/Category. Nested GPO references remain separate winning-origin evidence. Duplicate identities compare as sorted groups. Unnamed records fall back to their full normalised content and may appear as additions/removals. Unrecognised setting structures remain generic XML evidence, not interpreted policy assertions.
+
+Prefixes, attributes and element order are normalised. Sibling order is ignored, including lists: review evidence manually for order-dependent semantics. Report generation timestamps and extension timing metadata outside the extracted records are excluded; timestamps within settings/GPO evidence are retained. The tool does not evaluate AD inheritance, WMI/security filters, live group membership or whether an absent setting is not configured. Scope/extension coverage differences are explicit. Context includes recorded Name, Domain, SOM and SecurityGroups; only fields present in the reports can be shown.
