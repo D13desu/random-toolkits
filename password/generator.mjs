@@ -25,7 +25,7 @@ export function compileRules(options = {}) {
     upper: true,
     digits: true,
     easySymbols: true,
-    symbols: true,
+    symbols: false,
   };
   const pool = [
     ...new Set([
@@ -75,7 +75,7 @@ export function compileRules(options = {}) {
   const minima = {};
   for (const [key, alphabet] of Object.entries(CLASSES)) {
     const min = integer(
-      options.minimum?.[key] ?? (enabled[key] && key !== "easySymbols" ? 1 : 0),
+      options.minimum?.[key] ?? 0,
       0,
       length,
       `Minimum ${key}`,

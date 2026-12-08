@@ -41,6 +41,42 @@
           </div>
           <p id="status" role="status" aria-live="polite"></p>
           <section id="results" hidden><div id="passwords"></div></section>
+          <fieldset>
+            <legend>Allowed characters</legend>
+            <div class="grid" id="classes">
+              <label
+                ><span
+                  ><input id="lower" form="rules" type="checkbox" checked />
+                  Lowercase a–z</span
+                ></label
+              ><label
+                ><span
+                  ><input id="upper" form="rules" type="checkbox" checked />
+                  Uppercase A–Z</span
+                ></label
+              ><label
+                ><span
+                  ><input id="digits" form="rules" type="checkbox" checked />
+                  Digits 0–9</span
+                ></label
+              ><label
+                ><span
+                  ><input
+                    id="easySymbols"
+                    form="rules"
+                    type="checkbox"
+                    checked
+                  />
+                  Easy symbols: - + . * _ ? =</span
+                ></label
+              ><label
+                ><span
+                  ><input id="symbols" form="rules" type="checkbox" /> Other
+                  special characters</span
+                ></label
+              >
+            </div>
+          </fieldset>
         </section>
         <h2>Rules</h2>
         <form id="rules" autocomplete="off">
@@ -58,8 +94,8 @@
             portion. For example: <code>!potato&lt;marker&gt;</code>,
             <code>&lt;marker&gt;!potato</code>, or
             <code>!potato&lt;marker&gt;123</code>. Fixed template text stays
-            exactly as entered; character rules below apply only to the
-            generated portion.
+            exactly as entered; character rules apply only to the generated
+            portion.
           </p>
           <div class="grid">
             <label
@@ -69,78 +105,10 @@
                 min="4"
                 max="128"
                 value="4"
-                required /></label
-            ><label
-              >Passwords<input
-                id="count"
-                type="number"
-                min="1"
-                max="20"
-                value="1"
                 required
             /></label>
           </div>
-          <fieldset>
-            <legend>Allowed characters and minimum counts</legend>
-            <div class="grid" id="classes">
-              <label
-                ><span
-                  ><input id="lower" type="checkbox" checked /> Lowercase
-                  a–z</span
-                ><input
-                  id="min-lower"
-                  type="number"
-                  min="0"
-                  max="128"
-                  value="1"
-                  aria-label="Minimum lowercase" /></label
-              ><label
-                ><span
-                  ><input id="upper" type="checkbox" checked /> Uppercase
-                  A–Z</span
-                ><input
-                  id="min-upper"
-                  type="number"
-                  min="0"
-                  max="128"
-                  value="1"
-                  aria-label="Minimum uppercase" /></label
-              ><label
-                ><span
-                  ><input id="digits" type="checkbox" checked /> Digits
-                  0–9</span
-                ><input
-                  id="min-digits"
-                  type="number"
-                  min="0"
-                  max="128"
-                  value="1"
-                  aria-label="Minimum digits" /></label
-              ><label
-                ><span
-                  ><input id="easySymbols" type="checkbox" checked /> Easy
-                  symbols: - + . * _ ? =</span
-                ><input
-                  id="min-easySymbols"
-                  type="number"
-                  min="0"
-                  max="128"
-                  value="0"
-                  aria-label="Minimum easy symbols" /></label
-              ><label
-                ><span
-                  ><input id="symbols" type="checkbox" checked /> Other special
-                  characters</span
-                ><input
-                  id="min-symbols"
-                  type="number"
-                  min="0"
-                  max="128"
-                  value="1"
-                  aria-label="Minimum other special characters"
-              /></label>
-            </div>
-          </fieldset>
+
           <div class="grid">
             <label
               >Additional allowed characters<input
@@ -172,9 +140,9 @@
             </summary>
             <p>
               Positions start at 1 within the generated portion. These advanced
-              fixed blocks count toward its length and minimums. Multiple blocks
-              may overlap only where their characters agree. All characters must
-              be allowed and not excluded.
+              fixed blocks count toward its length. Multiple blocks may overlap
+              only where their characters agree. All characters must be allowed
+              and not excluded.
             </p>
             <div id="fixed"></div>
             <button id="add" type="button">Add fixed-text rule</button>
@@ -186,8 +154,8 @@
           score or entropy guarantee is inferred from these custom rules.
         </p>
         <p>
-          Printable ASCII only · 4–128 characters in the generated portion · up
-          to 20 passwords · nothing uploaded or saved by this page. Copied
+          Printable ASCII only · 4–128 characters in the generated portion · one
+          password at a time · nothing uploaded or saved by this page. Copied
           passwords remain in your system clipboard until you replace them. Use
           a password manager to save them.
         </p>

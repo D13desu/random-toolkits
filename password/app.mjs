@@ -67,18 +67,15 @@ function addRule() {
   $("fixed").append(row);
 }
 function options() {
-  const enabled = {},
-    minimum = {};
+  const enabled = {};
   for (const key of Object.keys(CLASSES)) {
     enabled[key] = $(key).checked;
-    minimum[key] = Number($("min-" + key).value);
   }
   return {
     length: Number($("length").value),
     template: $("template").value,
-    count: Number($("count").value),
+    count: 1,
     enabled,
-    minimum,
     extra: $("extra").value,
     exclude: $("exclude").value,
     required: $("required").value,
@@ -91,12 +88,10 @@ function options() {
     })),
   };
 }
+$("classes").addEventListener("input", invalidate);
+$("classes").addEventListener("change", invalidate);
 $("rules").addEventListener("input", invalidate);
 $("rules").addEventListener("change", invalidate);
-for (const key of Object.keys(CLASSES))
-  $(key).addEventListener("change", () => {
-    $("min-" + key).value = $(key).checked ? 1 : 0;
-  });
 $("add").addEventListener("click", () => {
   invalidate();
   addRule();

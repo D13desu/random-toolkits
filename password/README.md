@@ -1,6 +1,6 @@
 # Local password generator
 
-`/password/` generates 1–20 passwords of 4–128 printable ASCII characters. Enable character classes, set minimum counts, add custom allowed characters or exclusions, and specify required characters (duplicates express minimum repetition, not a contiguous string). Up to 10 literal blocks may be fixed at the start, end or a 1-based position. Blocks count toward minima; matching overlaps are accepted and conflicting overlaps reject. Characters in advanced fixed-position blocks must belong to the allowed alphabet. Excluded/disabled characters and impossible length requirements reject.
+`/password/` generates one password at a time with a 4–128-character generated portion. Enable character groups, add custom allowed characters or exclusions, and specify required characters (duplicates express minimum repetition, not a contiguous string). Up to 10 literal blocks may be fixed at the start, end or a 1-based position. Blocks count toward minima; matching overlaps are accepted and conflicting overlaps reject. Characters in advanced fixed-position blocks must belong to the allowed alphabet. Excluded/disabled characters and impossible length requirements reject.
 
 Uses `crypto.getRandomValues` exclusively, with rejection sampling for unbiased bounded indices and Fisher–Yates shuffling of free slots. Required occurrences and class minima are constructed before random fill/shuffle; this is **not a uniform distribution over all passwords satisfying a policy**. Fixed text, minima and required patterns constrain unpredictability; no entropy score or strength guarantee is presented. A fully fixed result is explicitly labelled as having no randomness. Use longer fully random passwords and a password manager where possible.
 
@@ -10,6 +10,6 @@ Templates contain exactly one literal `<marker>`. The generated 4–128-characte
 
 The generated portion defaults to 4 characters; template prefix/suffix length is additional.
 
-Symbol controls are separate: **Easy symbols** (`- + . * _ ? =`) and **Other special characters** (the remaining ASCII punctuation, subject to exclusions). Both groups are enabled by default; easy symbols default to a minimum of 0, other special characters to 1. Each checkbox and minimum is independent. Disable the other-special group to restrict punctuation to the easier set.
+Symbol controls are separate: **Easy symbols** (`- + . * _ ? =`) and **Other special characters** (the remaining ASCII punctuation, subject to exclusions). Easy symbols are enabled by default; Other special characters are unchecked. Each checkbox is independent. There are no per-group minimum fields or implicit quotas: each generated position is chosen from the union of checked groups (plus custom allowed characters), with repetition allowed. Explicit required characters and advanced fixed blocks still apply.
 
 Generated passwords and the Generate / Regenerate and Copy controls sit above the rules so results remain easy to find.

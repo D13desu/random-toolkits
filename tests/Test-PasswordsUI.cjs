@@ -25,9 +25,18 @@ const assert = require("node:assert/strict");
     await p.locator("#length").fill("20");
     await p.locator("#required").fill("007");
     await p.locator("#template").fill("!potato<marker>123");
-    await p.locator("#count").fill("3");
+    assert.equal(await p.locator("#count").count(), 0);
+    assert.equal(await p.locator('[id^="min-"]').count(), 0);
+    assert.equal(await p.locator("#symbols").isChecked(), false);
+    assert.ok(
+      await p.evaluate(() =>
+        document
+          .querySelector(".output-panel")
+          .contains(document.querySelector("#classes")),
+      ),
+    );
     await p.locator("#generate").click();
-    assert.equal(await p.locator(".password-row").count(), 3);
+    assert.equal(await p.locator(".password-row").count(), 1);
     const value = await p.locator(".password-row input").first().inputValue();
     assert.ok(
       await p.evaluate(
@@ -51,6 +60,9 @@ const assert = require("node:assert/strict");
       await p.locator(".password-row input").first().getAttribute("type"),
       "text",
     );
+    await p.locator("#digits").uncheck();
+    assert.equal(await p.locator("#results").isVisible(), false);
+    await p.locator("#digits").check();
     await p.locator("#exclude").fill("s");
     assert.equal(await p.locator("#results").isVisible(), false);
     await p.locator("#generate").click();
@@ -64,6 +76,7 @@ const assert = require("node:assert/strict");
     assert.equal(await p.locator("#exclude").inputValue(), "/@&%$");
     assert.equal(await p.locator("#template").inputValue(), "<marker>");
     assert.equal(await p.locator("#length").inputValue(), "4");
+    assert.equal(await p.locator("#digits").isChecked(), true);
     assert.equal(await p.locator(".password-row").count(), 0);
     await p.setViewportSize({ width: 390, height: 844 });
     await p.locator("#add").click();
