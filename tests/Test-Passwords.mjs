@@ -8,6 +8,13 @@ import {
 test("fixed blocks, repeated required digits and minima are honoured", () => {
   const rules = {
     length: 28,
+    enabled: {
+      lower: true,
+      upper: true,
+      digits: true,
+      easySymbols: true,
+      symbols: true,
+    },
     count: 20,
     fixed: [
       { text: "string", position: 3 },
@@ -52,6 +59,7 @@ test("impossible and conflicting rules reject before generation", () => {
 test("fixed text counts toward minima and matching overlaps are accepted", () => {
   const rules = {
     length: 4,
+    enabled: { lower: true, upper: true, digits: true, symbols: true },
     fixed: [
       { text: "aB1!", position: "start" },
       { text: "1!", position: 3 },
@@ -101,7 +109,13 @@ test("templates preserve literal prefix/suffix while defaults exclude / @ & % $ 
     /exactly one/,
   );
   assert.throws(() => generatePasswords({ required: "@" }), /excluded/);
-  assert.ok(generatePasswords({ exclude: "", required: "@" })[0].includes("@"));
+  assert.ok(
+    generatePasswords({
+      exclude: "",
+      required: "@",
+      enabled: { symbols: true },
+    })[0].includes("@"),
+  );
 });
 
 test("default generated length is four", () => {
@@ -129,6 +143,13 @@ test("easy symbols and other special characters can be selected independently", 
     );
   for (const password of generatePasswords({
     length: 12,
+    enabled: {
+      lower: true,
+      upper: true,
+      digits: true,
+      easySymbols: true,
+      symbols: true,
+    },
     minimum: { easySymbols: 3, symbols: 2 },
     count: 20,
   })) {
@@ -139,4 +160,16 @@ test("easy symbols and other special characters can be selected independently", 
       [...password].filter((c) => CLASSES.symbols.includes(c)).length >= 2,
     );
   }
+});
+
+test("default generation picks freely from checked groups without category quotas", () => {
+  const zero = {
+    getRandomValues: (b) => {
+      b.fill(0);
+      return b;
+    },
+  };
+  assert.equal(generatePasswords({}, zero)[0], "aaaa");
+  assert.equal(compileRules().remaining.length, 0);
+  assert.ok(compileRules().pool.every((c) => !CLASSES.symbols.includes(c)));
 });

@@ -25,9 +25,11 @@ const assert = require("node:assert/strict");
     await p.locator("#length").fill("20");
     await p.locator("#required").fill("007");
     await p.locator("#template").fill("!potato<marker>123");
-    await p.locator("#count").fill("3");
+    assert.equal(await p.locator("#count").count(), 0);
+    assert.equal(await p.locator('[id^="min-"]').count(), 0);
+    assert.equal(await p.locator("#symbols").isChecked(), false);
     await p.locator("#generate").click();
-    assert.equal(await p.locator(".password-row").count(), 3);
+    assert.equal(await p.locator(".password-row").count(), 1);
     const value = await p.locator(".password-row input").first().inputValue();
     assert.ok(
       await p.evaluate(
