@@ -33,13 +33,13 @@ const assert = require("node:assert/strict");
     assert.ok([...value].filter((c) => c === "0").length >= 2);
     assert.equal(
       await p.locator(".password-row input").first().getAttribute("type"),
-      "password",
+      "text",
     );
     await p
       .getByRole("button", { name: "Copy password 1", exact: true })
       .click();
     assert.equal(await p.evaluate(() => navigator.clipboard.readText()), value);
-    await p.locator("#visible").check();
+    assert.equal(await p.locator("#visible").count(), 0);
     assert.equal(
       await p.locator(".password-row input").first().getAttribute("type"),
       "text",
@@ -72,7 +72,7 @@ const assert = require("node:assert/strict");
     assert.deepEqual(errors, []);
     assert.deepEqual(external, []);
     console.log(
-      "PASS: password rules, masked output, exact clipboard, reveal, invalidation, errors, reset, mobile and no external requests/storage.",
+      "PASS: password rules, visible output, exact clipboard, invalidation, errors, reset, mobile and no external requests/storage.",
     );
   } finally {
     await b.close();
