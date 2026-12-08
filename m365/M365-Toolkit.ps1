@@ -1,8 +1,8 @@
 #requires -Version 7.4
-# M365 Toolkit 0.7.2 - LIVE ONLY - investigation and confirmed changes
+# M365 Toolkit 0.7.3 - LIVE ONLY - investigation and confirmed changes
 param([switch]$DeletedMailSession,[ValidateSet('MailRestore','Forwarding','Sessions')][string]$ChangeSession)
 $script:ToolkitPath=$PSCommandPath
-$script:M365ToolkitVersion='0.7.2'
+$script:M365ToolkitVersion='0.7.3'
 $ErrorActionPreference = 'Stop'
 $script:OutDir = Join-Path $PSScriptRoot 'reports'
 # BEGIN M365 MENU ENGINE
@@ -272,7 +272,7 @@ function Write-PcCategoryItem {
     Write-Host (Format-PcMenuText $label $Width).PadRight($Width) -ForegroundColor $color -NoNewline:$NoNewline
 }
 function Read-PcCategoryMenu {
-    param([string]$Title,[object[]]$Items,[hashtable]$State,[string[]]$Description=@(),[switch]$Root)
+    param([string]$Title,[object[]]$Items,[hashtable]$State,[string[]]$Description=@(),[switch]$Root,[string]$GroupBreakBefore='')
     $keyboard=Test-PcMenuKeyboard;$selected=0;$redraw=$true;$cursorControl=$false
     for($i=0;$i -lt $Items.Count;$i++){if($Items[$i].Id -eq $State.SelectedId){$selected=$i;break}}
     while($true){
@@ -284,13 +284,14 @@ function Read-PcCategoryMenu {
             # header, page status, controls and both prompt rows before drawing.
             if($keyboard -and $layout -and $layout.Height -gt 0){
                 $descriptionRows=@($Description | Where-Object {$_}).Count
-                $pageSize=[math]::Max(1,[math]::Min($Items.Count,$layout.Height-$descriptionRows-7))
+                $pageSize=[math]::Max(1,[math]::Min($Items.Count,$layout.Height-$descriptionRows-7-([int][bool]$GroupBreakBefore)))
             }
             $page=[int][math]::Floor($selected/[double]$pageSize)
             $pageStart=$page*$pageSize;$pageEnd=[math]::Min($Items.Count,$pageStart+$pageSize)
             Write-Host ("`n"+(Format-PcMenuText (Get-PcMenuHeading $Title) $width)) -ForegroundColor Cyan
             foreach($line in $Description){if($line){$descriptionColor=if($Root){Get-PcMainSummaryColor $line}else{'DarkGray'};Write-Host (Format-PcMenuText $line $width) -ForegroundColor $descriptionColor}}
             for($i=$pageStart;$i -lt $pageEnd;$i++){
+                if($GroupBreakBefore -and $i -gt $pageStart -and $Items[$i].Key -eq $GroupBreakBefore){Write-Host ''}
                 if($cursorControl){$rowTops[$i]=Get-PcMenuCursorTop}
                 Write-PcCategoryItem $Items[$i] ($keyboard -and $i -eq $selected) $width
             }
@@ -392,7 +393,8 @@ function Read-M365MenuChoice([string]$Prompt='Select',[switch]$AllowRedraw) {
   if(-not $script:M365MenuRows.Count){return Read-Host $Prompt}
   $title=[string]$script:M365MenuTitle
   $header=if($title -eq 'Main menu'){@($script:M365ConnectionHeader)}else{@()}
-  $choice=Read-PcCategoryMenu -Description $header -Title $title -Items $script:M365MenuRows -State (Get-M365MenuState ('category:'+ $title)) -Root:($title -eq 'Main menu')
+  $breakBefore=if($title -eq 'Main menu'){'D'}else{''}
+  $choice=Read-PcCategoryMenu -GroupBreakBefore $breakBefore -Description $header -Title $title -Items $script:M365MenuRows -State (Get-M365MenuState ('category:'+ $title)) -Root:($title -eq 'Main menu')
   if($choice -eq 'B'){return '0'}
   return $choice
  }finally{Reset-M365Menu}
@@ -2144,4 +2146,4 @@ if($ChangeSession){Start-M365Changes;return}
 
 if($DeletedMailSession){try{Connect-DeletedMail;Show-DeletedMail}finally{if(Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue){Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null}};return}
 
-while($true){Head 'Main menu'; Show-ConnectionSummary; Write-Menu "[1] List all tenant users`n[2] User overview`n[3] Full user investigation`n[4] Mailbox configuration`n[5] Forwarding and inbox rules`n[6] Sign-in activity`n[7] Mailbox permissions`n[8] Conditional Access policies`n`n[H] Microsoft 365 tenant health dashboard`n[G] Microsoft 365 global/public status (no sign-in)`n[D] Deleted email browsing and EML export`n[F] Tenant-wide mailbox forwarding report`n[M] Mail flow`n[S] Security and quarantine`n[I] Tenant-wide IP investigation`n[R] Risky users / unusual travel`n[W] Changes [CHANGES SYSTEM]`n[C] Connection management`n`n[0] Back (Ctrl+C to quit)"; $choice=(Read-M365MenuChoice).Trim().ToUpperInvariant(); if($choice -eq '0'){continue}; try { switch($choice){ '1'{Tenant-Users} '2'{User-Overview} '3'{Full-UserInvestigation} '4'{Mailbox} '5'{Rules} '6'{Signins} '7'{Permissions} '8'{ConditionalAccess-Policies} 'I'{Investigate-IP} 'R'{Risk-Menu} 'G'{Show-M365PublicHealthDashboard} 'H'{Show-M365HealthDashboard} 'F'{Show-TenantForwardingReport} 'M'{Mail-FlowMenu} 'S'{Security-Menu} 'D'{Show-DeletedMail} 'C'{Connection-Menu} 'W'{Start-M365Changes} default{Write-Host 'Unknown option';Wait-Key} } }catch{Write-Host "Operation failed: $($_.Exception.Message)" -ForegroundColor Red;Wait-Key} }
+while($true){Head 'Main menu'; Show-ConnectionSummary; Write-Menu "[1] List all tenant users`n[2] User overview`n[3] Full user investigation`n[4] Mailbox configuration`n[5] Forwarding and inbox rules`n[6] Sign-in activity`n[7] Mailbox permissions`n[8] Conditional Access policies`n`n[D] Deleted email browsing and EML export`n[F] Tenant-wide mailbox forwarding report`n[M] Mail flow`n[S] Security and quarantine`n[I] Tenant-wide IP investigation`n[R] Risky users / unusual travel`n[W] Changes [CHANGES SYSTEM]`n[C] Connection management`n`n[0] Back (Ctrl+C to quit)"; $choice=(Read-M365MenuChoice).Trim().ToUpperInvariant(); if($choice -eq '0'){continue}; try { switch($choice){ '1'{Tenant-Users} '2'{User-Overview} '3'{Full-UserInvestigation} '4'{Mailbox} '5'{Rules} '6'{Signins} '7'{Permissions} '8'{ConditionalAccess-Policies} 'I'{Investigate-IP} 'R'{Risk-Menu} 'F'{Show-TenantForwardingReport} 'M'{Mail-FlowMenu} 'S'{Security-Menu} 'D'{Show-DeletedMail} 'C'{Connection-Menu} 'W'{Start-M365Changes} default{Write-Host 'Unknown option';Wait-Key} } }catch{Write-Host "Operation failed: $($_.Exception.Message)" -ForegroundColor Red;Wait-Key} }

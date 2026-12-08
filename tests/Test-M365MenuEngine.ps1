@@ -72,3 +72,13 @@ Feed @('Down','Up','1')
 $null=Read-M365MenuChoice
 $text=$script:Output -join '|'
 Assert ($text.Contains('Microsoft Graph: Connected (admin@example.test)') -and $text.Contains('Exchange Online: Connected (user@example.test)') -and $text.Contains('Target user: target@example.test')) 'Main-menu redraw retains both connection accounts and target user'
+
+$script:M365MenuTitle='Main menu';$script:Output.Clear()
+Write-M365MenuOptions "[8] Policies`n`n[D] Deleted email`n[F] Forwarding`n[0] Back"
+Feed @('D')
+Assert ((Read-M365MenuChoice) -eq 'D') 'Grouping does not change letter shortcuts'
+$lines=$script:Output.ToArray();$idx=-1
+for($i=0;$i -lt $lines.Count;$i++){if($lines[$i] -match '\[D\]'){$idx=$i;break}}
+Assert ($idx -gt 0 -and $lines[$idx-1] -eq '') 'A nonselectable blank line separates numeric and letter entries'
+$main=$toolkit.Substring($toolkit.LastIndexOf("while(`$true){Head 'Main menu';"))
+Assert (-not $main.Contains('[H] Microsoft 365 tenant health dashboard') -and -not $main.Contains('[G] Microsoft 365 global/public status')) 'Main menu no longer advertises H/G health entries'

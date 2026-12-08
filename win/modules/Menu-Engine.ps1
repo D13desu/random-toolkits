@@ -264,7 +264,7 @@ function Write-PcCategoryItem {
     Write-Host (Format-PcMenuText $label $Width).PadRight($Width) -ForegroundColor $color -NoNewline:$NoNewline
 }
 function Read-PcCategoryMenu {
-    param([string]$Title,[object[]]$Items,[hashtable]$State,[string[]]$Description=@(),[switch]$Root)
+    param([string]$Title,[object[]]$Items,[hashtable]$State,[string[]]$Description=@(),[switch]$Root,[string]$GroupBreakBefore='')
     $keyboard=Test-PcMenuKeyboard;$selected=0;$redraw=$true;$cursorControl=$false
     for($i=0;$i -lt $Items.Count;$i++){if($Items[$i].Id -eq $State.SelectedId){$selected=$i;break}}
     while($true){
@@ -276,13 +276,14 @@ function Read-PcCategoryMenu {
             # header, page status, controls and both prompt rows before drawing.
             if($keyboard -and $layout -and $layout.Height -gt 0){
                 $descriptionRows=@($Description | Where-Object {$_}).Count
-                $pageSize=[math]::Max(1,[math]::Min($Items.Count,$layout.Height-$descriptionRows-7))
+                $pageSize=[math]::Max(1,[math]::Min($Items.Count,$layout.Height-$descriptionRows-7-([int][bool]$GroupBreakBefore)))
             }
             $page=[int][math]::Floor($selected/[double]$pageSize)
             $pageStart=$page*$pageSize;$pageEnd=[math]::Min($Items.Count,$pageStart+$pageSize)
             Write-Host ("`n"+(Format-PcMenuText (Get-PcMenuHeading $Title) $width)) -ForegroundColor Cyan
             foreach($line in $Description){if($line){$descriptionColor=if($Root){Get-PcMainSummaryColor $line}else{'DarkGray'};Write-Host (Format-PcMenuText $line $width) -ForegroundColor $descriptionColor}}
             for($i=$pageStart;$i -lt $pageEnd;$i++){
+                if($GroupBreakBefore -and $i -gt $pageStart -and $Items[$i].Key -eq $GroupBreakBefore){Write-Host ''}
                 if($cursorControl){$rowTops[$i]=Get-PcMenuCursorTop}
                 Write-PcCategoryItem $Items[$i] ($keyboard -and $i -eq $selected) $width
             }
