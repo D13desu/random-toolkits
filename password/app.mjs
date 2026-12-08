@@ -76,6 +76,7 @@ function options() {
   }
   return {
     length: Number($("length").value),
+    template: $("template").value,
     count: Number($("count").value),
     enabled,
     minimum,
@@ -142,7 +143,7 @@ $("rules").addEventListener("submit", (event) => {
     $("results").hidden = false;
     const free = compiled.fixed.filter((c) => c === null).length;
     $("status").textContent =
-      `Generated ${passwords.length} locally · ${free} positions outside fixed text.${free === 0 ? " All positions are fixed: the result contains no randomness." : ""}`;
+      `Generated ${passwords.length} locally · ${compiled.length + compiled.prefix.length + compiled.suffix.length} total characters · ${compiled.length} in generated portion · ${free} positions outside advanced fixed text.${free === 0 ? " All positions are fixed: the result contains no randomness." : ""}`;
   } catch (error) {
     $("status").textContent = error.message;
   }

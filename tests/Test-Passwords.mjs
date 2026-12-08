@@ -73,3 +73,70 @@ test("custom alphabet and crypto rejection sampling", () => {
   assert.equal(password, "xxxx");
   assert.ok(calls > 4, "Out-of-range random word is rejected");
 });
+
+test("templates preserve literal prefix/suffix while defaults exclude / @ & % $ from generated characters", () => {
+  for (const template of [
+    "!potato<placeholder>",
+    "<placeholder>!potato",
+    "/@&%$<placeholder>007",
+  ]) {
+    const [prefix, suffix] = template.split("<placeholder>");
+    for (const password of generatePasswords({ template, count: 20 })) {
+      assert.ok(password.startsWith(prefix));
+      assert.ok(password.endsWith(suffix));
+      const random = password.slice(
+        prefix.length,
+        password.length - suffix.length || undefined,
+      );
+      assert.equal(random.length, 8);
+      assert.ok(!/[\/@&%$]/.test(random));
+    }
+  }
+  assert.throws(
+    () => generatePasswords({ template: "no marker" }),
+    /exactly one/,
+  );
+  assert.throws(
+    () => generatePasswords({ template: "<placeholder><placeholder>" }),
+    /exactly one/,
+  );
+  assert.throws(() => generatePasswords({ required: "@" }), /excluded/);
+  assert.ok(generatePasswords({ exclude: "", required: "@" })[0].includes("@"));
+});
+
+test("default generated length is eight", () => {
+  assert.equal(generatePasswords()[0].length, 8);
+});
+
+test("easy symbols and other special characters can be selected independently", () => {
+  assert.equal(CLASSES.easySymbols, "-+.*_?=");
+  assert.ok(
+    [...CLASSES.easySymbols].every((c) => !CLASSES.symbols.includes(c)),
+  );
+  for (const password of generatePasswords({
+    enabled: { easySymbols: true },
+    count: 20,
+  }))
+    assert.ok([...password].every((c) => CLASSES.easySymbols.includes(c)));
+  for (const password of generatePasswords({
+    enabled: { symbols: true },
+    count: 20,
+  }))
+    assert.ok(
+      [...password].every(
+        (c) => CLASSES.symbols.includes(c) && !"/@&%$".includes(c),
+      ),
+    );
+  for (const password of generatePasswords({
+    length: 12,
+    minimum: { easySymbols: 3, symbols: 2 },
+    count: 20,
+  })) {
+    assert.ok(
+      [...password].filter((c) => CLASSES.easySymbols.includes(c)).length >= 3,
+    );
+    assert.ok(
+      [...password].filter((c) => CLASSES.symbols.includes(c)).length >= 2,
+    );
+  }
+});

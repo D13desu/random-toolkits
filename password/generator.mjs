@@ -1,8 +1,11 @@
+export const DEFAULT_EXCLUDED = "/@&%$";
+export const PLACEHOLDER = "<placeholder>";
 export const CLASSES = {
   lower: "abcdefghijklmnopqrstuvwxyz",
   upper: "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
   digits: "0123456789",
-  symbols: "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~",
+  easySymbols: "-+.*_?=",
+  symbols: "!\"#$%&'(),/:;<>@[\\]^`{|}~",
 };
 const ascii = (s) => {
   if (typeof s !== "string" || /[^\x20-\x7e]/.test(s))
@@ -15,12 +18,13 @@ function integer(n, min, max, label) {
   return n;
 }
 export function compileRules(options = {}) {
-  const length = integer(options.length ?? 20, 4, 128, "Length"),
-    excluded = new Set(ascii(options.exclude ?? ""));
+  const length = integer(options.length ?? 8, 4, 128, "Length"),
+    excluded = new Set(ascii(options.exclude ?? DEFAULT_EXCLUDED));
   const enabled = options.enabled ?? {
     lower: true,
     upper: true,
     digits: true,
+    easySymbols: true,
     symbols: true,
   };
   const pool = [
@@ -71,7 +75,7 @@ export function compileRules(options = {}) {
   const minima = {};
   for (const [key, alphabet] of Object.entries(CLASSES)) {
     const min = integer(
-      options.minimum?.[key] ?? (enabled[key] ? 1 : 0),
+      options.minimum?.[key] ?? (enabled[key] && key !== "easySymbols" ? 1 : 0),
       0,
       length,
       `Minimum ${key}`,
@@ -93,7 +97,22 @@ export function compileRules(options = {}) {
     throw Error(
       "The rules need more free positions. Increase length or reduce requirements.",
     );
-  return { length, pool, fixed, remaining, minima };
+  const template = options.template ?? PLACEHOLDER;
+  ascii(template);
+  if (template.length > 256)
+    throw Error("Template must be at most 256 characters.");
+  const parts = template.split(PLACEHOLDER);
+  if (parts.length !== 2)
+    throw Error("Template must contain exactly one <placeholder>.");
+  return {
+    length,
+    pool,
+    fixed,
+    remaining,
+    minima,
+    prefix: parts[0],
+    suffix: parts[1],
+  };
 }
 function randomIndex(bound, crypto) {
   const ceiling = Math.floor(0x100000000 / bound) * bound;
@@ -121,7 +140,11 @@ export function generatePasswords(options = {}, crypto = globalThis.crypto) {
       [picks[i], picks[j]] = [picks[j], picks[i]];
     }
     let index = 0;
-    passwords.push(rules.fixed.map((c) => c ?? picks[index++]).join(""));
+    passwords.push(
+      rules.prefix +
+        rules.fixed.map((c) => c ?? picks[index++]).join("") +
+        rules.suffix,
+    );
   }
   return passwords;
 }
