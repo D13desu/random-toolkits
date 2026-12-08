@@ -106,15 +106,26 @@
                   aria-label="Minimum digits" /></label
               ><label
                 ><span
-                  ><input id="symbols" type="checkbox" checked /> Symbols (ASCII
-                  punctuation)</span
+                  ><input id="easySymbols" type="checkbox" checked /> Easy
+                  symbols: - + . * _ ? =</span
+                ><input
+                  id="min-easySymbols"
+                  type="number"
+                  min="0"
+                  max="128"
+                  value="0"
+                  aria-label="Minimum easy symbols" /></label
+              ><label
+                ><span
+                  ><input id="symbols" type="checkbox" checked /> Other special
+                  characters</span
                 ><input
                   id="min-symbols"
                   type="number"
                   min="0"
                   max="128"
                   value="1"
-                  aria-label="Minimum symbols"
+                  aria-label="Minimum other special characters"
               /></label>
             </div>
           </fieldset>

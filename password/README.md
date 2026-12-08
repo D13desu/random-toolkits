@@ -9,3 +9,5 @@ No network connections, persistence, analytics or logging of generated values. O
 Templates contain exactly one literal `<placeholder>`. The generated 4–128-character portion replaces that marker; its length is independent of literal prefix/suffix text, and the UI shows total length. Up to 256 printable ASCII template characters are accepted. Character classes, minima, exclusions, required occurrences and advanced fixed positions apply only to the generated portion. Template literals may contain excluded characters and are never silently edited. Default exclusions are `/`, `@`, `&`, `%`, `$`; users may edit/clear them and Reset restores the defaults.
 
 The generated portion defaults to 8 characters; template prefix/suffix length is additional.
+
+Symbol controls are separate: **Easy symbols** (`- + . * _ ? =`) and **Other special characters** (the remaining ASCII punctuation, subject to exclusions). Both groups are enabled by default; easy symbols default to a minimum of 0, other special characters to 1. Each checkbox and minimum is independent. Disable the other-special group to restrict punctuation to the easier set.

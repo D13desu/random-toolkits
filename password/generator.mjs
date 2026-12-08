@@ -4,7 +4,8 @@ export const CLASSES = {
   lower: "abcdefghijklmnopqrstuvwxyz",
   upper: "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
   digits: "0123456789",
-  symbols: "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~",
+  easySymbols: "-+.*_?=",
+  symbols: "!\"#$%&'(),/:;<>@[\\]^`{|}~",
 };
 const ascii = (s) => {
   if (typeof s !== "string" || /[^\x20-\x7e]/.test(s))
@@ -23,6 +24,7 @@ export function compileRules(options = {}) {
     lower: true,
     upper: true,
     digits: true,
+    easySymbols: true,
     symbols: true,
   };
   const pool = [
@@ -73,7 +75,7 @@ export function compileRules(options = {}) {
   const minima = {};
   for (const [key, alphabet] of Object.entries(CLASSES)) {
     const min = integer(
-      options.minimum?.[key] ?? (enabled[key] ? 1 : 0),
+      options.minimum?.[key] ?? (enabled[key] && key !== "easySymbols" ? 1 : 0),
       0,
       length,
       `Minimum ${key}`,
