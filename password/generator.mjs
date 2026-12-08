@@ -1,5 +1,5 @@
 export const DEFAULT_EXCLUDED = "/@&%$";
-export const PLACEHOLDER = "<placeholder>";
+export const TEMPLATE_MARKER = "<marker>";
 export const CLASSES = {
   lower: "abcdefghijklmnopqrstuvwxyz",
   upper: "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
@@ -97,13 +97,13 @@ export function compileRules(options = {}) {
     throw Error(
       "The rules need more free positions. Increase length or reduce requirements.",
     );
-  const template = options.template ?? PLACEHOLDER;
+  const template = options.template ?? TEMPLATE_MARKER;
   ascii(template);
   if (template.length > 256)
     throw Error("Template must be at most 256 characters.");
-  const parts = template.split(PLACEHOLDER);
+  const parts = template.split(TEMPLATE_MARKER);
   if (parts.length !== 2)
-    throw Error("Template must contain exactly one <placeholder>.");
+    throw Error("Template must contain exactly one <marker>.");
   return {
     length,
     pool,
