@@ -29,6 +29,13 @@ const assert = require("node:assert/strict");
     await p.locator("#generate").click();
     assert.equal(await p.locator(".password-row").count(), 3);
     const value = await p.locator(".password-row input").first().inputValue();
+    assert.ok(
+      await p.evaluate(
+        () =>
+          document.querySelector("#results").getBoundingClientRect().top <
+          document.querySelector("#rules").getBoundingClientRect().top,
+      ),
+    );
     assert.equal(value.slice(9, 15), "string");
     assert.ok([...value].filter((c) => c === "0").length >= 2);
     assert.equal(
@@ -56,7 +63,7 @@ const assert = require("node:assert/strict");
     assert.equal(await p.locator("#required").inputValue(), "");
     assert.equal(await p.locator("#exclude").inputValue(), "/@&%$");
     assert.equal(await p.locator("#template").inputValue(), "<marker>");
-    assert.equal(await p.locator("#length").inputValue(), "8");
+    assert.equal(await p.locator("#length").inputValue(), "4");
     assert.equal(await p.locator(".password-row").count(), 0);
     await p.setViewportSize({ width: 390, height: 844 });
     await p.locator("#add").click();

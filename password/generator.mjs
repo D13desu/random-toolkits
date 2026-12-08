@@ -18,7 +18,7 @@ function integer(n, min, max, label) {
   return n;
 }
 export function compileRules(options = {}) {
-  const length = integer(options.length ?? 8, 4, 128, "Length"),
+  const length = integer(options.length ?? 4, 4, 128, "Length"),
     excluded = new Set(ascii(options.exclude ?? DEFAULT_EXCLUDED));
   const enabled = options.enabled ?? {
     lower: true,

@@ -53,3 +53,33 @@ input[type="checkbox"] {
     grid-template-columns: 1fr;
   }
 }
+
+.output-panel {
+  padding: 18px;
+  margin-bottom: 24px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+}
+.output-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.output-panel .password-row input {
+  font-size: 22px;
+  padding: 14px;
+}
+.output-panel .password-row button {
+  align-self: stretch;
+}
+@media (max-width: 600px) {
+  .output-panel {
+    padding: 12px;
+  }
+  .output-panel .password-row input {
+    font-size: 18px;
+  }
+}

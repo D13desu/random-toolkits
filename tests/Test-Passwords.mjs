@@ -88,7 +88,7 @@ test("templates preserve literal prefix/suffix while defaults exclude / @ & % $ 
         prefix.length,
         password.length - suffix.length || undefined,
       );
-      assert.equal(random.length, 8);
+      assert.equal(random.length, 4);
       assert.ok(!/[\/@&%$]/.test(random));
     }
   }
@@ -104,8 +104,8 @@ test("templates preserve literal prefix/suffix while defaults exclude / @ & % $ 
   assert.ok(generatePasswords({ exclude: "", required: "@" })[0].includes("@"));
 });
 
-test("default generated length is eight", () => {
-  assert.equal(generatePasswords()[0].length, 8);
+test("default generated length is four", () => {
+  assert.equal(generatePasswords()[0].length, 4);
 });
 
 test("easy symbols and other special characters can be selected independently", () => {
