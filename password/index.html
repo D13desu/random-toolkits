@@ -41,6 +41,42 @@
           </div>
           <p id="status" role="status" aria-live="polite"></p>
           <section id="results" hidden><div id="passwords"></div></section>
+          <fieldset>
+            <legend>Allowed characters</legend>
+            <div class="grid" id="classes">
+              <label
+                ><span
+                  ><input id="lower" form="rules" type="checkbox" checked />
+                  Lowercase a–z</span
+                ></label
+              ><label
+                ><span
+                  ><input id="upper" form="rules" type="checkbox" checked />
+                  Uppercase A–Z</span
+                ></label
+              ><label
+                ><span
+                  ><input id="digits" form="rules" type="checkbox" checked />
+                  Digits 0–9</span
+                ></label
+              ><label
+                ><span
+                  ><input
+                    id="easySymbols"
+                    form="rules"
+                    type="checkbox"
+                    checked
+                  />
+                  Easy symbols: - + . * _ ? =</span
+                ></label
+              ><label
+                ><span
+                  ><input id="symbols" form="rules" type="checkbox" /> Other
+                  special characters</span
+                ></label
+              >
+            </div>
+          </fieldset>
         </section>
         <h2>Rules</h2>
         <form id="rules" autocomplete="off">
@@ -58,8 +94,8 @@
             portion. For example: <code>!potato&lt;marker&gt;</code>,
             <code>&lt;marker&gt;!potato</code>, or
             <code>!potato&lt;marker&gt;123</code>. Fixed template text stays
-            exactly as entered; character rules below apply only to the
-            generated portion.
+            exactly as entered; character rules apply only to the generated
+            portion.
           </p>
           <div class="grid">
             <label
@@ -72,37 +108,7 @@
                 required
             /></label>
           </div>
-          <fieldset>
-            <legend>Allowed characters</legend>
-            <div class="grid" id="classes">
-              <label
-                ><span
-                  ><input id="lower" type="checkbox" checked /> Lowercase
-                  a–z</span
-                ></label
-              ><label
-                ><span
-                  ><input id="upper" type="checkbox" checked /> Uppercase
-                  A–Z</span
-                ></label
-              ><label
-                ><span
-                  ><input id="digits" type="checkbox" checked /> Digits
-                  0–9</span
-                ></label
-              ><label
-                ><span
-                  ><input id="easySymbols" type="checkbox" checked /> Easy
-                  symbols: - + . * _ ? =</span
-                ></label
-              ><label
-                ><span
-                  ><input id="symbols" type="checkbox" /> Other special
-                  characters</span
-                ></label
-              >
-            </div>
-          </fieldset>
+
           <div class="grid">
             <label
               >Additional allowed characters<input
@@ -134,9 +140,9 @@
             </summary>
             <p>
               Positions start at 1 within the generated portion. These advanced
-              fixed blocks count toward its length. Multiple blocks
-              may overlap only where their characters agree. All characters must
-              be allowed and not excluded.
+              fixed blocks count toward its length. Multiple blocks may overlap
+              only where their characters agree. All characters must be allowed
+              and not excluded.
             </p>
             <div id="fixed"></div>
             <button id="add" type="button">Add fixed-text rule</button>

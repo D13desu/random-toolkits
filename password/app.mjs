@@ -88,6 +88,8 @@ function options() {
     })),
   };
 }
+$("classes").addEventListener("input", invalidate);
+$("classes").addEventListener("change", invalidate);
 $("rules").addEventListener("input", invalidate);
 $("rules").addEventListener("change", invalidate);
 $("add").addEventListener("click", () => {
