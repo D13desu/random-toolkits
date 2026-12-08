@@ -25,6 +25,8 @@ const assert = require("node:assert/strict");
     await p.locator("#length").fill("20");
     await p.locator("#required").fill("007");
     await p.locator("#template").fill("!potato<marker>123");
+    assert.equal(await p.locator("#output-title").innerText(), "Your password");
+    assert.equal(await p.locator("#template").count(), 1);
     assert.equal(await p.locator("#count").count(), 0);
     assert.equal(await p.locator('[id^="min-"]').count(), 0);
     assert.equal(await p.locator("#symbols").isChecked(), false);
@@ -51,20 +53,30 @@ const assert = require("node:assert/strict");
       await p.locator(".password-row input").first().getAttribute("type"),
       "text",
     );
-    await p
-      .getByRole("button", { name: "Copy password 1", exact: true })
-      .click();
+    await p.locator("#copy-password").click();
     assert.equal(await p.evaluate(() => navigator.clipboard.readText()), value);
     assert.equal(await p.locator("#visible").count(), 0);
     assert.equal(
       await p.locator(".password-row input").first().getAttribute("type"),
       "text",
     );
+    await p.locator("#edit-template").click();
+    assert.equal(
+      await p.locator("#template").inputValue(),
+      "!potato<marker>123",
+    );
+    assert.equal(await p.locator("#copy-password").isDisabled(), true);
+    await p.locator("#generate").click();
+    assert.ok(
+      (await p.locator("#template").inputValue()).startsWith("!potato"),
+    );
+    await p.locator("#generate").click();
+    assert.ok((await p.locator("#template").inputValue()).endsWith("123"));
     await p.locator("#digits").uncheck();
-    assert.equal(await p.locator("#results").isVisible(), false);
+    assert.equal(await p.locator("#copy-password").isDisabled(), true);
     await p.locator("#digits").check();
     await p.locator("#exclude").fill("s");
-    assert.equal(await p.locator("#results").isVisible(), false);
+    assert.equal(await p.locator("#copy-password").isDisabled(), true);
     await p.locator("#generate").click();
     assert.match(
       await p.locator("#status").innerText(),
@@ -77,7 +89,7 @@ const assert = require("node:assert/strict");
     assert.equal(await p.locator("#template").inputValue(), "<marker>");
     assert.equal(await p.locator("#length").inputValue(), "4");
     assert.equal(await p.locator("#digits").isChecked(), true);
-    assert.equal(await p.locator(".password-row").count(), 0);
+    assert.equal(await p.locator(".password-row").count(), 1);
     await p.setViewportSize({ width: 390, height: 844 });
     await p.locator("#add").click();
     assert.ok(

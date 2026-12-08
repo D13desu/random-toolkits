@@ -1,11 +1,37 @@
 import { generatePasswords, compileRules, CLASSES } from "./generator.mjs";
 const $ = (id) => document.getElementById(id);
 let serial = 0;
+let templateValue = $("template").defaultValue;
+let generated = false;
 function invalidate() {
-  $("passwords").replaceChildren();
-  $("results").hidden = true;
+  generated = false;
+  $("template").readOnly = false;
+  if ($("template").value !== templateValue)
+    $("template").value = templateValue;
+  $("copy-password").disabled = true;
+  $("edit-template").disabled = true;
+  $("field-label").textContent = "Password template";
   $("status").textContent = "";
 }
+$("template").addEventListener("input", () => {
+  templateValue = $("template").value;
+  invalidate();
+});
+$("edit-template").addEventListener("click", () => {
+  invalidate();
+  $("template").focus();
+});
+$("copy-password").addEventListener("click", async () => {
+  if (!generated) return;
+  try {
+    await navigator.clipboard.writeText($("template").value);
+    $("status").textContent = "Password copied.";
+  } catch {
+    $("template").focus();
+    $("template").select();
+    $("status").textContent = "Select and copy the password manually.";
+  }
+});
 function addRule() {
   if ($("fixed").children.length >= 10) {
     $("status").textContent = "Use up to 10 fixed-text rules.";
@@ -73,7 +99,7 @@ function options() {
   }
   return {
     length: Number($("length").value),
-    template: $("template").value,
+    template: templateValue,
     count: 1,
     enabled,
     extra: $("extra").value,
@@ -103,34 +129,12 @@ $("rules").addEventListener("submit", (event) => {
     const rules = options(),
       compiled = compileRules(rules),
       passwords = generatePasswords(rules);
-    for (const [i, password] of passwords.entries()) {
-      const row = document.createElement("div");
-      row.className = "password-row";
-      const input = document.createElement("input");
-      input.type = "text";
-      input.readOnly = true;
-      input.autocomplete = "off";
-      input.spellcheck = false;
-      input.value = password;
-      input.setAttribute("aria-label", "Generated password " + (i + 1));
-      const copy = document.createElement("button");
-      copy.type = "button";
-      copy.textContent = "Copy";
-      copy.setAttribute("aria-label", "Copy password " + (i + 1));
-      copy.addEventListener("click", async () => {
-        try {
-          await navigator.clipboard.writeText(input.value);
-          $("status").textContent = "Password copied.";
-        } catch {
-          input.focus();
-          input.select();
-          $("status").textContent = "Select and copy the password manually.";
-        }
-      });
-      row.append(input, copy);
-      $("passwords").append(row);
-    }
-    $("results").hidden = false;
+    $("template").value = passwords[0];
+    $("template").readOnly = true;
+    generated = true;
+    $("copy-password").disabled = false;
+    $("edit-template").disabled = false;
+    $("field-label").textContent = "Generated password";
     const free = compiled.fixed.filter((c) => c === null).length;
     $("status").textContent =
       `Generated ${passwords.length} locally · ${compiled.length + compiled.prefix.length + compiled.suffix.length} total characters · ${compiled.length} in generated portion · ${free} positions outside advanced fixed text.${free === 0 ? " All positions are fixed: the result contains no randomness." : ""}`;
@@ -140,11 +144,13 @@ $("rules").addEventListener("submit", (event) => {
 });
 $("clear").addEventListener("click", () => {
   $("rules").reset();
+  templateValue = $("template").defaultValue;
   $("fixed").replaceChildren();
   invalidate();
 });
 window.addEventListener("pagehide", () => {
   invalidate();
   $("rules").reset();
+  templateValue = $("template").defaultValue;
   $("fixed").replaceChildren();
 });
