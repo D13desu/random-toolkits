@@ -30,6 +30,18 @@
         </p>
       </section>
       <section class="viewer-shell">
+        <section class="output-panel" aria-labelledby="output-title">
+          <div class="output-heading">
+            <h2 id="output-title">Your passwords</h2>
+            <div class="viewer-actions">
+              <button id="generate" type="submit" form="rules">
+                Generate / Regenerate</button
+              ><button id="clear" type="button">Reset and clear</button>
+            </div>
+          </div>
+          <p id="status" role="status" aria-live="polite"></p>
+          <section id="results" hidden><div id="passwords"></div></section>
+        </section>
         <h2>Rules</h2>
         <form id="rules" autocomplete="off">
           <label class="template-label" for="template">Password template</label>
@@ -45,8 +57,8 @@
             Use exactly one <code>&lt;marker&gt;</code> for the generated
             portion. For example: <code>!potato&lt;marker&gt;</code>,
             <code>&lt;marker&gt;!potato</code>, or
-            <code>!potato&lt;marker&gt;123</code>. Fixed template text
-            stays exactly as entered; character rules below apply only to the
+            <code>!potato&lt;marker&gt;123</code>. Fixed template text stays
+            exactly as entered; character rules below apply only to the
             generated portion.
           </p>
           <div class="grid">
@@ -56,7 +68,7 @@
                 type="number"
                 min="4"
                 max="128"
-                value="8"
+                value="4"
                 required /></label
             ><label
               >Passwords<input
@@ -167,16 +179,7 @@
             <div id="fixed"></div>
             <button id="add" type="button">Add fixed-text rule</button>
           </details>
-          <div class="viewer-actions">
-            <button id="generate" type="submit">Generate passwords</button
-            ><button id="clear" type="button">Reset and clear</button>
-          </div>
         </form>
-        <p id="status" role="status" aria-live="polite"></p>
-        <section id="results" hidden>
-          <h2>Generated passwords</h2>
-          <div id="passwords"></div>
-        </section>
         <p class="auth-note">
           Fixed strings and required patterns reduce unpredictability. Prefer
           long, fully random passwords when a service allows them. No strength
