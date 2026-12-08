@@ -83,3 +83,39 @@ input[type="checkbox"] {
     font-size: 18px;
   }
 }
+
+#classes {
+  gap: 8px 20px;
+}
+#classes label {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  cursor: pointer;
+  border-radius: 5px;
+}
+#classes label span {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+}
+#classes input[type="checkbox"] {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  margin: 0;
+  accent-color: #85bce5;
+  cursor: pointer;
+}
+#classes label:hover {
+  background: #19242e;
+}
+#classes label:focus-within {
+  outline: 2px solid #85bce5;
+  outline-offset: 3px;
+}
