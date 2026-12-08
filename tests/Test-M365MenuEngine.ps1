@@ -62,3 +62,13 @@ $script:M365MenuTitle='Main menu'
 Write-M365MenuOptions "[1] Users`n[S] Security and quarantine`n[0] Back"
 Feed @('Back','Q','0','S')
 Assert ((Read-M365MenuChoice) -eq 'S') 'M365 root ignores back keys and retains the remapped security shortcut'
+
+$script:M365ConnectionHeader=@('Microsoft Graph: Connected (admin@example.test)','Exchange Online: Connected (user@example.test)','Target user: target@example.test')
+$script:M365MenuTitle='Main menu'
+$script:Output=[Collections.Generic.List[string]]::new()
+function Write-Host {param($Object,$ForegroundColor,[switch]$NoNewline);$script:Output.Add([string]$Object)}
+Write-M365MenuOptions "[1] Users`n[0] Back"
+Feed @('Down','Up','1')
+$null=Read-M365MenuChoice
+$text=$script:Output -join '|'
+Assert ($text.Contains('Microsoft Graph: Connected (admin@example.test)') -and $text.Contains('Exchange Online: Connected (user@example.test)') -and $text.Contains('Target user: target@example.test')) 'Main-menu redraw retains both connection accounts and target user'
