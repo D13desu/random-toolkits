@@ -1,8 +1,8 @@
 #requires -Version 7.4
-# M365 Toolkit 0.6.4 - LIVE ONLY - read-only investigation
-param([switch]$DeletedMailSession)
+# M365 Toolkit 0.7.0 - LIVE ONLY - investigation and confirmed changes
+param([switch]$DeletedMailSession,[ValidateSet('MailRestore','Forwarding','Sessions')][string]$ChangeSession)
 $script:ToolkitPath=$PSCommandPath
-$script:M365ToolkitVersion='0.6.4'
+$script:M365ToolkitVersion='0.7.0'
 $ErrorActionPreference = 'Stop'
 $script:OutDir = Join-Path $PSScriptRoot 'reports'
 # BEGIN M365 MENU ENGINE
@@ -372,7 +372,7 @@ $script:M365MenuRows=@()
 $script:M365MenuStates=@{}
 function Get-PcMenuHeading {
  param([string]$Title,[string]$Version=$script:M365ToolkitVersion)
- return "M365 TOOLKIT $script:M365ToolkitVersion | $Title | READ ONLY"
+ return "M365 TOOLKIT $script:M365ToolkitVersion | $Title | $(if($ChangeSession){'CHANGES SYSTEM'}else{'READ-ONLY VIEWS'})"
 }
 function Reset-M365Menu {$script:M365MenuRows=@()}
 function Format-M365MenuText([AllowNull()][string]$Text,[int]$Width=100) {Format-PcMenuText $Text $Width}
@@ -467,7 +467,7 @@ function Write-ColorTable([object[]]$Rows,[string[]]$Columns,[int[]]$Widths) {
  }
 }
 function Wait-Key { [void](Read-Host 'Press Enter to continue') }
-function Head([string]$title) { $script:M365MenuTitle=$title; Reset-M365Menu; Clear-Host; Write-Host ('=' * 54) -ForegroundColor Cyan; Write-Host " M365 TOOLKIT $script:M365ToolkitVersion | $title" -ForegroundColor Cyan; Write-Host ('=' * 54) -ForegroundColor Cyan; Write-Host ' READ ONLY' -ForegroundColor Yellow; Write-Host '' }
+function Head([string]$title) { $script:M365MenuTitle=$title; Reset-M365Menu; Clear-Host; Write-Host ('=' * 54) -ForegroundColor Cyan; Write-Host " M365 TOOLKIT $script:M365ToolkitVersion | $title" -ForegroundColor Cyan; Write-Host ('=' * 54) -ForegroundColor Cyan; Write-Host $(if($ChangeSession){' CHANGES SYSTEM'}else{' READ-ONLY VIEWS | W: CONFIRMED CHANGES'}) -ForegroundColor Yellow; Write-Host '' }
 function Need([string]$module) {
  if (-not (Get-Module -ListAvailable -Name $module)) {
   throw "Missing $module. Run: Install-Module -Name $module -Scope CurrentUser"
@@ -1999,6 +1999,146 @@ function Show-M365HealthDashboard {
  }
 }
 
+function Invoke-M365ConfirmedChange {
+ param([string]$Action,[string]$Target,$Context,[string]$Plan,[scriptblock]$Read,[scriptblock]$Apply,[scriptblock]$Verify)
+ if(-not $Context.TenantId -or -not $Context.Account){throw 'A connected tenant and actor are required.'}
+ $before=& $Read
+ $fingerprint=ConvertTo-Json -InputObject $before -Depth 30 -Compress
+ Write-Host 'CHANGES SYSTEM' -ForegroundColor Yellow
+ Write-Field 'Tenant' $Context.TenantId 'Warning';Write-Field 'Actor' $Context.Account;Write-Field 'Target' $Target 'Warning'
+ Write-Host $Plan;Write-Host 'Current state:';Raw-Record $before
+ $confirmation='CHANGE '+$Target
+ if((Read-Host "Type $confirmation to proceed (anything else cancels)") -cne $confirmation){return [pscustomobject]@{Status='Cancelled';Audit=$null}}
+ # Re-read after confirmation: abort rather than apply a stale preview.
+ $fresh=& $Read
+ if((ConvertTo-Json -InputObject $fresh -Depth 30 -Compress) -cne $fingerprint){throw 'State changed after preview. Refresh and review again.'}
+ $null=[IO.Directory]::CreateDirectory($script:OutDir)
+ $path=Join-Path $script:OutDir ('change-'+[guid]::NewGuid().ToString('N')+'.json')
+ $audit=[ordered]@{Action=$Action;Target=$Target;Context=$Context;Plan=$Plan;Before=$before;StartedUtc=[datetime]::UtcNow.ToString('o');Status='Prepared';After=$null;Error=$null}
+ # Persist intent before allowing any mutation. A local write failure blocks it.
+ $handle=[IO.File]::Open($path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
+ try{$bytes=[Text.UTF8Encoding]::new($false).GetBytes((ConvertTo-Json $audit -Depth 40));$handle.Write($bytes,0,$bytes.Length)}finally{$handle.Dispose()}
+ try{
+  $audit.Status='Requested'
+  [IO.File]::WriteAllText($path,(ConvertTo-Json $audit -Depth 40),[Text.UTF8Encoding]::new($false))
+  $response=& $Apply
+  $audit.After=& $Verify $response
+  if($audit.After.Verified){$audit.Status='Verified'}else{$audit.Status='NotVerified'}
+ }catch{$audit.Status='OutcomeUncertain';$audit.Error=$_.Exception.Message}
+ $audit.CompletedUtc=[datetime]::UtcNow.ToString('o')
+ try{[IO.File]::WriteAllText($path,(ConvertTo-Json $audit -Depth 40),[Text.UTF8Encoding]::new($false))}catch{Write-Warning "Change may have occurred, but final audit update failed: $path. Do not retry blindly.";throw}
+ Write-Field 'Result' $audit.Status;Write-Host "Audit: $path"
+ if($audit.Error){Write-Warning $audit.Error}
+ return [pscustomobject]@{Status=$audit.Status;Audit=$path;After=$audit.After}
+}
+function Connect-M365ChangeGraph([ValidateSet('MailRestore','Sessions')][string]$Mode) {
+ Need 'Microsoft.Graph.Authentication'
+ if(Get-MgContext){Disconnect-MgGraph -ErrorAction Stop|Out-Null}
+ $scopes=if($Mode -eq 'MailRestore'){@('Mail.ReadWrite')}else{@('User.Read.All','User.RevokeSessions.All')}
+ Write-Host ('Write scopes: '+($scopes -join ', ')) -ForegroundColor Yellow
+ $device=(Read-Host '1: browser sign-in | 2: device code (default 2)').Trim()
+ if($device -notin @('','1','2')){throw 'Invalid authentication option.'}
+ $params=@{Scopes=$scopes;NoWelcome=$true;ContextScope='Process';ErrorAction='Stop'}
+ if($device -ne '1'){$params.UseDeviceCode=$true}
+ Connect-MgGraph @params
+ $ctx=Get-MgContext
+ if(-not $ctx.Account -or -not $ctx.TenantId){throw 'Delegated Graph account and tenant required.'}
+ [pscustomobject]@{Account=$ctx.Account;TenantId=$ctx.TenantId;Service='Microsoft Graph'}
+}
+function Restore-M365DeletedItem($Context) {
+ # /me binds restoration to the signed-in affected account, never the saved admin target.
+ $user=ConvertFrom-Json (Get-GraphRaw 'https://graph.microsoft.com/v1.0/me?$select=id,userPrincipalName')
+ $mailbox=[string]$user.userPrincipalName
+ if(-not $user.id -or -not $mailbox){throw 'Could not resolve the signed-in mailbox.'}
+ $snapshot=Get-DeletedMailSnapshot -Mailbox $mailbox -Folder deleteditems
+ if(-not $snapshot.Complete){Write-Warning ('Incomplete enumeration: '+$snapshot.Error+'; truncated: '+$snapshot.Truncated)}
+ $result=Show-M365RecordMenu $snapshot.Items 'Restore one Deleted Items message' {param($row,$index) "$($row.receivedDateTime) | $($row.from.emailAddress.address) | $($row.subject)"}
+ if($result.Action -ne 'Select'){return}
+ $item=$result.Item;$id=[uri]::EscapeDataString([string]$item.id)
+ $uri='https://graph.microsoft.com/v1.0/me/messages/'+$id
+ $deleted=ConvertFrom-Json (Get-GraphRaw 'https://graph.microsoft.com/v1.0/me/mailFolders/deleteditems?$select=id')
+ $inbox=ConvertFrom-Json (Get-GraphRaw 'https://graph.microsoft.com/v1.0/me/mailFolders/inbox?$select=id')
+ if(-not $deleted.id -or -not $inbox.id){throw 'Could not resolve source/destination folder IDs.'}
+ $read={
+  $m=ConvertFrom-Json (Get-GraphRaw ($uri+'?$select=id,parentFolderId,subject,internetMessageId,changeKey'))
+  if($m.parentFolderId -cne $deleted.id){throw 'The selected message is no longer in Deleted Items.'}
+  [pscustomobject]@{Id=$m.id;Subject=$m.subject;InternetMessageId=$m.internetMessageId;ParentFolderId=$m.parentFolderId;ChangeKey=$m.changeKey}
+ }
+ $apply={Invoke-MgGraphRequest -Method POST -Uri ($uri+'/move') -Body '{"destinationId":"inbox"}' -ContentType 'application/json' -ErrorAction Stop}
+ $verify={param($response)
+  if(-not $response.id){throw 'Move returned no destination message ID.'}
+  $newId=[uri]::EscapeDataString([string]$response.id)
+  $after=ConvertFrom-Json (Get-GraphRaw ('https://graph.microsoft.com/v1.0/me/messages/'+$newId+'?$select=id,parentFolderId,subject,internetMessageId'))
+  [pscustomobject]@{Verified=($after.parentFolderId -ceq $inbox.id);Message=$after;Note='Message moved to Inbox; original folder is not reconstructed.'}
+ }
+ Invoke-M365ConfirmedChange -Action 'RestoreDeletedItem' -Target ($mailbox+' / '+$item.id) -Context $Context -Plan 'Move this one message from Deleted Items to Inbox. Recoverable Deletions, Purges and retention-only content are excluded. Export EML first from D if required.' -Read $read -Apply $apply -Verify $verify|Out-Host
+}
+function Disable-M365ForwardingRule($Context) {
+ $mailbox=Ask-UPN
+ $resolved=Get-Mailbox -Identity $mailbox -ErrorAction Stop
+ $mailbox=[string]$resolved.PrimarySmtpAddress
+ if(-not $mailbox){throw 'Mailbox identity could not be resolved.'}
+ $rules=@(Get-InboxRule -Mailbox $mailbox -IncludeHidden -ErrorAction Stop|Where-Object {$_.Enabled -and (@($_.ForwardTo|Where-Object {$_}).Count -or @($_.RedirectTo|Where-Object {$_}).Count -or @($_.ForwardAsAttachmentTo|Where-Object {$_}).Count)})
+ $selected=Show-M365RecordMenu $rules 'Disable one forwarding inbox rule' {param($row,$index) "$($row.Name) | forward: $($row.ForwardTo) | redirect: $($row.RedirectTo) | attachment: $($row.ForwardAsAttachmentTo)"}
+ if($selected.Action -ne 'Select'){return}
+ $identity=[string]$selected.Item.Identity
+ $read={
+  $r=Get-InboxRule -Mailbox $mailbox -Identity $identity -IncludeHidden -ErrorAction Stop
+  if(@($r).Count -ne 1){throw 'Rule identity is ambiguous.'}
+  if(-not $r.Enabled -or -not (@($r.ForwardTo|Where-Object {$_}).Count -or @($r.RedirectTo|Where-Object {$_}).Count -or @($r.ForwardAsAttachmentTo|Where-Object {$_}).Count)){throw 'Rule is no longer an enabled forwarding rule. Refresh first.'}
+  [pscustomobject]@{Identity=[string]$r.Identity;Name=$r.Name;Enabled=[bool]$r.Enabled;Description=[string]$r.Description;ForwardTo=@($r.ForwardTo|ForEach-Object {[string]$_});RedirectTo=@($r.RedirectTo|ForEach-Object {[string]$_});ForwardAsAttachmentTo=@($r.ForwardAsAttachmentTo|ForEach-Object {[string]$_})}
+ }
+ $apply={Disable-InboxRule -Mailbox $mailbox -Identity $identity -Confirm:$false -ErrorAction Stop}
+ $verify={param($response)$r=Get-InboxRule -Mailbox $mailbox -Identity $identity -IncludeHidden -ErrorAction Stop;[pscustomobject]@{Verified=(@($r).Count -eq 1 -and $r.Enabled -eq $false);Rule=$r|Select-Object Identity,Name,Enabled;Note='Rule retained but disabled. All actions in this rule stop. Mailbox-level forwarding is unchanged.'}}
+ Invoke-M365ConfirmedChange -Action 'DisableForwardingInboxRule' -Target ($mailbox+' / '+$identity) -Context $Context -Plan 'Disable this entire inbox rule, including any non-forwarding actions. Do not delete it. Mailbox-level forwarding is unchanged. Exchange may prompt about Outlook client-side rule compatibility; cancel if unsure.' -Read $read -Apply $apply -Verify $verify|Out-Host
+}
+function Revoke-M365Sessions($Context) {
+ $upn=Ask-UPN
+ $uri='https://graph.microsoft.com/v1.0/users/'+[uri]::EscapeDataString($upn)
+ $read={
+  $u=ConvertFrom-Json (Get-GraphRaw ($uri+'?$select=id,userPrincipalName,displayName,signInSessionsValidFromDateTime'))
+  if(-not $u.id -or -not $u.userPrincipalName){throw 'Could not resolve target user.'}
+  [pscustomobject]@{Id=$u.id;UPN=$u.userPrincipalName;DisplayName=$u.displayName;SignInSessionsValidFromDateTime=$u.signInSessionsValidFromDateTime}
+ }
+ $baseline=& $read
+ $actionUri='https://graph.microsoft.com/v1.0/users/'+[uri]::EscapeDataString([string]$baseline.Id)
+ $apply={Invoke-MgGraphRequest -Method POST -Uri ($actionUri+'/revokeSignInSessions') -ErrorAction Stop}
+ $verify={param($response)
+  $u=ConvertFrom-Json (Get-GraphRaw ($uri+'?$select=id,userPrincipalName,signInSessionsValidFromDateTime'))
+  [pscustomobject]@{Verified=($response.value -eq $true -and $u.id -ceq $baseline.Id -and $u.signInSessionsValidFromDateTime -and $baseline.SignInSessionsValidFromDateTime -and [datetimeoffset]$u.signInSessionsValidFromDateTime -gt [datetimeoffset]$baseline.SignInSessionsValidFromDateTime);Acknowledged=($response.value -eq $true);User=$u;Note='Verification checks the returned session-validity timestamp advancing; it cannot prove every session has ended. Refresh-token/session revocation may take time; existing access tokens can remain valid until expiry. This does not block sign-in or reset a password.'}
+ }
+ Invoke-M365ConfirmedChange -Action 'RevokeSignInSessions' -Target $upn -Context $Context -Plan 'Revoke refresh tokens and sign-in sessions for this user. They may need to authenticate again. Existing access tokens can survive until expiry; propagation may take minutes. No immediate session termination is guaranteed.' -Read $read -Apply $apply -Verify $verify|Out-Host
+}
+function Start-M365Changes {
+ if(-not $ChangeSession){
+  Head 'Changes [CHANGES SYSTEM]'
+  Write-Menu "[1] Restore one Deleted Items email to Inbox`n[2] Disable one forwarding inbox rule`n[3] Revoke user sign-in sessions`n[0] Back"
+  $choice=(Read-M365MenuChoice).Trim()
+  $mode=switch($choice){'1'{'MailRestore'} '2'{'Forwarding'} '3'{'Sessions'} default{return}}
+  $pwsh=(Get-Process -Id $PID).Path
+  & $pwsh -NoLogo -NoProfile -File $script:ToolkitPath -ChangeSession $mode
+  return
+ }
+ try{
+  if($ChangeSession -eq 'Forwarding'){
+   EXO-Connect
+   $connections=@(Get-ConnectionInformation -ErrorAction Stop|Where-Object State -eq 'Connected')
+   if($connections.Count -ne 1){throw 'Expected one isolated Exchange connection.'}
+   $context=[pscustomobject]@{Account=$connections[0].UserPrincipalName;TenantId=$connections[0].TenantID;Service='Exchange Online'}
+   Disable-M365ForwardingRule $context
+  }else{
+   $context=Connect-M365ChangeGraph $ChangeSession
+   if($ChangeSession -eq 'MailRestore'){Restore-M365DeletedItem $context}else{Revoke-M365Sessions $context}
+  }
+ }catch{Write-Warning $_.Exception.Message;Wait-Key}
+ finally{
+  if(Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue){Disconnect-MgGraph -ErrorAction SilentlyContinue|Out-Null}
+  if(Get-Command Disconnect-ExchangeOnline -ErrorAction SilentlyContinue){Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue}
+ }
+}
+
+if($ChangeSession){Start-M365Changes;return}
+
 if($DeletedMailSession){try{Connect-DeletedMail;Show-DeletedMail}finally{if(Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue){Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null}};return}
 
-while($true){Head 'Main menu'; Show-ConnectionSummary; Write-Menu "[1] List all tenant users`n[2] User overview`n[3] Full user investigation`n[4] Mailbox configuration`n[5] Forwarding and inbox rules`n[6] Sign-in activity`n[7] Mailbox permissions`n[8] Conditional Access policies`n`n[H] Microsoft 365 tenant health dashboard`n[G] Microsoft 365 global/public status (no sign-in)`n[D] Deleted email browsing and EML export`n[F] Tenant-wide mailbox forwarding report`n[M] Mail flow`n[S] Security and quarantine`n[I] Tenant-wide IP investigation`n[R] Risky users / unusual travel`n[C] Connection management`n`n[0] Back (Ctrl+C to quit)"; $choice=(Read-M365MenuChoice).Trim().ToUpperInvariant(); if($choice -eq '0'){continue}; try { switch($choice){ '1'{Tenant-Users} '2'{User-Overview} '3'{Full-UserInvestigation} '4'{Mailbox} '5'{Rules} '6'{Signins} '7'{Permissions} '8'{ConditionalAccess-Policies} 'I'{Investigate-IP} 'R'{Risk-Menu} 'G'{Show-M365PublicHealthDashboard} 'H'{Show-M365HealthDashboard} 'F'{Show-TenantForwardingReport} 'M'{Mail-FlowMenu} 'S'{Security-Menu} 'D'{Show-DeletedMail} 'C'{Connection-Menu} default{Write-Host 'Unknown option';Wait-Key} } }catch{Write-Host "Operation failed: $($_.Exception.Message)" -ForegroundColor Red;Wait-Key} }
+while($true){Head 'Main menu'; Show-ConnectionSummary; Write-Menu "[1] List all tenant users`n[2] User overview`n[3] Full user investigation`n[4] Mailbox configuration`n[5] Forwarding and inbox rules`n[6] Sign-in activity`n[7] Mailbox permissions`n[8] Conditional Access policies`n`n[H] Microsoft 365 tenant health dashboard`n[G] Microsoft 365 global/public status (no sign-in)`n[D] Deleted email browsing and EML export`n[F] Tenant-wide mailbox forwarding report`n[M] Mail flow`n[S] Security and quarantine`n[I] Tenant-wide IP investigation`n[R] Risky users / unusual travel`n[W] Changes [CHANGES SYSTEM]`n[C] Connection management`n`n[0] Back (Ctrl+C to quit)"; $choice=(Read-M365MenuChoice).Trim().ToUpperInvariant(); if($choice -eq '0'){continue}; try { switch($choice){ '1'{Tenant-Users} '2'{User-Overview} '3'{Full-UserInvestigation} '4'{Mailbox} '5'{Rules} '6'{Signins} '7'{Permissions} '8'{ConditionalAccess-Policies} 'I'{Investigate-IP} 'R'{Risk-Menu} 'G'{Show-M365PublicHealthDashboard} 'H'{Show-M365HealthDashboard} 'F'{Show-TenantForwardingReport} 'M'{Mail-FlowMenu} 'S'{Security-Menu} 'D'{Show-DeletedMail} 'C'{Connection-Menu} 'W'{Start-M365Changes} default{Write-Host 'Unknown option';Wait-Key} } }catch{Write-Host "Operation failed: $($_.Exception.Message)" -ForegroundColor Red;Wait-Key} }

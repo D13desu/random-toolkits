@@ -48,6 +48,10 @@ jobs:
         shell: pwsh
         run: ./tests/Test-M365DeletedMail.ps1
 
+      - name: Test confirmed M365 changes
+        shell: pwsh
+        run: ./tests/Test-M365Changes.ps1
+
       - name: Test local file inspector
         run: node --test tests/Test-Inspector.mjs tests/Test-Libmagic.mjs
 

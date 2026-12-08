@@ -54,6 +54,7 @@ $nonWindowsTests = @(
     'Test-M365PublicHealth.ps1'
     'Test-M365TenantForwarding.ps1'
     'Test-M365DeletedMail.ps1'
+    'Test-M365Changes.ps1'
 )
 
 $classifiedTests = @($safeTests + $liveTests + $artifactTests)

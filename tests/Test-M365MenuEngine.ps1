@@ -35,7 +35,7 @@ foreach($key in @('F','A','E','J','R')){
 }
 Feed @('Back')
 Assert ((Show-M365RecordMenu @() 'Empty' {param($row)$row}).Action -eq '0') 'Empty reports can return safely'
-Assert ((Get-PcMenuHeading 'Users') -eq 'M365 TOOLKIT 0.6.0 | Users | READ ONLY') 'Shared menu retains M365 branding and read-only banner'
+Assert ((Get-PcMenuHeading 'Users') -eq 'M365 TOOLKIT 0.6.0 | Users | READ-ONLY VIEWS') 'Shared menu retains M365 branding and read-only banner'
 Assert ((Get-PcMenuPageSize 24 0 100) -eq 15) 'Compact lists use the viewport page budget'
 # Exercise the real key reader for shortcuts previously absent from its whitelist.
 ${function:Read-PcMenuInput}=$script:OriginalInput
