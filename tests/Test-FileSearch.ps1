@@ -62,6 +62,7 @@ $previousLocal=$env:LOCALAPPDATA
 try{
  $null=[IO.Directory]::CreateDirectory($cacheFixture);$env:LOCALAPPDATA=$cacheFixture
  $payload=Join-Path $cacheFixture 'payload';[IO.File]::WriteAllText($payload,'Synthetic executable bytes; never run')
+ Add-Type -AssemblyName System.IO.Compression
  Add-Type -AssemblyName System.IO.Compression.FileSystem
  $package=Join-Path $cacheFixture 'fixture.zip';$archive=[IO.Compression.ZipFile]::Open($package,[IO.Compression.ZipArchiveMode]::Create)
  try{$null=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$payload,'ripgrep-test-fixture/rg.exe')}finally{$archive.Dispose()}

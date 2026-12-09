@@ -5700,6 +5700,7 @@ function Get-PcRipgrep {
  try{
   Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $zip -TimeoutSec 60 -ErrorAction Stop
   if((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $release.Archive){throw 'Ripgrep archive SHA-256 mismatch.'}
+  Add-Type -AssemblyName System.IO.Compression
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   $archive=[IO.Compression.ZipFile]::OpenRead($zip)
   try{

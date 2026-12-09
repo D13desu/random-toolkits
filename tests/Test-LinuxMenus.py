@@ -29,6 +29,7 @@ def run(script, steps, rows=40, columns=100, terminal_type='xterm', expected_cod
     proc.stdin.close()
     output = b''
     consumed = 0
+    line_mode = terminal_type == 'dumb' or columns < 60 or rows < 11
     deadline = time.monotonic() + 10
     try:
         for marker, keys in steps:
@@ -38,9 +39,17 @@ def run(script, steps, rows=40, columns=100, terminal_type='xterm', expected_cod
                     output += os.read(master, 65536)
             consumed = output.index(marker, consumed) + len(marker)
             if keys == b'RESIZE':
+                line_mode = True
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 90, 0, 0))
                 os.write(master, b'\x1b[B')
             else:
+                if not line_mode:
+                    # The prompt is printed just before Bash read switches tty modes.
+                    # Sending DEL early lets canonical line discipline erase a digit
+                    # instead of delivering the key to the menu. Wait for raw input.
+                    while termios.tcgetattr(slave)[3] & (termios.ICANON | termios.ECHO):
+                        assert time.monotonic() < deadline, output
+                        time.sleep(.001)
                 os.write(master, keys)
         while proc.poll() is None:
             assert time.monotonic() < deadline, output
