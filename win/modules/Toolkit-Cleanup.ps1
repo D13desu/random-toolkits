@@ -42,6 +42,8 @@ function Get-ToolkitCleanupCandidates {
         if(Test-Path -LiteralPath $oui){$targets.Add([pscustomobject]@{Path=$oui;Root=$roots.Data;Kind='Public IEEE cache'})}
         $ripgrep=Join-Path $roots.Data 'win/cache/ripgrep'
         if(Test-Path -LiteralPath $ripgrep){$targets.Add([pscustomobject]@{Path=$ripgrep;Root=$roots.Data;Kind='Portable ripgrep cache'})}
+        $handle=Join-Path $roots.Data 'win/cache/handle'
+        if(Test-Path -LiteralPath $handle){$targets.Add([pscustomobject]@{Path=$handle;Root=$roots.Data;Kind='Portable Handle cache'})}
         $m365=Join-Path $roots.Data 'm365'
         if(Test-Path -LiteralPath $m365){
             Assert-ToolkitCleanupPath $m365 $roots.Data
@@ -83,7 +85,7 @@ function Start-ToolkitCleanup {
     while($true){
         $menu=@(
             New-PcMenuItem '1' 'Temporary packages, diagnostic reports and test fixtures' 'Change' 'Preview before confirmation'
-            New-PcMenuItem '2' 'Download caches' 'Change' 'IEEE, ripgrep and cached M365 scripts; preview first'
+            New-PcMenuItem '2' 'Download caches' 'Change' 'IEEE, ripgrep, Handle and cached M365 scripts; preview first'
             New-PcMenuItem '3' 'Temporary files and download caches' 'Change' 'Preview both'
         )
         $answer=Read-PcCategoryMenu 'Windows > Toolkit cleanup' $menu $state 'Current account only. User exports, reports, registry undo files and sign-in sessions are retained.'
