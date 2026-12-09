@@ -11,6 +11,23 @@ try{
  $r=Invoke-PcPowerShellSearch -Root $root -Mode Contents -Pattern needle -FilePattern '*.log' -IncludeHidden
  Assert ($r.Results.Count -eq 3 -and $r.Results[0].Line -in @(2,3)) 'Recursive literal search is case insensitive with line numbers, UTF8 and BOM UTF16'
  Assert ($r.BinarySkipped -eq 1 -and -not $r.Complete) 'Binary skips are counted and coverage is not shown as complete'
+ $script:LiveMatches=[Collections.Generic.List[object]]::new()
+ $originalWriter=${function:Write-PcSearchMatch}
+ function Write-PcSearchMatch {param($Match,[int]$Count);$script:LiveMatches.Add([pscustomobject]@{Count=$Count;Path=$Match.Path;Line=$Match.Line})}
+ try{
+  $snapshots=@(Invoke-PcPowerShellSearch -Root $root -Mode Contents -Pattern needle -FilePattern '*.log' -IncludeHidden -Live)
+  Assert ($snapshots.Count -eq 1 -and $snapshots[0].Results.Count -eq 3) 'Live display does not contaminate the returned snapshot'
+  Assert (($script:LiveMatches.Count -eq 3) -and (($script:LiveMatches|ForEach-Object {$_.Count}) -join ',') -eq '1,2,3') 'Content matches are displayed incrementally as the result count grows'
+  $script:LiveMatches.Clear()
+  $null=Invoke-PcPowerShellSearch -Root $root -Mode Names -Pattern '*.log' -IncludeHidden -Live
+  Assert ($script:LiveMatches.Count -eq 4) 'File-name matches also display live'
+  $script:LiveMatches.Clear()
+  $null=Invoke-PcPowerShellSearch -Root $root -Mode Contents -Pattern needle -FilePattern '*.log' -IncludeHidden
+  Assert ($script:LiveMatches.Count -eq 0) 'Programmatic searches remain quiet without Live'
+ }finally{${function:Write-PcSearchMatch}=$originalWriter}
+ $display=Write-PcSearchMatch ([pscustomobject]@{Path="path$([char]27)[2J.log";Line=2;Text="text$([char]27)[31m"}) 1 6>&1|Out-String
+ Assert (-not $display.Contains([string][char]27) -and $display.Contains(':2')) 'Live output strips terminal controls and retains line numbers'
+
  $r=Invoke-PcPowerShellSearch -Root $root -Mode Contents -Pattern NEEDLE -CaseSensitive -IncludeHidden
  Assert ($r.Results.Count -eq 1) 'Case-sensitive search is explicit'
  $r=Invoke-PcPowerShellSearch -Root $root -Mode Contents -Pattern 'n.edle' -Regex -IncludeHidden

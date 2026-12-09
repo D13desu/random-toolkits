@@ -1,4 +1,4 @@
-# Random Toolkits | Windows Toolkit 0.29.0
+# Random Toolkits | Windows Toolkit 0.29.1
 
 # Self-contained: local execution and irm ... | iex use the same source.
 [CmdletBinding()]
@@ -9,7 +9,7 @@ param(
     [ValidateRange(1,65535)][int]$Port = 443,
     [string]$DomainController
 )
-$script:PcToolkitVersion='0.29.0'
+$script:PcToolkitVersion='0.29.1'
 
 function Read-PcInput {
     param([string]$Prompt)
@@ -5724,8 +5724,18 @@ function New-PcSearchSnapshot($Root,$Engine,$Mode,$Pattern) {
 function Add-PcSearchError($Snapshot,[string]$Message) {
  $Snapshot.Complete=$false;$Snapshot.ErrorCount++;if($Snapshot.Errors.Count -lt 100){$Snapshot.Errors.Add($Message)}
 }
+function Write-PcSearchMatch($Match,[int]$Count) {
+ # Information/host output leaves the single returned snapshot intact.
+ $path=[string]$Match.Path -replace '[\x00-\x1F\x7F]',' '
+ Write-Host ("[{0}] {1}{2}" -f $Count,$path,$(if($Match.Line){':'+$Match.Line}else{''})) -ForegroundColor Cyan
+ if($Match.Line){Write-Host ('  '+([string]$Match.Text -replace '[\x00-\x1F\x7F]',' '))}
+}
+function Add-PcSearchMatch($Snapshot,$Match,[switch]$Live) {
+ $Snapshot.Results.Add($Match)
+ if($Live){Write-PcSearchMatch -Match $Match -Count $Snapshot.Results.Count}
+}
 function Invoke-PcPowerShellSearch {
- param([string]$Root,[ValidateSet('Names','Contents')][string]$Mode,[string]$Pattern,[string]$FilePattern='*',[switch]$Regex,[switch]$CaseSensitive,[switch]$IncludeHidden,[switch]$IncludeBinary)
+ param([string]$Root,[ValidateSet('Names','Contents')][string]$Mode,[string]$Pattern,[string]$FilePattern='*',[switch]$Regex,[switch]$CaseSensitive,[switch]$IncludeHidden,[switch]$IncludeBinary,[switch]$Live)
  $folder=Get-Item -LiteralPath $Root -Force -ErrorAction Stop
  if(-not $folder.PSIsContainer -or ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Choose a real directory, not a file or junction.'}
  if([string]::IsNullOrEmpty($Pattern)){throw 'Enter a search pattern.'}
@@ -5748,7 +5758,7 @@ function Invoke-PcPowerShellSearch {
      if($item.Name -notlike $FilePattern){continue};$snapshot.Files++
      if($Mode -eq 'Names'){
       $match=if($CaseSensitive){$item.Name -clike $Pattern}else{$item.Name -like $Pattern}
-      if($match){$snapshot.Results.Add([pscustomobject]@{Path=$item.FullName;Line=$null;Text='';Bytes=$item.Length})}
+      if($match){Add-PcSearchMatch -Snapshot $snapshot -Live:$Live -Match ([pscustomobject]@{Path=$item.FullName;Line=$null;Text='';Bytes=$item.Length})}
      }elseif($item.Length -gt 50MB){$snapshot.OversizeSkipped++}
      else{
       $stream=$null;$reader=$null
@@ -5763,7 +5773,7 @@ function Invoke-PcPowerShellSearch {
         if($snapshot.Results.Count -ge 1000 -or $watch.Elapsed.TotalSeconds -ge 120){$snapshot.Complete=$false;$snapshot.LimitReason='Result/time limit';break}
         $line=$reader.ReadLine();$number++
         $match=if($regexObject){$regexObject.IsMatch($line)}else{$line.IndexOf($Pattern,$(if($CaseSensitive){[StringComparison]::Ordinal}else{[StringComparison]::OrdinalIgnoreCase})) -ge 0}
-        if($match){$snapshot.Results.Add([pscustomobject]@{Path=$item.FullName;Line=$number;Text=$line.Substring(0,[math]::Min(4096,$line.Length));Bytes=$item.Length})}
+        if($match){Add-PcSearchMatch -Snapshot $snapshot -Live:$Live -Match ([pscustomobject]@{Path=$item.FullName;Line=$number;Text=$line.Substring(0,[math]::Min(4096,$line.Length));Bytes=$item.Length})}
        }
       }finally{if($reader){$reader.Dispose()}elseif($stream){$stream.Dispose()}}
      }
@@ -5876,7 +5886,12 @@ function Start-PcFileSearch {
    $binary=$false;if($kind -eq '2'){$binary=(Read-PcInput 'Treat binary as text? [y/N]') -match '^(?i:y|yes)$'}
    $params=@{Root=$root;Mode=$(if($kind -eq '1'){'Names'}else{'Contents'});Pattern=$pattern;FilePattern=$filePattern;Regex=$regex;CaseSensitive=$case;IncludeHidden=$hidden;IncludeBinary=$binary}
    Write-Host 'Searching... Ctrl+C interrupts. Reparse points are skipped; loaded results are bounded.'
-   $snapshot=if($engine -eq '2'){Invoke-PcRipgrepSearch @params -Executable $executable}else{Invoke-PcPowerShellSearch @params}
+   $snapshot=if($engine -eq '2'){Invoke-PcRipgrepSearch @params -Executable $executable}else{Invoke-PcPowerShellSearch @params -Live}
+   if($engine -eq '1'){
+    Write-Host ("Search finished: {0} matches | {1} files | Errors: {2} | Complete: {3} | {4}" -f $snapshot.Results.Count,$snapshot.Files,$snapshot.ErrorCount,$snapshot.Complete,$snapshot.LimitReason)
+    Write-Host 'Live matches remain above. Return to open the result browser and export options.'
+    Wait-PcMenuReturn
+   }
    Show-PcSearchResults $snapshot
   }catch [System.Management.Automation.PipelineStoppedException]{throw}catch [OperationCanceledException]{}catch{Write-Warning $_.Exception.Message;Wait-PcMenuReturn}
  }
