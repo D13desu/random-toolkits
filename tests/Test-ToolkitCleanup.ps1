@@ -20,8 +20,10 @@ $unrelated=Join-Path $script:CleanupRoots.Temp 'my-report.json';Write-OldFile $u
 $backup=Join-Path $script:CleanupRoots.Data 'registry-backups/undo.reg';Write-OldFile $backup
 $saved=Join-Path $script:CleanupRoots.Data 'm365/0.3.7/reports/saved.json';Write-OldFile $saved
 $cache=Join-Path $script:CleanupRoots.Data 'oui';Write-OldFile (Join-Path $cache 'assignments.csv');(Get-Item $cache).LastWriteTimeUtc=[datetime]::UtcNow.AddHours(-1)
+$ripgrep=Join-Path $script:CleanupRoots.Data 'win/cache/ripgrep';Write-OldFile (Join-Path $ripgrep '14.1.1/rg.exe');(Get-Item (Join-Path $ripgrep '14.1.1')).LastWriteTimeUtc=[datetime]::UtcNow.AddHours(-1);(Get-Item $ripgrep).LastWriteTimeUtc=[datetime]::UtcNow.AddHours(-1)
 $items=@(Get-ToolkitCleanupCandidates Both)
-Assert (@($items | Where-Object Eligible).Count -eq 3) 'Only recognized temporary data and cache are eligible'
+Assert (@($items | Where-Object Eligible).Count -eq 4) 'Only recognized temporary data and cache are eligible'
+Assert (@($items | Where-Object {$_.Kind -eq 'Portable ripgrep cache' -and $_.Eligible}).Count -eq 1) 'Portable ripgrep cache participates in previewed cleanup'
 $item=$items | Where-Object Kind -eq 'Helper package / fixture'
 $currentPackage=Get-ToolkitCleanupCandidates Both | Where-Object Path -eq $item.Path
 Assert ($currentPackage.Eligible) "Package remains eligible for removal after preview: $($currentPackage.Reason)"
