@@ -70,6 +70,10 @@ jobs:
       - name: Test local browser tools
         run: node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs tests/Test-BrowserFileDiff.mjs
 
+      - name: Test Windows file search
+        shell: pwsh
+        run: ./tests/Test-FileSearch.ps1
+
       - name: Test registry module
         shell: pwsh
         env:

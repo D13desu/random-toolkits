@@ -21,6 +21,7 @@ $safeTests = @(
     'Test-EventPreviews.ps1'
     'Test-HealthDashboard.ps1'
     'Test-MenuEngine.ps1'
+    'Test-FileSearch.ps1'
     'Test-MenuMigration.ps1'
     'Test-MftScanner.ps1'
     'Test-NetworkConnections.ps1'
