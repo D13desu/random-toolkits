@@ -101,6 +101,55 @@ function Get-PcChangeSources {
   [pscustomobject]@{Category='Driver installation';Log='System';Provider='Microsoft-Windows-UserPnp';Ids=@(20001)}
  )
 }
+function Get-PcChangePresentation($Record) {
+ $action='Event recorded';$color='Gray';$badge='EVENT';$badgeColor='Gray';$subject='';$change='';$data=@{}
+ try{
+  if($Record.Xml -and $Record.Xml.Length -le 1MB){
+   $settings=[Xml.XmlReaderSettings]::new();$settings.DtdProcessing=[Xml.DtdProcessing]::Prohibit;$settings.XmlResolver=$null
+   $reader=[Xml.XmlReader]::Create([IO.StringReader]::new($Record.Xml),$settings)
+   try{$document=[Xml.XmlDocument]::new();$document.XmlResolver=$null;$document.Load($reader)}finally{$reader.Dispose()}
+   foreach($node in $document.SelectNodes("//*[local-name()='EventData']/*[local-name()='Data']")){
+    $name=$node.GetAttribute('Name');if($name -and -not $data.ContainsKey($name)){$data[$name]=$node.InnerText}
+   }
+  }
+ }catch{} # Display enrichment never drops original evidence.
+ switch([string]$Record.Provider){
+  'MsiInstaller'{
+   $badge='SOFTWARE';$badgeColor='Blue'
+   switch([int]$Record.EventId){11707{$action='Installed';$color='Green'} 11724{$action='Removed';$color='Magenta'} 11708{$action='Install failed';$color='Red'} 1033{$action='Installation reported';$color='Cyan'} 1034{$action='Removal reported';$color='Magenta'}}
+   foreach($key in @('ProductName','param1')){if($data[$key]){$subject=$data[$key];break}}
+  }
+  'Microsoft-Windows-WindowsUpdateClient'{
+   $badge='UPDATE';$badgeColor='Cyan'
+   switch([int]$Record.EventId){19{$action='Installed';$color='Green'} 20{$action='Install failed';$color='Red'} 21{$action='Restart required';$color='Yellow'} default{$action='Update activity';$color='Cyan'}}
+   foreach($key in @('updateTitle','Title','UpdateName')){if($data[$key]){$subject=$data[$key];break}}
+  }
+  'Service Control Manager'{
+   $badge='SERVICE';$badgeColor='DarkYellow'
+   if($Record.EventId -eq 7040){$action='Start type changed';$color='Yellow';$subject=$data['param1'];if($data['param2'] -and $data['param3']){$change=$data['param2']+' -> '+$data['param3']}}
+   elseif($Record.EventId -eq 7045){$action='Service installed';$color='Cyan';$subject=$data['ServiceName'];if($data['ImagePath']){$change='Image: '+$data['ImagePath']}}
+  }
+  'Microsoft-Windows-Kernel-PnP'{
+   $badge='DEVICE';$badgeColor='Magenta'
+   switch([int]$Record.EventId){400{$action='Device configured';$color='Cyan'} 410{$action='Device started';$color='Cyan'} 411{$action='Device start problem';$color='Red'} 420{$action='Device removed';$color='Magenta'} 442{$action='Migration warning';$color='Yellow'} default{$action='Device activity';$color='Cyan'}}
+   foreach($key in @('DeviceInstanceId','DeviceId','DriverName')){if($data[$key]){$subject=$data[$key];break}}
+  }
+  'Microsoft-Windows-UserPnp'{
+   $badge='DRIVER';$badgeColor='DarkCyan';$action='Driver install reported';$color='Cyan'
+   foreach($key in @('DriverName','DeviceInstanceId','DeviceId')){if($data[$key]){$subject=$data[$key];break}}
+  }
+ }
+ if(-not $subject){$subject=([string]$Record.Message -split '[\r\n]+')[0];if(-not $subject){$subject='No readable message; inspect event evidence'}}
+ $subject=($subject -replace '[\x00-\x1F\x7F]',' ').Trim();$change=($change -replace '[\x00-\x1F\x7F]',' ').Trim()
+ [pscustomobject]@{Action=$action;Color=$color;Badge=$badge;BadgeColor=$badgeColor;Subject=$subject;Change=$change}
+}
+function New-PcChangeMenuRow($Record) {
+ $p=Get-PcChangePresentation $Record
+ $time=if($Record.TimeUtc){try{([datetimeoffset]$Record.TimeUtc).UtcDateTime.ToString('yyyy-MM-dd HH:mm:ss')+'Z'}catch{[string]$Record.TimeUtc}}else{'Time unavailable'}
+ $summary=$p.Subject+$(if($p.Change){' | '+$p.Change}else{''})
+ $source=$Record.Provider+' | Event '+$Record.EventId+' | Record '+$Record.RecordId+' | '+$Record.Log
+ [pscustomobject]@{Id=($Record.Log+'#'+$Record.RecordId);Label=($time+' ['+$p.Badge+'] '+$p.Action);LabelParts=@([pscustomobject]@{Text=($time+' ');Color='Gray'},[pscustomobject]@{Text=('['+$p.Badge+'] ');Color=$p.BadgeColor},[pscustomobject]@{Text=$p.Action;Color=$p.Color});Detail=@($summary,$source);DetailParts=@([pscustomobject]@{Text=$p.Subject;Color='White'},[pscustomobject]@{Text=$(if($p.Change){' | '+$p.Change}else{''});Color='Yellow'});SearchText=($Record.Category+' '+$Record.Message+' '+$p.Subject+' '+$p.Change);Record=$Record}
+}
 function ConvertTo-PcChangeRecord($Event,$Source) {
  $message='';$messageError=''
  try{$message=[string]$Event.Message}catch{$messageError=$_.Exception.Message}
@@ -128,14 +177,30 @@ function Get-PcRecentChanges {
  $results=@($rows.ToArray()|Sort-Object @{Expression='TimeUtc';Descending=$true},Log,RecordId)
  [pscustomobject]@{StartUtc=$start.ToString('o');EndUtc=$end.ToString('o');CapturedUtc=[datetime]::UtcNow.ToString('o');Results=$results;Coverage=$coverage.ToArray();Complete=(@($coverage|Where-Object {$_.Status -in @('Disabled','Unavailable','Capped') -or $_.RetentionGap -or $_.Error}).Count -eq 0);Note='Selected retained event records only, not a complete change history or proof of causation. Installer events exclude many non-MSI/portable installs. Device/start events do not prove a new driver package. Service configuration coverage is install/start-type events only. Missing logs, disabled logging, retention and clearing can hide changes. Times are UTC; provider messages may be unavailable.'}
 }
+function Show-PcChangeDetails($Record) {
+ $p=Get-PcChangePresentation $Record
+ $clean={param($value)([string]$value -replace '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]',' ')}
+ Write-Host ("`n["+$p.Badge+'] '+$p.Action) -ForegroundColor $p.Color
+ Write-Host (& $clean $p.Subject) -ForegroundColor White
+ if($p.Change){Write-Host (& $clean $p.Change) -ForegroundColor Yellow}
+ Write-Host ('UTC: '+$Record.TimeUtc+' | '+$Record.Computer) -ForegroundColor Cyan
+ Write-Host (& $clean ($Record.Log+' | '+$Record.Provider+' | Event '+$Record.EventId+' | Record '+$Record.RecordId)) -ForegroundColor DarkGray
+ Write-Host "`nFull source message" -ForegroundColor Cyan
+ Write-Host (& $clean $Record.Message)
+ if($Record.MessageError){Write-Warning (& $clean $Record.MessageError)}
+ Write-Host "`nX: raw XML | Enter / Esc / Backspace / Q: back"
+ $choice=Read-PcMenuInput (Test-PcMenuKeyboard)
+ if($choice -eq 'X'){Write-Host (& $clean $Record.Xml);Wait-PcMenuReturn}
+}
 function Show-PcRecentChanges($Snapshot) {
  $state=@{}
  while($true){
-  $rows=@(for($i=0;$i -lt $Snapshot.Results.Count;$i++){$r=$Snapshot.Results[$i];[pscustomobject]@{Id=($r.Log+'#'+$r.RecordId);Label=($r.TimeUtc+' | '+$r.Category+' | Event '+$r.EventId);Detail=$r.Message;Record=$r}})
-  $choice=Show-PcMenu -Title 'Recent changes timeline (read only)' -Items $rows -State $state -Filterable -HeaderLines @("UTC window: $($Snapshot.StartUtc) to $($Snapshot.EndUtc)","Loaded events: $($rows.Count) | Coverage complete: $($Snapshot.Complete)",'Selected logs only. R: coverage and limits; E: export; T: refresh same lookback.') -Commands @{E='Export JSON/CSV';R='Coverage';T='Refresh'}
+  $rows=@(foreach($record in $Snapshot.Results){New-PcChangeMenuRow $record})
+  $counts=(@($Snapshot.Results|Group-Object Category|ForEach-Object {$_.Name+': '+$_.Count}) -join ' | ')
+  $choice=Show-PcMenu -Title 'Recent changes timeline (read only)' -Items $rows -State $state -Filterable -DetailLines 2 -HeaderLines @("UTC window: $($Snapshot.StartUtc) to $($Snapshot.EndUtc)","Loaded events: $($rows.Count) | Coverage complete: $($Snapshot.Complete)",$counts,'Green: installed | Yellow: change/restart | Red: failure/problem | Magenta: removal. Colors describe events, not security verdicts.','Selected logs only. R: coverage and limits; E: export; T: refresh same lookback.') -Commands @{E='Export JSON/CSV';R='Coverage';T='Refresh'}
   switch($choice.Action){
    'Back'{return}
-   'Select'{Write-Host (($choice.Item.Record|ConvertTo-Json -Depth 10) -replace '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]',' ');Wait-PcMenuReturn}
+   'Select'{Show-PcChangeDetails $choice.Item.Record}
    'Command'{switch($choice.Command){'E'{Export-PcSearchResults $Snapshot;Wait-PcMenuReturn} 'R'{$Snapshot.Coverage|Format-Table -AutoSize -Wrap|Out-Host;Write-Host $Snapshot.Note;Wait-PcMenuReturn} 'T'{$hours=[int][math]::Round(([datetime]$Snapshot.EndUtc-[datetime]$Snapshot.StartUtc).TotalHours);$Snapshot=Get-PcRecentChanges -Hours $hours}}}
   }
  }

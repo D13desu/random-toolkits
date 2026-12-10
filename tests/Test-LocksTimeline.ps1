@@ -85,3 +85,15 @@ $published=Get-Content (Join-Path $PSScriptRoot '../win/Windows-Toolkit.ps1') -R
 $embedded=($published -split '# BEGIN LOCKS TIMELINE',2)[1] -split '# END LOCKS TIMELINE',2
 Assert ($embedded[0].Replace("`r`n","`n").Trim() -eq $source.Replace("`r`n","`n").Trim()) 'Published locks/timeline module matches maintained source'
 Assert ($published.Contains("'19' { Start-PcFileLockFinder }") -and $published.Contains("'20' { Start-PcRecentChanges }")) 'Both features are wired into the main menu'
+
+$service=[pscustomobject]@{TimeUtc='2026-12-10T09:00:00Z';Category='Services';Provider='Service Control Manager';EventId=7040;RecordId=42;Log='System';Message='Localized message';Xml='<Event><EventData><Data Name="param1">Print Spooler</Data><Data Name="param2">automatic</Data><Data Name="param3">disabled</Data></EventData></Event>'}
+$p=Get-PcChangePresentation $service
+Assert ($p.Action -eq 'Start type changed' -and $p.Subject -eq 'Print Spooler' -and $p.Change -eq 'automatic -> disabled' -and $p.Color -eq 'Yellow') 'Service change shows localized-independent named evidence and old-to-new values'
+$row=New-PcChangeMenuRow $service
+Assert ($row.LabelParts.Count -eq 3 -and $row.Detail[0].Contains('automatic -> disabled') -and $row.Detail[1].Contains('Record 42')) 'Colored row puts subject/change before retained source identifiers'
+$failure=[pscustomobject]@{Provider='Microsoft-Windows-WindowsUpdateClient';EventId=20;Message='Update failed';Xml='<Event><EventData><Data Name="updateTitle">Synthetic update</Data></EventData></Event>'}
+$p=Get-PcChangePresentation $failure
+Assert ($p.Color -eq 'Red' -and $p.Action -eq 'Install failed' -and $p.Subject -eq 'Synthetic update') 'Update failures have explicit red action labels'
+$unknown=[pscustomobject]@{Provider='Unknown';EventId=11707;Message='Unknown provider evidence';Xml='<bad'}
+$p=Get-PcChangePresentation $unknown
+Assert ($p.Action -eq 'Event recorded' -and $p.Color -eq 'Gray' -and $p.Subject -eq 'Unknown provider evidence') 'Unknown events and malformed XML remain neutral rather than inventing a change'
