@@ -111,7 +111,7 @@ input::file-selector-button { background: #25333f; color: #e3edf6; border: 1px s
 .file-drop label { font-size: 13px; color: #dce8f3; }
 .file-drop p { font-size: 11px; color: var(--muted); margin: 6px 0 0; }
 #toolkits { margin: 28px 0; }
-.toolkit-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.toolkit-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
 .toolkit-grid article { border: 1px solid var(--line); padding: 18px; border-radius: 7px; background: var(--panel); }
 .toolkit-grid .eyebrow { font-size: 9px; color: #8aacc6; margin-bottom: 6px; }
 .toolkit-grid h3 { font-size: 17px; letter-spacing: -.2px; }
