@@ -43,6 +43,7 @@ $safeTests = @(
 )
 
 $liveTests = @(
+    'Test-DFIREvtxNative.ps1'
     'Test-MftAllocationLive.ps1'
     'Test-MftLive.ps1'
     'Test-MftWofLive.ps1'
