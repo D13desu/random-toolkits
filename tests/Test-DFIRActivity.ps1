@@ -133,8 +133,8 @@ try{
     $bundle=Export-DfirBundle $report $temp -EventChannels @('Security','Application') -SinceUtc $since -UntilUtc $until
     $status=Get-Content (Join-Path $bundle.Directory 'event-export.json') -Raw | ConvertFrom-Json
     Assert ($status.Results.Count -eq 2 -and $status.Results[0].Status -eq 'Exported' -and $status.Results[1].Status -eq 'Failed') 'Partial export coverage lost'
-    $manifest=@(Get-Content (Join-Path $bundle.Directory 'manifest.json') -Raw | ConvertFrom-Json)
-    Assert ($manifest.Count -eq 4 -and @($manifest | Where-Object File -eq 'events-01.evtx').Count -eq 1) 'EVTX/status absent from hash manifest'
+    $manifest=Get-Content (Join-Path $bundle.Directory 'manifest.json') -Raw | ConvertFrom-Json
+    Assert (@($manifest).Count -eq 4 -and @($manifest | Where-Object File -eq 'events-01.evtx').Count -eq 1) 'EVTX/status absent from hash manifest'
     foreach($entry in $manifest){Assert ((Get-FileHash (Join-Path $bundle.Directory $entry.File)).Hash -eq $entry.SHA256) 'Export manifest hash mismatch'}
     $bundle2=Export-DfirBundle $report $temp
     Assert (-not (Test-Path (Join-Path $bundle2.Directory 'event-export.json'))) 'Default export must not collect EVTX'

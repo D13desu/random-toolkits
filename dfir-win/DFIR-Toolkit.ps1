@@ -937,7 +937,7 @@ function New-DfirPersistenceReport {
     }
 }
 function Get-DfirExportChannels {
-    @(@((Get-DfirActivitySources 'All').Log)+@('System','Application','Microsoft-Windows-Sysmon/Operational','Microsoft-Windows-Windows Defender/Operational') | Select-Object -Unique)
+    @(@((Get-DfirActivitySources 'All').Log)+@('System','Application','Microsoft-Windows-TaskScheduler/Operational','Microsoft-Windows-Sysmon/Operational','Microsoft-Windows-Windows Defender/Operational') | Select-Object -Unique)
 }
 function ConvertTo-DfirQuotedArgument {
     param([string]$Value)

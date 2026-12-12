@@ -60,7 +60,7 @@ Limits: 256 values/subkeys per registry location, 2,000 records per WMI class, 1
 
 ## Optional raw EVTX export
 
-Choose **Export selected raw event logs**, select a 1–30-day window, then channel numbers separated by commas. Review the exact UTC range and selected channels, confirm, and choose an existing local destination. Channels are allowlisted: activity channels plus System, Application, Sysmon and Defender. Disabled channels may still export retained events.
+Choose **Export selected raw event logs**, select a 1–30-day window, then channel numbers separated by commas. Review the exact UTC range and selected channels, confirm, and choose an existing local destination. Channels are allowlisted: activity channels plus System, Application, Task Scheduler, Sysmon and Defender. Disabled channels may still export retained events.
 
 This action uses the built-in `wevtutil epl`, with an XPath time filter and no overwrite. It includes **all event IDs in each selected channel within the window**, rather than just the activity-view matches. No channel settings or logs are changed/cleared. Raw logs can contain credentials, script text and personal data; use a protected destination.
 
