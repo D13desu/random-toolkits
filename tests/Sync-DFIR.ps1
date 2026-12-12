@@ -10,7 +10,7 @@ $null=$rules | ConvertFrom-Json
 $sections=[ordered]@{
     'RULES'=("`$script:DfirRules=@'`n"+$rules+"`n'@ | ConvertFrom-Json")
     'MENU ENGINE'=([IO.File]::ReadAllText((Join-Path $PSScriptRoot '../win/modules/Menu-Engine.ps1')))
-    'COLLECTORS'=([IO.File]::ReadAllText((Join-Path $root 'modules/Triage.ps1')))
+    'COLLECTORS'=((@('Triage','Activity','Persistence','Evidence') | ForEach-Object {[IO.File]::ReadAllText((Join-Path $root ('modules/'+$_+'.ps1'))).TrimEnd()}) -join "`n")
 }
 foreach($name in $sections.Keys){
     $start='# BEGIN DFIR '+$name;$end='# END DFIR '+$name

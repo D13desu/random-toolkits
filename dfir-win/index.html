@@ -1,7 +1,7 @@
 # DFIR Toolkit: self-contained Windows PowerShell 5.1+ endpoint.
 [CmdletBinding()]
 param([switch]$NoMenu)
-$script:DfirToolkitVersion='0.1.0'
+$script:DfirToolkitVersion='0.2.0'
 # BEGIN DFIR RULES
 $script:DfirRules=@'
 {
@@ -708,7 +708,9 @@ function Invoke-DfirNemesIis {
     }
 }
 function Export-DfirBundle {
-    param($Report,[string]$Directory)
+    param($Report,[string]$Directory,[string[]]$EventChannels=@(),[datetime]$SinceUtc=([datetime]::UtcNow.AddDays(-7)),[datetime]$UntilUtc=([datetime]::UtcNow))
+    foreach($channel in $EventChannels){if($channel -notin @(Get-DfirExportChannels)){throw 'Invalid export channel.'}}
+    if($EventChannels.Count -and $SinceUtc -ge $UntilUtc){throw 'Start must precede end.'}
     # User-selected local destination, a unique directory, no overwrite of existing evidence.
     if($Directory -notmatch '^[A-Za-z]:[\\/]' -and $env:OS -eq 'Windows_NT'){throw 'Choose a local drive destination.'}
     $parent=Get-Item -LiteralPath $Directory -ErrorAction Stop
@@ -720,7 +722,12 @@ function Export-DfirBundle {
     $utf8=[Text.UTF8Encoding]::new($false)
     try{
         [IO.File]::WriteAllText((Join-Path $target 'report.json'),($Report | ConvertTo-Json -Depth 30),$utf8)
-        [IO.File]::WriteAllText((Join-Path $target 'README.txt'),"Local live-triage report; no raw logs or file contents included.`r`nReview leads are not a compromise verdict. See Coverage, Exclusions and References in report.json.`r`nMay contain personal data, paths, command arguments, addresses and request text. Keep access restricted.`r`nSHA256 integrity hashes are not digital signatures or proof of authenticity.",$utf8)
+        [IO.File]::WriteAllText((Join-Path $target 'README.txt'),"Local live-triage report. Optional raw EVTX exports, if selected, are described in event-export.json. Other file contents are excluded.`r`nReview leads are not a compromise verdict. See Coverage, Exclusions and References in report.json.`r`nMay contain personal data, paths, command arguments, addresses and request text. Keep access restricted.`r`nSHA256 integrity hashes are not digital signatures or proof of authenticity.",$utf8)
+        if($EventChannels.Count){
+            $events=Export-DfirEventFiles $EventChannels $target $SinceUtc $UntilUtc
+            [IO.File]::WriteAllText((Join-Path $target 'event-export.json'),($events | ConvertTo-Json -Depth 10),$utf8)
+            foreach($entry in $events.Results){Write-Host (Format-PcMenuText ("[$($entry.Status)] $($entry.Channel) | $($entry.Detail)") 220) -ForegroundColor $(if($entry.Status -eq 'Exported'){'Green'}else{'Yellow'})}
+        }
         $manifest=@(Get-ChildItem -LiteralPath $target -File | Sort-Object Name | ForEach-Object {[pscustomobject]@{File=$_.Name;Bytes=$_.Length;SHA256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash}})
         [IO.File]::WriteAllText((Join-Path $target 'manifest.json'),(ConvertTo-Json -InputObject $manifest -Depth 5),$utf8)
         Add-Type -AssemblyName System.IO.Compression
@@ -730,6 +737,272 @@ function Export-DfirBundle {
         [IO.File]::WriteAllText(($zip+'.sha256'),($hash+'  '+[IO.Path]::GetFileName($zip)+"`n"),$utf8)
         return [pscustomobject]@{Directory=$target;Zip=$zip;SHA256=$hash}
     }catch{throw "Export incomplete at $target. Preserve or remove partial output manually. $($_.Exception.Message)"}
+}
+# Read-only event views. XML and script text are treated as data, never executed.
+function Get-DfirActivitySources {
+    param([ValidateSet('Logon','PowerShell','All')][string]$Kind='All')
+    $sources=@(
+        [pscustomobject]@{Kind='Logon';Log='Security';Ids=@(4624,4625,4634,4647,4648,4672,4776,4778,4779)},
+        [pscustomobject]@{Kind='Logon';Log='Microsoft-Windows-TerminalServices-LocalSessionManager/Operational';Ids=@(21,22,23,24,25)},
+        [pscustomobject]@{Kind='Logon';Log='Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational';Ids=@(1149)},
+        [pscustomobject]@{Kind='PowerShell';Log='Microsoft-Windows-PowerShell/Operational';Ids=@(4103,4104)},
+        [pscustomobject]@{Kind='PowerShell';Log='PowerShellCore/Operational';Ids=@(4103,4104)},
+        [pscustomobject]@{Kind='PowerShell';Log='Windows PowerShell';Ids=@(400,403,600)}
+    )
+    @($sources | Where-Object {$Kind -eq 'All' -or $_.Kind -eq $Kind})
+}
+function ConvertFrom-DfirActivityXml {
+    param([string]$Text)
+    if($Text.Length -gt 1048576){throw 'Event XML exceeds 1 MiB.'}
+    $settings=[Xml.XmlReaderSettings]::new();$settings.DtdProcessing=[Xml.DtdProcessing]::Prohibit;$settings.XmlResolver=$null;$settings.MaxCharactersInDocument=1048576
+    $inputReader=[IO.StringReader]::new($Text);$reader=$null
+    try{
+        $reader=[Xml.XmlReader]::Create($inputReader,$settings);$doc=[Xml.XmlDocument]::new();$doc.XmlResolver=$null;$doc.Load($reader)
+        $data=[ordered]@{};$index=0
+        foreach($node in $doc.SelectNodes('/*[local-name()="Event"]/*[local-name()="EventData"]/*[local-name()="Data"] | /*[local-name()="Event"]/*[local-name()="UserData"]//*[not(*)]')){
+            $index++;$name=if($node.HasAttribute('Name')){$node.GetAttribute('Name')}elseif($node.LocalName -ne 'Data'){$node.LocalName}else{'Data'+$index}
+            if($data.Contains($name)){$name+='_'+$index};$data[$name]=$node.InnerText
+        }
+        [pscustomobject]$data
+    }finally{if($reader){$reader.Dispose()};$inputReader.Dispose()}
+}
+function Get-DfirActivitySummary {
+    param([string]$Log,[int]$Id,$Data)
+    $names=@{4624='Logon success';4625='Logon failure';4634='Logoff';4647='User initiated logoff';4648='Explicit credentials';4672='Special privileges assigned';4776='NTLM credential validation';4778='Session reconnected';4779='Session disconnected';4103='Module logging';4104='Script block fragment';400='Engine started';403='Engine stopped';600='Provider lifecycle'}
+    $label=$names[$Id];$reason='Historical context; not proof of malicious activity.';$level='Context'
+    if($Log -like '*LocalSessionManager*'){$label=@{21='RDP session logon';22='RDP shell started';23='RDP session logoff';24='RDP disconnected';25='RDP reconnected'}[$Id]}
+    if($Id -eq 1149){$label='RDP authentication succeeded';$reason='Authentication event; does not establish a completed desktop session.'}
+    if(-not $label){$label='Event '+$Id}
+    $user=[string]$Data.TargetUserName;if(-not $user -or $user -eq '-'){$user=[string]$Data.SubjectUserName}
+    if(-not $user){$user=[string]$Data.User};if(-not $user){$user=[string]$Data.Param1}
+    $domain=[string]$Data.TargetDomainName;if(-not $domain){$domain=[string]$Data.SubjectDomainName};if(-not $domain -and $Id -eq 1149){$domain=[string]$Data.Param2}
+    if($domain -and $domain -ne '-' -and $user){$user=$domain+'\'+$user}
+    $address=[string]$Data.IpAddress;if(-not $address){$address=[string]$Data.Address};if(-not $address){$address=[string]$Data.Param3}
+    $parts=New-Object 'Collections.Generic.List[string]'
+    if($user){$parts.Add('Account: '+$user)};if($address){$parts.Add('Remote: '+$address)}
+    if($Data.LogonType){
+        $types=@{'2'='Interactive';'3'='Network';'4'='Batch';'5'='Service';'7'='Unlock';'8'='Network cleartext';'9'='New credentials';'10'='Remote interactive';'11'='Cached interactive'}
+        $parts.Add(('Logon type: '+$Data.LogonType+' '+$types[[string]$Data.LogonType]))
+    }
+    if($Data.TargetLogonId){$parts.Add('Logon ID: '+$Data.TargetLogonId)}
+    if($Data.Status){$parts.Add('Status: '+$Data.Status)};if($Data.SubStatus){$parts.Add('Substatus: '+$Data.SubStatus)}
+    if($Id -eq 4104){$parts.Add(('Block: '+$Data.ScriptBlockId+' | part '+$Data.MessageNumber+'/'+$Data.MessageTotal+' | path '+$Data.Path));$reason='Script-block fragment; fragments are not automatically reassembled. Collector activity may appear.'}
+    if($Id -in @(4103,4104)){
+        $text=([string]$Data.ScriptBlockText)+' '+([string]$Data.Payload)
+        if($text -match '(?i)(frombase64string|downloadstring|invoke-webrequest|start-bitstransfer|\s-enc(?:odedcommand)?\b|amsiutils)'){$level='Review';$reason+=' Download/encoding/security-interface text heuristic; legitimate scripts can match.'}
+    }
+    [pscustomobject]@{Label=$label;Detail=($parts.ToArray() -join ' | ');Reason=$reason;Level=$level}
+}
+function Get-DfirActivity {
+    param([ValidateSet('Logon','PowerShell')][string]$Kind,[datetime]$SinceUtc,[datetime]$UntilUtc=([datetime]::UtcNow),[ValidateRange(1,2000)][int]$MaxEvents=500)
+    if($SinceUtc -ge $UntilUtc){throw 'Start must precede end.'}
+    $records=New-Object 'Collections.Generic.List[object]';$coverage=New-Object 'Collections.Generic.List[object]'
+    foreach($source in @(Get-DfirActivitySources $Kind)){
+        try{
+            $log=Get-WinEvent -ListLog $source.Log -ErrorAction Stop
+            if(-not $log.IsEnabled){$coverage.Add((New-DfirCoverage $source.Log 'Disabled' 'Channel disabled; no logging is enabled by the collector.'));continue}
+            if($log.RecordCount -eq 0){$coverage.Add((New-DfirCoverage $source.Log 'Empty' 'No retained events.'));continue}
+            $oldest=@(Get-WinEvent -LogName $source.Log -Oldest -MaxEvents 1 -ErrorAction Stop)
+            $oldestUtc=if($oldest.Count){$oldest[0].TimeCreated.ToUniversalTime().ToString('o')}else{''}
+            $gap=$oldest.Count -and $oldest[0].TimeCreated.ToUniversalTime() -gt $SinceUtc
+            $errors=@()
+            $events=@(Get-WinEvent -FilterHashtable @{LogName=$source.Log;Id=$source.Ids;StartTime=$SinceUtc;EndTime=$UntilUtc} -MaxEvents $MaxEvents -ErrorAction SilentlyContinue -ErrorVariable errors)
+            $unexpected=@($errors | Where-Object {$_.FullyQualifiedErrorId -notmatch '^NoMatchingEventsFound'})
+            if($unexpected.Count){throw $unexpected[0]}
+            $bytes=0;$bad=0;$limited=$false;$parsed=0
+            foreach($event in $events){
+                try{
+                    $xml=$event.ToXml();$size=[Text.Encoding]::UTF8.GetByteCount($xml)
+                    if($bytes+$size -gt 8388608){$limited=$true;break};$bytes+=$size
+                    $data=ConvertFrom-DfirActivityXml $xml;$summary=Get-DfirActivitySummary $source.Log $event.Id $data
+                    $records.Add([pscustomobject]@{
+                        Kind=$Kind;Level=$summary.Level;Label=$summary.Label;Reason=$summary.Reason;Detail=$summary.Detail
+                        Source=$source.Log;EventId=$event.Id;RecordId=$event.RecordId;Computer=$event.MachineName
+                        TimeUtc=$event.TimeCreated.ToUniversalTime().ToString('o');Data=$data;Evidence=$xml
+                    });$parsed++
+                }catch{$bad++}
+            }
+            $status=if($limited -or $gap -or $events.Count -ge $MaxEvents){'Limited'}elseif($bad){'Partial'}elseif(-not $events.Count){'Empty'}else{'Read'}
+            $detail="Newest $MaxEvents matches maximum; 8 MiB XML/source maximum. Retention gap: $gap. Malformed/oversized events skipped: $bad. Audit policy, deleted records and unlogged activity remain gaps."
+            $c=New-DfirCoverage $source.Log $status $detail $parsed
+            $c | Add-Member NoteProperty OldestRetainedUtc $oldestUtc;$coverage.Add($c)
+        }catch{$coverage.Add((New-DfirCoverage $source.Log 'Unavailable' $_.Exception.Message))}
+    }
+    [pscustomobject]@{Records=@($records.ToArray() | Sort-Object TimeUtc -Descending);Coverage=@($coverage.ToArray());Sources=@((Get-DfirActivitySources $Kind).Log)}
+}
+function New-DfirActivityReport {
+    param([ValidateSet('Logon','PowerShell')][string]$Kind,[datetime]$SinceUtc)
+    $start=[datetime]::UtcNow;$result=Get-DfirActivity $Kind $SinceUtc $start
+    [pscustomobject]@{
+        SchemaVersion=1;ToolkitVersion=$script:DfirToolkitVersion;Module=($Kind+' activity');Computer=$env:COMPUTERNAME
+        SinceUtc=$SinceUtc.ToUniversalTime().ToString('o');UntilUtc=$start.ToString('o');StartedUtc=$start.ToString('o');FinishedUtc=[datetime]::UtcNow.ToString('o')
+        Findings=$result.Records;Coverage=$result.Coverage;Inventory=$null;References=@();EventChannels=$result.Sources
+        Interpretation='Historical context and review heuristics, not a compromise verdict. Missing events do not prove absence. Correlate accounts, logon IDs, timestamps and sources.'
+        Exclusions=@('No audit policy changes, transcript-file discovery or log recovery. Script blocks are fragments, not automatically reassembled.','Collector activity may appear in PowerShell logs. Text can contain credentials or personal data. Raw EVTX requires a separate explicit export.')
+    }
+}
+function Get-DfirAutorunLocations {
+    param([string[]]$UserRoots=@('HKCU:'))
+    $machine=@('HKLM:\SOFTWARE','HKLM:\SOFTWARE\WOW6432Node')
+    foreach($base in @($machine)+@($UserRoots | ForEach-Object {$_+'\Software';$_+'\Software\WOW6432Node'})){
+        foreach($key in @('Run','RunOnce','Policies\Explorer\Run')){
+            $suffix=if($key -like 'Policies*'){'Microsoft\Windows\CurrentVersion\Policies\Explorer\Run'}else{'Microsoft\Windows\CurrentVersion\'+$key}
+            [pscustomobject]@{Path=($base+'\'+$suffix);Names=@();Children=$false;Kind='Autorun registry'}
+        }
+        [pscustomobject]@{Path=($base+'\Microsoft\Windows NT\CurrentVersion\Winlogon');Names=@('Shell','Userinit','Taskman');Children=$false;Kind='Winlogon'}
+    }
+    foreach($base in $machine){
+        [pscustomobject]@{Path=($base+'\Microsoft\Windows NT\CurrentVersion\Image File Execution Options');Names=@('Debugger','GlobalFlag');Children=$true;Kind='IFEO'}
+        [pscustomobject]@{Path=($base+'\Microsoft\Windows NT\CurrentVersion\SilentProcessExit');Names=@('MonitorProcess','ReportingMode');Children=$true;Kind='Silent process exit'}
+        [pscustomobject]@{Path=($base+'\Microsoft\Windows NT\CurrentVersion\Windows');Names=@('AppInit_DLLs','LoadAppInit_DLLs','RequireSignedAppInit_DLLs');Children=$false;Kind='AppInit'}
+    }
+}
+function Read-DfirAutorunLocation {
+    param($Location,[ValidateRange(1,5000)][int]$MaxEntries=2000)
+    $records=New-Object 'Collections.Generic.List[object]';$status='Read';$detail='Current registry values; presence alone is not malicious.';$seen=0
+    try{
+        if(-not (Test-Path -LiteralPath $Location.Path -ErrorAction Stop)){return [pscustomobject]@{Records=@();Coverage=(New-DfirCoverage $Location.Path 'Absent' 'Registry location not present.')}}
+        $paths=@($Location.Path)
+        if($Location.Children){
+            $keys=@(Get-ChildItem -LiteralPath $Location.Path -ErrorAction Stop | Select-Object -First ($MaxEntries+1))
+            if($keys.Count -gt $MaxEntries){$status='Limited';$detail+=' Subkey cap reached.'}
+            $paths=@($keys | Select-Object -First $MaxEntries | ForEach-Object PSPath)
+        }
+        foreach($path in $paths){
+            try{
+                $item=Get-ItemProperty -LiteralPath $path -ErrorAction Stop
+                foreach($p in $item.PSObject.Properties){
+                    if($p.Name -match '^PS(Path|ParentPath|ChildName|Drive|Provider)$' -or ($Location.Names.Count -and $p.Name -notin $Location.Names)){continue}
+                    if($seen -ge $MaxEntries){$status='Limited';$detail+=' Value cap reached.';break}
+                    $seen++;$records.Add([pscustomobject]@{Kind=$Location.Kind;Source=$path;Name=$p.Name;Value=($p.Value -join ' | ')})
+                }
+            }catch{$status='Partial';$detail+=' '+$path+': '+$_.Exception.Message}
+        }
+    }catch{$status='Unavailable';$detail=$_.Exception.Message}
+    [pscustomobject]@{Records=@($records.ToArray());Coverage=(New-DfirCoverage $Location.Path $status $detail $seen)}
+}
+function Get-DfirPersistenceSnapshot {
+    $records=New-Object 'Collections.Generic.List[object]';$coverage=New-Object 'Collections.Generic.List[object]';$userRoots=@('HKCU:')
+    try{
+        $sids=@(Get-ChildItem -LiteralPath 'Registry::HKEY_USERS' -ErrorAction Stop | Where-Object {$_.PSChildName -match '^S-1-(5-21|12-1)-[\d-]+$'} | Select-Object -First 65)
+        $status=if($sids.Count -gt 64){'Limited'}else{'Read'}
+        $userRoots+=@($sids | Select-Object -First 64 | ForEach-Object PSPath)
+        $coverage.Add((New-DfirCoverage 'Loaded user hives' $status 'Current user and up to 64 loaded user hives; offline hives are not mounted.' $sids.Count))
+    }catch{$coverage.Add((New-DfirCoverage 'Loaded user hives' 'Unavailable' $_.Exception.Message))}
+    foreach($location in @(Get-DfirAutorunLocations $userRoots)){
+        if($records.Count -ge 10000){$coverage.Add((New-DfirCoverage 'Persistence inventory' 'Limited' '10,000 total entries reached; remaining sources not examined.'));break}
+        $result=Read-DfirAutorunLocation $location -MaxEntries ([math]::Min(256,10000-$records.Count));foreach($r in $result.Records){$records.Add($r)};$coverage.Add($result.Coverage)
+    }
+    foreach($class in @('__EventFilter','CommandLineEventConsumer','ActiveScriptEventConsumer','__FilterToConsumerBinding')){
+        if($records.Count -ge 10000){$coverage.Add((New-DfirCoverage ('WMI '+$class) 'Limited' 'Global inventory entry cap reached.'));continue}
+        try{
+            $limit=[math]::Min(2000,10000-$records.Count)
+            $rows=@(Get-CimInstance -Namespace root/subscription -ClassName $class -OperationTimeoutSec 10 -ErrorAction Stop | Select-Object -First ($limit+1))
+            foreach($row in @($rows | Select-Object -First $limit)){
+                # Explicit fields avoid serializing CIM internals or following object references.
+                $fields=[ordered]@{}
+                foreach($name in @('Name','Query','QueryLanguage','EventNamespace','ExecutablePath','CommandLineTemplate','WorkingDirectory','ScriptingEngine','ScriptText','ScriptFileName','Filter','Consumer','CreatorSID')){
+                    if($null -ne $row.$name){$fields[$name]=$row.$name}
+                }
+                $records.Add([pscustomobject]@{Kind='WMI subscription';Source=('root/subscription:'+ $class);Name=[string]$row.Name;Value=($fields | ConvertTo-Json -Depth 5 -Compress)})
+            }
+            $status=if($rows.Count -gt $limit){'Limited'}else{'Read'}
+            $coverage.Add((New-DfirCoverage ('WMI '+$class) $status 'Up to 2,000 records/class. Filter/consumer references retained for correlation; no WMI objects modified.' $rows.Count))
+        }catch{$coverage.Add((New-DfirCoverage ('WMI '+$class) 'Unavailable' $_.Exception.Message))}
+    }
+    $folders=New-Object 'Collections.Generic.List[string]'
+    foreach($base in @($env:ProgramData,$env:APPDATA)){if($base){$folders.Add((Join-Path $base 'Microsoft\Windows\Start Menu\Programs\Startup'))}}
+    try{
+        $profiles=@(Get-CimInstance -ClassName Win32_UserProfile -OperationTimeoutSec 10 -ErrorAction Stop | Where-Object Loaded | Select-Object -First 65)
+        foreach($p in @($profiles | Select-Object -First 64)){if($p.LocalPath){$folders.Add((Join-Path $p.LocalPath 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup'))}}
+        $coverage.Add((New-DfirCoverage 'Startup profile discovery' $(if($profiles.Count -gt 64){'Limited'}else{'Read'}) 'Only loaded profiles, current user and common startup folders; offline profiles excluded.' $profiles.Count))
+    }catch{$coverage.Add((New-DfirCoverage 'Startup profile discovery' 'Unavailable' $_.Exception.Message))}
+    $deadline=[datetime]::UtcNow.AddSeconds(15)
+    foreach($folder in @($folders.ToArray() | Select-Object -Unique)){
+        if($records.Count -ge 10000){$coverage.Add((New-DfirCoverage $folder 'Limited' 'Global inventory entry cap reached.'));continue}
+        $result=Get-DfirBoundedFiles $folder $deadline -MaxEntries ([math]::Min(1000,10000-$records.Count));$coverage.Add($result.Coverage)
+        foreach($file in $result.Files){$records.Add([pscustomobject]@{Kind='Startup file';Source=$file.FullName;Name=$file.Name;Value=('Size: '+$file.Length+' | Modified UTC: '+$file.LastWriteTimeUtc.ToString('o')+' | Metadata only; shortcut targets not resolved.')})}
+    }
+    [pscustomobject]@{Records=@($records.ToArray());Coverage=@($coverage.ToArray())}
+}
+function New-DfirPersistenceReport {
+    $started=[datetime]::UtcNow;$result=Get-DfirPersistenceSnapshot
+    $findings=@(foreach($row in $result.Records){[pscustomobject]@{Kind=$row.Kind;Level='Context';Label=$row.Name;Source=$row.Source;TimeUtc='';Reason='Current persistence inventory; not a historical change or compromise verdict.';Detail=$row.Value;Evidence=$row.Value}})
+    [pscustomobject]@{
+        SchemaVersion=1;ToolkitVersion=$script:DfirToolkitVersion;Module='Expanded persistence';Computer=$env:COMPUTERNAME
+        StartedUtc=$started.ToString('o');FinishedUtc=[datetime]::UtcNow.ToString('o');SinceUtc='Current snapshot'
+        Findings=$findings;Coverage=$result.Coverage;Inventory=$null;References=@();EventChannels=@()
+        Interpretation='Presence alone is not malicious. Compare with a known baseline. Current values do not establish when persistence was created.'
+        Exclusions=@('No offline hive mounting, shortcut target resolution, file-content collection or full Autoruns-equivalent coverage.','Services and scheduled tasks remain in the host snapshot. WMI scripts and registry/task arguments can contain secrets.')
+    }
+}
+function Get-DfirExportChannels {
+    @(@((Get-DfirActivitySources 'All').Log)+@('System','Application','Microsoft-Windows-Sysmon/Operational','Microsoft-Windows-Windows Defender/Operational') | Select-Object -Unique)
+}
+function ConvertTo-DfirQuotedArgument {
+    param([string]$Value)
+    # Windows CommandLineToArgvW convention; no shell is used.
+    '"'+([regex]::Replace([regex]::Replace($Value,'(\\*)"','$1$1\"'),'(\\+)$','$1$1'))+'"'
+}
+function New-DfirExportProcess {
+    param([Diagnostics.ProcessStartInfo]$Info)
+    $process=[Diagnostics.Process]::new();$process.StartInfo=$Info;return $process
+}
+function Invoke-DfirEvtxExport {
+    param([string]$Channel,[string]$Path,[datetime]$SinceUtc,[datetime]$UntilUtc,[ValidateRange(1,300)][int]$TimeoutSeconds=30,[long]$MaxBytes=268435456)
+    if($Channel -notin @(Get-DfirExportChannels)){throw 'Channel is not in the export allowlist.'}
+    if($SinceUtc -ge $UntilUtc){throw 'Start must precede end.'}
+    if(Test-Path -LiteralPath $Path){throw 'EVTX destination already exists.'}
+    $exe=Join-Path $env:windir 'System32\wevtutil.exe'
+    $query="*[System[TimeCreated[@SystemTime >= '$($SinceUtc.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ'))' and @SystemTime <= '$($UntilUtc.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ'))']]]"
+    $arguments=@('epl',$Channel,$Path,('/q:'+$query),'/ow:false')
+    $info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$exe;$info.UseShellExecute=$false;$info.CreateNoWindow=$true
+    $info.Arguments=(@($arguments | ForEach-Object {ConvertTo-DfirQuotedArgument $_}) -join ' ')
+    $info.RedirectStandardError=$true;$info.RedirectStandardOutput=$true
+    $process=New-DfirExportProcess $info;$failure='';$started=$false
+    try{
+        $null=$process.Start();$started=$true;$stderr=$process.StandardError.ReadToEndAsync();$stdout=$process.StandardOutput.ReadToEndAsync()
+        $deadline=[datetime]::UtcNow.AddSeconds($TimeoutSeconds)
+        while(-not $process.WaitForExit(250)){
+            if([datetime]::UtcNow -ge $deadline){$failure=([string]$TimeoutSeconds+'-second export budget reached.');break}
+            if((Test-Path -LiteralPath $Path) -and (Get-Item -LiteralPath $Path).Length -gt $MaxBytes){$failure='Export size budget reached.';break}
+        }
+        if($failure){$process.Kill();$null=$process.WaitForExit(2000);throw $failure}
+        if($process.ExitCode -ne 0){throw ('wevtutil exit '+$process.ExitCode+': '+$stderr.Result)}
+        if(-not (Test-Path -LiteralPath $Path)){throw 'wevtutil did not create an EVTX file.'}
+        if((Get-Item -LiteralPath $Path).Length -gt $MaxBytes){throw 'EVTX exceeded the size budget.'}
+        [pscustomobject]@{Channel=$Channel;Status='Exported';File=[IO.Path]::GetFileName($Path);Detail='Time-filtered raw channel export; includes all event IDs, not only the report matches.'}
+    }catch{
+        # Only this newly created destination can be removed; other case evidence is preserved.
+        $message=$_.Exception.Message
+        if($started -and -not $process.HasExited){try{$process.Kill();$null=$process.WaitForExit(2000)}catch{}}
+        if(Test-Path -LiteralPath $Path){try{Remove-Item -LiteralPath $Path -Force -ErrorAction Stop}catch{$message+=' Partial file retained: '+$_.Exception.Message}}
+        [pscustomobject]@{Channel=$Channel;Status='Failed';File=[IO.Path]::GetFileName($Path);Detail=$message}
+    }finally{
+        if($started -and -not $process.HasExited){try{$process.Kill();$null=$process.WaitForExit(2000)}catch{}}
+        $process.Dispose()
+    }
+}
+function Export-DfirEventFiles {
+    param([string[]]$Channels,[string]$Directory,[datetime]$SinceUtc,[datetime]$UntilUtc)
+    $result=New-Object 'Collections.Generic.List[object]';$index=0
+    foreach($channel in @($Channels | Select-Object -Unique)){
+        $index++;$path=Join-Path $Directory ('events-{0:D2}.evtx' -f $index)
+        try{
+            $log=Get-WinEvent -ListLog $channel -ErrorAction Stop
+            $entry=Invoke-DfirEvtxExport $channel $path $SinceUtc $UntilUtc
+            $entry | Add-Member NoteProperty ChannelEnabled ([bool]$log.IsEnabled)
+            $entry | Add-Member NoteProperty RetainedRecordCount $log.RecordCount
+            try{
+                $oldest=@(Get-WinEvent -LogName $channel -Oldest -MaxEvents 1 -ErrorAction Stop)
+                $oldestUtc=if($oldest.Count){$oldest[0].TimeCreated.ToUniversalTime().ToString('o')}else{''}
+                $entry | Add-Member NoteProperty OldestRetainedUtc $oldestUtc
+                $entry | Add-Member NoteProperty RetentionGap ([bool]($oldest.Count -and $oldest[0].TimeCreated.ToUniversalTime() -gt $SinceUtc))
+            }catch{$entry | Add-Member NoteProperty RetentionMetadataError $_.Exception.Message}
+            $result.Add($entry)
+        }catch{$result.Add([pscustomobject]@{Channel=$channel;Status='Failed';File=[IO.Path]::GetFileName($path);Detail=$_.Exception.Message})}
+    }
+    [pscustomobject]@{SinceUtc=$SinceUtc.ToUniversalTime().ToString('o');UntilUtc=$UntilUtc.ToUniversalTime().ToString('o');Results=@($result.ToArray());Note='Live channel snapshot; disabled channels may retain historical events. Rotation/deletion/audit gaps remain. Export can include credentials or personal data. Failed files may be partial; consult each status.'}
 }
 # END DFIR COLLECTORS
 function Get-PcMenuHeading {
@@ -742,15 +1015,12 @@ function Show-DfirReport {
     while($true){
         $rows=@(for($i=0;$i -lt $Report.Findings.Count;$i++){
             $f=$Report.Findings[$i]
-            [pscustomobject]@{Id=[string]$i;Label=($f.TimeUtc+' | '+$f.Kind);Detail=($f.Reason+' | '+$f.Source);Record=$f;SearchText=($f | ConvertTo-Json -Compress)}
+            [pscustomobject]@{Id=[string]$i;Label=($(if($f.TimeUtc){$f.TimeUtc+' | '}else{''})+$(if($f.Label){$f.Label}else{$f.Kind}));Detail=($f.Detail+' | '+$f.Reason+' | '+$f.Source);Record=$f;SearchText=($f | ConvertTo-Json -Compress)}
         })
-        $header=@(
-            ('Window (UTC): '+$Report.SinceUtc+' | IIS: '+$Report.IisPresence),
-            ('IIS patch: '+$Report.Patch.Iis.Status+' | .NET: '+$Report.Patch.DotNet.Status),
-            ('Review leads: '+$rows.Count+' | Rule set: '+$Report.RuleVersion),
-            'No matches is not a clean verdict. C: coverage | P: patch/context | E: export local report.'
-        )
-        $choice=Show-PcMenu -Title 'NemesIIS / IIS and ASP.NET' -Version $script:DfirToolkitVersion -Items $rows -State $state -HeaderLines $header -DetailLines 1 -Filterable -Commands @{C='Coverage';P='Patch and host context';E='Export report bundle'}
+        $title=[string]$Report.Module
+        $header=@(('Window (UTC): '+$Report.SinceUtc+' | Device: '+$Report.Computer),('Entries: '+$rows.Count+' | C: coverage | P: context | E: export local report.'))
+        if($Report.Patch){$header+=('IIS patch: '+$Report.Patch.Iis.Status+' | .NET: '+$Report.Patch.DotNet.Status+' | rules '+$Report.RuleVersion)}
+        $choice=Show-PcMenu -Title $title -Version $script:DfirToolkitVersion -Items $rows -State $state -HeaderLines $header -DetailLines 1 -Filterable -Commands @{C='Coverage';P='Interpretation and context';E='Export report bundle'}
         if($choice.Action -eq 'Back'){return}
         if($choice.Action -eq 'Select'){
             Clear-PcMenuScreen
@@ -770,15 +1040,14 @@ function Show-DfirReport {
             'P'{
                 Clear-PcMenuScreen
                 Write-Host $Report.Interpretation -ForegroundColor Yellow
-                $Report.Patch.Iis | Format-List | Out-Host
-                $Report.Patch.DotNet | Format-List | Out-Host
+                if($Report.Patch){$Report.Patch.Iis | Format-List | Out-Host;$Report.Patch.DotNet | Format-List | Out-Host}
                 foreach($a in $Report.References){Write-Host ($a.Cve+' '+$a.VendorUrl) -ForegroundColor Cyan}
-                Write-Host 'Current inventory (not a historical baseline):' -ForegroundColor Cyan
+                Write-Host 'Report inventory (if collected):' -ForegroundColor Cyan
                 ($Report.Inventory | ConvertTo-Json -Depth 10) -replace '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]',' ' | Out-Host
                 Wait-PcMenuReturn
             }
             'E'{
-                Write-Host 'Export includes host inventory, suspicious request/event text, paths, source coverage and references.' -ForegroundColor Yellow
+                Write-Host 'Export includes report records, event/script text, any collected inventory, paths and source coverage.' -ForegroundColor Yellow
                 Write-Host 'It may contain personal data and command arguments. No raw logs, web.config or file contents. Nothing uploaded.'
                 $directory=Read-Host 'Existing local destination directory (B: back)'
                 if($directory.Trim() -in @('','B','Q','0')){continue}
@@ -787,6 +1056,34 @@ function Show-DfirReport {
             }
         }
     }
+}
+function Read-DfirLookback {
+    $days=Read-Host 'Days to review [7], 1-30 (B/Q/0: back)'
+    if($days.Trim() -in @('B','Q','0')){return $null}
+    if([string]::IsNullOrWhiteSpace($days)){$days='7'}
+    if($days -notmatch '^\d{1,2}$' -or [int]$days -lt 1 -or [int]$days -gt 30){Write-Warning 'Choose 1-30 days.';Wait-PcMenuReturn;return $null}
+    [datetime]::UtcNow.AddDays(-[int]$days)
+}
+function Show-DfirEvtxExport {
+    $since=Read-DfirLookback;if($null -eq $since){return};$until=[datetime]::UtcNow
+    $channels=@(Get-DfirExportChannels)
+    for($i=0;$i -lt $channels.Count;$i++){Write-Host ('[{0}] {1}' -f ($i+1),$channels[$i])}
+    $answer=Read-Host 'Channel numbers separated by commas (B/Q/0: back)'
+    if($answer.Trim() -in @('','B','Q','0')){return}
+    if($answer -notmatch '^\s*\d{1,2}(\s*,\s*\d{1,2})*\s*$'){Write-Warning 'Use listed channel numbers separated by commas.';Wait-PcMenuReturn;return}
+    $numbers=@($answer -split ',' | ForEach-Object {[int]$_.Trim()} | Select-Object -Unique)
+    if(@($numbers | Where-Object {$_ -lt 1 -or $_ -gt $channels.Count}).Count){Write-Warning 'Choose only listed channels.';Wait-PcMenuReturn;return}
+    $selected=@($numbers | ForEach-Object {$channels[$_-1]})
+    Write-Host ('Export window UTC: '+$since.ToString('o')+' to '+$until.ToString('o')) -ForegroundColor Cyan
+    $selected | ForEach-Object {Write-Host $_}
+    Write-Host 'Raw EVTX includes ALL event IDs in these channels for this window, not only displayed matches.' -ForegroundColor Yellow
+    Write-Host 'May include credentials, script text and personal data. Up to 30 seconds / 256 MiB per channel; local only.' -ForegroundColor Yellow
+    if((Read-Host 'Export these raw logs? [y/N]') -notmatch '^(?i:y|yes)$'){return}
+    $directory=Read-Host 'Existing local destination directory (B/Q/0: back)'
+    if($directory.Trim() -in @('','B','Q','0')){return}
+    $report=[pscustomobject]@{SchemaVersion=1;ToolkitVersion=$script:DfirToolkitVersion;Module='Selected raw event logs';Computer=$env:COMPUTERNAME;SinceUtc=$since.ToString('o');UntilUtc=$until.ToString('o');Channels=$selected;Note='See event-export.json for export results and coverage; successful exports can still have retention/audit gaps.'}
+    try{$bundle=Export-DfirBundle -Report $report -Directory $directory -EventChannels $selected -SinceUtc $since -UntilUtc $until;Write-Host ('Saved '+$bundle.Zip) -ForegroundColor Green;Write-Host ('SHA256: '+$bundle.SHA256)}catch{Write-Warning $_.Exception.Message}
+    Wait-PcMenuReturn
 }
 function Start-DfirToolkit {
     if($env:OS -ne 'Windows_NT'){Write-Warning 'DFIR Toolkit requires Windows and PowerShell 5.1 or later.';return}
@@ -804,7 +1101,11 @@ function Start-DfirToolkit {
             ) -Items @(
                 (New-PcMenuItem '1' 'Vulnerability / campaign triage'),
                 (New-PcMenuItem '2' 'Host and persistence snapshot'),
-                (New-PcMenuItem '3' 'Last NemesIIS report' -DisabledReason $(if(-not $last){'Run a triage first'}else{''}))
+                (New-PcMenuItem '3' 'Last report' -DisabledReason $(if(-not $last){'Run a collection first'}else{''})),
+                (New-PcMenuItem '4' 'Logon and RDP history'),
+                (New-PcMenuItem '5' 'PowerShell activity'),
+                (New-PcMenuItem '6' 'Expanded persistence inventory'),
+                (New-PcMenuItem '7' 'Export selected raw event logs (EVTX)')
             )
             switch($choice){
                 '1'{
@@ -816,7 +1117,7 @@ function Start-DfirToolkit {
                         $days=Read-Host 'Days to review [7], 1-30 (B: back)'
                         if($days.Trim() -in @('B','Q','0')){continue}
                         if([string]::IsNullOrWhiteSpace($days)){$days='7'}
-                        if($days -notmatch '^\d+$' -or [int]$days -lt 1 -or [int]$days -gt 30){Write-Warning 'Choose 1-30 days.';Wait-PcMenuReturn;continue}
+                        if($days -notmatch '^\d{1,2}$' -or [int]$days -lt 1 -or [int]$days -gt 30){Write-Warning 'Choose 1-30 days.';Wait-PcMenuReturn;continue}
                         $extra=Read-Host 'Additional local IIS log directory (Enter: discovered/default paths, B: back)'
                         if($extra.Trim() -in @('B','Q','0')){continue}
                         $roots=@();if(-not [string]::IsNullOrWhiteSpace($extra)){$roots=@($extra)}
@@ -831,6 +1132,19 @@ function Start-DfirToolkit {
                     Wait-PcMenuReturn
                 }
                 '3'{if($last){Show-DfirReport $last}}
+                {$_ -in @('4','5')}{
+                    $since=Read-DfirLookback
+                    if($null -eq $since){continue}
+                    $kind=if($choice -eq '4'){'Logon'}else{'PowerShell'}
+                    Write-Host ('Reading '+$kind+' logs (newest 500 matches / source)...') -ForegroundColor Cyan
+                    try{$last=New-DfirActivityReport $kind $since;Show-DfirReport $last}catch{Write-Warning $_.Exception.Message;Wait-PcMenuReturn}
+                }
+                '6'{
+                    Write-Host 'Reading registry autoruns, WMI subscriptions and startup file metadata...' -ForegroundColor Cyan
+                    try{$last=New-DfirPersistenceReport;Show-DfirReport $last}catch{Write-Warning $_.Exception.Message;Wait-PcMenuReturn}
+                }
+                '7'{Show-DfirEvtxExport}
+
             }
         }
     }catch [OperationCanceledException]{Write-Host 'DFIR Toolkit stopped.'}
