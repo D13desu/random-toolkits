@@ -76,7 +76,9 @@ jobs:
 
       - name: Test DFIR triage and evidence export
         shell: pwsh
-        run: ./tests/Test-DFIR.ps1
+        run: |
+          ./tests/Test-DFIR.ps1
+          ./tests/Test-DFIRActivity.ps1
 
       - name: Test Windows file search
         shell: pwsh
@@ -152,6 +154,11 @@ jobs:
         env:
           LOCALAPPDATA: ${{ runner.temp }}
         run: ./tests/Invoke-WindowsTests.ps1 -Suite Safe
+
+      - name: Verify native time-filtered EVTX export
+        if: always()
+        shell: powershell
+        run: ./tests/Test-DFIREvtxNative.ps1
 
   deploy:
     if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main'

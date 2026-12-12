@@ -241,7 +241,9 @@ function Invoke-DfirNemesIis {
     }
 }
 function Export-DfirBundle {
-    param($Report,[string]$Directory)
+    param($Report,[string]$Directory,[string[]]$EventChannels=@(),[datetime]$SinceUtc=([datetime]::UtcNow.AddDays(-7)),[datetime]$UntilUtc=([datetime]::UtcNow))
+    foreach($channel in $EventChannels){if($channel -notin @(Get-DfirExportChannels)){throw 'Invalid export channel.'}}
+    if($EventChannels.Count -and $SinceUtc -ge $UntilUtc){throw 'Start must precede end.'}
     # User-selected local destination, a unique directory, no overwrite of existing evidence.
     if($Directory -notmatch '^[A-Za-z]:[\\/]' -and $env:OS -eq 'Windows_NT'){throw 'Choose a local drive destination.'}
     $parent=Get-Item -LiteralPath $Directory -ErrorAction Stop
@@ -253,7 +255,12 @@ function Export-DfirBundle {
     $utf8=[Text.UTF8Encoding]::new($false)
     try{
         [IO.File]::WriteAllText((Join-Path $target 'report.json'),($Report | ConvertTo-Json -Depth 30),$utf8)
-        [IO.File]::WriteAllText((Join-Path $target 'README.txt'),"Local live-triage report; no raw logs or file contents included.`r`nReview leads are not a compromise verdict. See Coverage, Exclusions and References in report.json.`r`nMay contain personal data, paths, command arguments, addresses and request text. Keep access restricted.`r`nSHA256 integrity hashes are not digital signatures or proof of authenticity.",$utf8)
+        [IO.File]::WriteAllText((Join-Path $target 'README.txt'),"Local live-triage report. Optional raw EVTX exports, if selected, are described in event-export.json. Other file contents are excluded.`r`nReview leads are not a compromise verdict. See Coverage, Exclusions and References in report.json.`r`nMay contain personal data, paths, command arguments, addresses and request text. Keep access restricted.`r`nSHA256 integrity hashes are not digital signatures or proof of authenticity.",$utf8)
+        if($EventChannels.Count){
+            $events=Export-DfirEventFiles $EventChannels $target $SinceUtc $UntilUtc
+            [IO.File]::WriteAllText((Join-Path $target 'event-export.json'),($events | ConvertTo-Json -Depth 10),$utf8)
+            foreach($entry in $events.Results){Write-Host (Format-PcMenuText ("[$($entry.Status)] $($entry.Channel) | $($entry.Detail)") 220) -ForegroundColor $(if($entry.Status -eq 'Exported'){'Green'}else{'Yellow'})}
+        }
         $manifest=@(Get-ChildItem -LiteralPath $target -File | Sort-Object Name | ForEach-Object {[pscustomobject]@{File=$_.Name;Bytes=$_.Length;SHA256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash}})
         [IO.File]::WriteAllText((Join-Path $target 'manifest.json'),(ConvertTo-Json -InputObject $manifest -Depth 5),$utf8)
         Add-Type -AssemblyName System.IO.Compression

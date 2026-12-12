@@ -17,6 +17,7 @@ $safeTests = @(
     'Test-DiscoveryOui.ps1'
     'Test-DriverUpdates.ps1'
     'Test-DFIR.ps1'
+    'Test-DFIRActivity.ps1'
     'Test-DiskUsage.ps1'
     'Test-EventLogMenu.ps1'
     'Test-EventPreviews.ps1'
@@ -42,6 +43,7 @@ $safeTests = @(
 )
 
 $liveTests = @(
+    'Test-DFIREvtxNative.ps1'
     'Test-MftAllocationLive.ps1'
     'Test-MftLive.ps1'
     'Test-MftWofLive.ps1'

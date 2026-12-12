@@ -20,7 +20,7 @@ Maintainers: see [Architecture and maintenance](ARCHITECTURE.md) for the source-
 | --- | --- | --- |
 | [Windows Toolkit](win/README.md) | Windows diagnostics, inventory, troubleshooting, and confirmed repairs | Windows PowerShell 5.0+; 5.1 or 7 recommended |
 | [M365 Toolkit](m365/README.md) | Read-only Microsoft 365 investigation and reporting | PowerShell 7.4+ and the relevant Microsoft 365 permissions |
-| [Windows DFIR](dfir-win/README.md) | Local IIS / ASP.NET triage, host context and report bundles | Windows PowerShell 5.1+; 64-bit shell on 64-bit Windows |
+| [Windows DFIR](dfir-win/README.md) | IIS / ASP.NET triage, logon/RDP and PowerShell history, persistence and local evidence bundles | Windows PowerShell 5.1+; 64-bit shell on 64-bit Windows |
 | [Linux Toolkit](lin/README.md) | Linux diagnostics, inventory, and explicitly confirmed maintenance | Bash 4+ and standard distribution utilities |
 
 ## Windows Toolkit
