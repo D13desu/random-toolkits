@@ -30,6 +30,7 @@ push / pull request
 - `win/index.html` is not HTML. It is a byte-for-byte PowerShell copy served by GitHub Pages so `irm https://tools.d0xd.com/win | iex` works.
 - The same pattern is used for `m365/index.html`, but its launcher downloads and verifies `M365-Toolkit.ps1` before running it.
 - `lin/modules/*.sh` are assembled into the self-contained Linux release and copied byte-for-byte to `lin/index.html` for `curl https://tools.d0xd.com/lin/ | bash`.
+- `dfir-win/modules/Triage.ps1` and `dfir-win/rules/nemesiis.json` are embedded with the shared Windows menu engine by `tests/Sync-DFIR.ps1`. The assembled `dfir-win/DFIR-Toolkit.ps1` is copied byte-for-byte to `dfir-win/index.html`. See [DFIR collection and rule maintenance](dfir-win/README.md).
 - Files in `tests/Sync-*.ps1` are build scripts despite living under `tests/`.
 - Never hand-edit a generated toolkit `index.html`. Run the appropriate sync script instead. The root homepage and `editor/index.html` are maintained HTML sources.
 

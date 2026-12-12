@@ -74,6 +74,10 @@ jobs:
         shell: pwsh
         run: ./tests/Test-LocksTimeline.ps1
 
+      - name: Test DFIR triage and evidence export
+        shell: pwsh
+        run: ./tests/Test-DFIR.ps1
+
       - name: Test Windows file search
         shell: pwsh
         run: ./tests/Test-FileSearch.ps1

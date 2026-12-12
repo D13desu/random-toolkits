@@ -1,6 +1,6 @@
 # Random Toolkits
 
-The [tools.d0xd.com homepage](https://tools.d0xd.com/) includes local file investigation, formatting, comparison, encoding, hashing and network utilities. They process data locally without uploads, third-party scripts or input persistence. Existing `/win`, `/lin` and `/m365` script endpoints remain available. See [browser tools maintenance](browser/README.md).
+The [tools.d0xd.com homepage](https://tools.d0xd.com/) includes local file investigation, formatting, comparison, encoding, hashing and network utilities. They process data locally without uploads, third-party scripts or input persistence. Existing `/win`, `/lin`, `/m365` and `/dfir-win` script endpoints remain available. See [browser tools maintenance](browser/README.md).
 
 The [local text editor](https://tools.d0xd.com/editor/) adds tabs, syntax highlighting, regex find/replace and local file open/save. Draft recovery is opt-in. See [editor help and build instructions](editor/README.md).
 
@@ -20,6 +20,7 @@ Maintainers: see [Architecture and maintenance](ARCHITECTURE.md) for the source-
 | --- | --- | --- |
 | [Windows Toolkit](win/README.md) | Windows diagnostics, inventory, troubleshooting, and confirmed repairs | Windows PowerShell 5.0+; 5.1 or 7 recommended |
 | [M365 Toolkit](m365/README.md) | Read-only Microsoft 365 investigation and reporting | PowerShell 7.4+ and the relevant Microsoft 365 permissions |
+| [Windows DFIR](dfir-win/README.md) | Local IIS / ASP.NET triage, host context and report bundles | Windows PowerShell 5.1+; 64-bit shell on 64-bit Windows |
 | [Linux Toolkit](lin/README.md) | Linux diagnostics, inventory, and explicitly confirmed maintenance | Bash 4+ and standard distribution utilities |
 
 ## Windows Toolkit
@@ -45,3 +46,11 @@ curl -fsSL https://tools.d0xd.com/lin/ | bash
 ```
 
 See the [Linux toolkit guide](lin/README.md) for the safer download-and-review workflow, available checks, and maintenance safeguards.
+
+## Windows DFIR
+
+```powershell
+irm https://tools.d0xd.com/dfir-win/ | iex
+```
+
+See the [Windows DFIR guide](dfir-win/README.md) for collection limits, interpretation and local report export.
