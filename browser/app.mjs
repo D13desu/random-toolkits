@@ -1,3 +1,4 @@
+import { calculateCIDR, planSubnet, formatSubnet } from './subnet.mjs';
 import { TextDiffModel } from './text-diff-model.mjs';
 import { YAMLRunner } from './yaml-client.mjs';
 import { formatJSON, encode, hashBytes, convertTimestamp, cleanupText, HASH_HEX_LENGTHS } from './tools.mjs';
@@ -11,6 +12,7 @@ const fileRunner = new FileDiffRunner();
 let textDiff = null;
 const fileView = new FileDiffView({ range: (start, count) => textDiff ? Promise.resolve(textDiff.range(start, count)) : fileRunner.range(start, count) }, { error: error => { status(error.message, true); $('file-export').disabled = true; } });
 const definitions = {
+  cidr: { title: 'Subnet calculator', category: 'NETWORK PLANNING', description: 'Inspect an IPv4 subnet, or find the smallest subnet that fits your devices, gateways and extra capacity.', action: 'Calculate subnet' },
   yaml: { title: 'YAML Formatter', category: 'STRUCTURED DATA', description: 'Validate and format YAML with 2-space indentation. Preserves comments, anchors and large integers. Up to 1 MiB; processed locally in a background worker.', label: 'YAML input', placeholder: 'name: example\nservices: [web, database]', action: 'Format YAML' },
   json: { title: 'JSON formatter', category: 'STRUCTURED DATA', description: 'Format or minify JSON and check its syntax.', label: 'JSON input', placeholder: '{"hello":"world","ready":true}', action: 'Format JSON', operations: [['pretty', 'Format · 2-space indentation'], ['compact', 'Minify']] },
   diff: { title: 'Diff Checker', category: 'SIDE BY SIDE', description: 'Compare pasted text up to 2 MiB per side, or UTF-8 files up to 50 MiB each. Processing stays in a background worker; CRLF/LF are treated equally.', label: 'Before', placeholder: 'Paste the original text…', action: 'Compare text' },
@@ -23,19 +25,26 @@ let active = 'diff', generation = 0;
 function status(message, error = false) { $('status').textContent = message; $('status').dataset.error = String(error); }
 function invalidateWork() {
   generation++; textDiff = null; yamlRunner.cancel(); diffRunner.cancel(); fileRunner.cancel(); fileView.reset();
-  $('cancel-diff').hidden = true; $('diff-progress').hidden = true; $('file-export').disabled = true;
+  $('cancel-diff').hidden = true; $('diff-progress').hidden = true; $('file-export').disabled = true; $('subnet-result').hidden = true;
+}
+function updateSubnetMode() {
+  const subnet = active === 'cidr', reverse = $('subnet-mode').value === 'hosts';
+  $('subnet-fields').hidden = !subnet; $('subnet-mode').disabled = !subnet;
+  $('subnet-host-fields').hidden = !reverse; $('subnet-cidr-field').hidden = reverse;
+  for (const id of ['subnet-devices', 'subnet-gateways', 'subnet-extra', 'subnet-ip']) $(id).disabled = !subnet || !reverse;
+  $('subnet-cidr').disabled = !subnet || reverse;
 }
 function fileMode() { return active === 'diff' && $('diff-source').value === 'files'; }
 function updateDiffMode() {
   const files = fileMode();
   $('diff-source-field').hidden = active !== 'diff'; $('diff-file-fields').hidden = !files;
   $('diff-before-file').required = files; $('diff-after-file').required = files;
-  $('text-fields').hidden = active === 'hash' || files; $('output').hidden = active === 'diff';
+  $('text-fields').hidden = active === 'hash' || active === 'cidr' || files; $('output').hidden = active === 'diff';
   document.querySelector('.output-heading').hidden = files;
 }
 function clear() {
   invalidateWork();
-  for (const id of ['input', 'second', 'output', 'expected', 'file', 'diff-before-file', 'diff-after-file']) $(id).value = '';
+  for (const id of ['input', 'second', 'output', 'expected', 'file', 'diff-before-file', 'diff-after-file', 'subnet-devices', 'subnet-gateways', 'subnet-extra', 'subnet-ip', 'subnet-cidr']) $(id).value = '';
   $('copy').disabled = true; $('apply-result').disabled = true; $('run').disabled = false; status('');
 }
 function show(tool) {
@@ -48,13 +57,17 @@ function show(tool) {
   $('input-label').textContent = def.label || 'Text input';
   $('input').placeholder = def.placeholder || '';
   $('input').style.minHeight = tool === 'timestamp' ? '65px' : '150px';
-  $('output').style.minHeight = tool === 'timestamp' ? '215px' : '145px';
-  $('input').required = !['hash', 'diff', 'cleanup'].includes(tool);
+  $('output').style.minHeight = tool === 'cidr' ? '350px' : tool === 'timestamp' ? '215px' : '145px';
+  $('input').required = !['hash', 'diff', 'cleanup', 'cidr'].includes(tool);
   $('file').required = tool === 'hash';
-  $('text-fields').hidden = tool === 'hash'; $('file-fields').hidden = tool !== 'hash';
+  $('text-fields').hidden = tool === 'hash' || tool === 'cidr'; $('file-fields').hidden = tool !== 'hash';
   $('second-field').hidden = tool !== 'diff'; $('text-fields').classList.toggle('two-columns', tool === 'diff');
   $('operation-field').hidden = !def.operations;
   $('now').hidden = tool !== 'timestamp'; $('apply-result').hidden = tool !== 'cleanup';
+  if (tool === 'cidr') {
+    $('subnet-mode').value = 'hosts'; $('subnet-devices').value = '50'; $('subnet-gateways').value = '1'; $('subnet-extra').value = '0'; $('subnet-cidr').value = '192.168.1.10/24';
+  }
+  updateSubnetMode();
   $('operation').replaceChildren(...(def.operations || []).map(([value, label]) => new Option(label, value)));
   document.querySelectorAll('[data-tool]').forEach(link => {
     if (link.dataset.tool === tool) link.setAttribute('aria-current', 'page');
@@ -74,7 +87,7 @@ document.querySelectorAll('[data-tool]').forEach(link => link.addEventListener('
 window.addEventListener('hashchange', route);
 window.addEventListener('popstate', route);
 show(definitions[location.hash.slice(1)] ? location.hash.slice(1) : 'diff');
-$('clear').addEventListener('click', () => { clear(); (active === 'hash' ? $('file') : $('input')).focus(); });
+$('clear').addEventListener('click', () => { clear(); (active === 'cidr' ? $('subnet-mode') : active === 'hash' ? $('file') : $('input')).focus(); });
 $('tool-form').addEventListener('input', () => {
   // Invalidate pending hashes and results whenever their inputs change.
   invalidateWork(); $('output').value = ''; $('copy').disabled = true;
@@ -88,6 +101,18 @@ $('tool-form').addEventListener('submit', async event => {
   try {
     let result, message = 'Done. Processed locally.', mismatch = false;
     switch (tool) {
+      case 'cidr': {
+        const reverse = $('subnet-mode').value === 'hosts';
+        const subnet = reverse ? planSubnet({ devices: $('subnet-devices').value, gateways: $('subnet-gateways').value, extra: $('subnet-extra').value, ip: $('subnet-ip').value }) : calculateCIDR($('subnet-cidr').value);
+        result = formatSubnet(subnet);
+        $('subnet-result-label').textContent = reverse ? 'SMALLEST STANDARD IPv4 SUBNET' : 'SUBNET CONTAINING YOUR ADDRESS';
+        $('subnet-answer').textContent = reverse ? `/${subnet.prefix}` : subnet.cidr;
+        const number = n => n.toLocaleString('en-US');
+        $('subnet-capacity').textContent = reverse ? `${number(subnet.required)} required · ${number(subnet.usable)} usable · ${number(subnet.spare)} spare` : `${subnet.mask} · ${number(subnet.usable)} usable addresses`;
+        $('subnet-explanation').textContent = reverse ? (subnet.smaller ? `A /${subnet.smaller.prefix} has ${number(subnet.smaller.usable)} usable addresses, so it is too small.` : 'A /30 is the smallest standard LAN subnet. /31 and /32 are special-use prefixes.') : subnet.model;
+        $('subnet-result').hidden = false;
+        break;
+      }
       case 'yaml': status('Formatting YAML locally in the background…'); result = await yamlRunner.run($('input').value); message = 'Valid YAML. Formatted with 2-space indentation.'; break;
       case 'json': result = formatJSON($('input').value, $('operation').value === 'compact'); message = 'Valid JSON. ' + ($('operation').value === 'compact' ? 'Minified.' : 'Formatted.'); break;
       case 'diff': {
@@ -157,6 +182,7 @@ $('apply-result').addEventListener('click', () => {
 $('cancel-diff').addEventListener('click', () => { diffRunner.cancel(); fileRunner.cancel(); fileView.reset(); });
 window.addEventListener('pagehide', () => { yamlRunner.cancel(); diffRunner.cancel(); fileRunner.cancel(); });
 $('diff-source').addEventListener('change', updateDiffMode);
+$('subnet-mode').addEventListener('change', updateSubnetMode);
 $('file-export').addEventListener('click', async () => {
   const token = generation;
   $('file-export').disabled = true; $('run').disabled = true; $('cancel-diff').hidden = false;

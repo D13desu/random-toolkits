@@ -68,7 +68,7 @@ jobs:
         run: node --test tests/Test-Passwords.mjs
 
       - name: Test local browser tools
-        run: node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs tests/Test-BrowserFileDiff.mjs
+        run: node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs tests/Test-BrowserFileDiff.mjs tests/Test-Subnet.mjs
 
       - name: Test lock finder and recent changes timeline
         shell: pwsh

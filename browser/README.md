@@ -4,6 +4,7 @@ The root `index.html` is the GitHub Pages homepage. `style.css` supplies the res
 
 Utilities:
 
+- Subnet calculator at `/#cidr`: inspect IPv4/CIDR or size a subnet from device, gateway and extra usable-address requirements. Sizing always reserves network and broadcast addresses and chooses the smallest standard LAN (`/30` through `/0`); gateways count as usable addresses. Shows capacity, spare addresses and why the next smaller subnet fails. An optional IPv4 address identifies the containing subnet and ranges; no network is allocated automatically. Forward mode supports `/31` point-to-point links and `/32` host routes explicitly. Cloud-provider reservations are outside standard IPv4 capacity. Arithmetic stays local and does not enumerate addresses.
 - YAML formatting at `/#yaml`: validates syntax and duplicate keys, formats block collections with 2-space indentation, and preserves comments, anchors, document boundaries and large integers. Accepts multiple documents. Unknown tags are reported rather than silently interpreted. Uses the self-hosted `yaml` parser without converting documents to JavaScript objects or expanding aliases. Up to 1 MiB in a disposable worker with a 10-second deadline; input changes, Clear, navigation and tool switching cancel pending work.
 - JSON formatting/minification. Invalid JSON and numbers outside JavaScript's safe integer/finite range are rejected to avoid silently changing large numeric identifiers; represent those IDs as strings.
 - Diff Checker displays a virtualized unified view with before/after line numbers, red removed lines and green added lines. Pasted comparisons emphasize changed words in paired replacement lines; word matching is limited to 4,000-character lines, 200 edits/spans and 4 ms per pair, falling back to whole-line colors. Visible previews are capped at 4,000 characters, while Copy result and Download full comparison retain the complete plain-text diff. Input text is inserted as text nodes and never interpreted as HTML.
@@ -41,7 +42,7 @@ CI rebuilds the bundle and removes `browser/node_modules` before creating the Pa
 CI runs the transformation tests with Node.js 22+:
 
 ```sh
-node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs tests/Test-BrowserFileDiff.mjs
+node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs tests/Test-BrowserFileDiff.mjs tests/Test-Subnet.mjs
 ```
 
 Serve the repository over HTTP for local browser testing (ES modules do not load reliably via `file://`):
