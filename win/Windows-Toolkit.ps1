@@ -1,4 +1,4 @@
-# Random Toolkits | Windows Toolkit 0.31.0
+# Random Toolkits | Windows Toolkit 0.31.1
 
 # Self-contained: local execution and irm ... | iex use the same source.
 [CmdletBinding()]
@@ -9,7 +9,7 @@ param(
     [ValidateRange(1,65535)][int]$Port = 443,
     [string]$DomainController
 )
-$script:PcToolkitVersion='0.31.0'
+$script:PcToolkitVersion='0.31.1'
 
 function Read-PcInput {
     param([string]$Prompt)
@@ -2446,6 +2446,28 @@ function Show-PcPrinterDiagnosis($Snapshot) {
   }
  }
 }
+function New-PcPrinterSelection {
+ param([object[]]$Printers)
+ $default=[pscustomobject]@{Name='';Status='None';Detail='No default printer reported for the current Windows account.'}
+ try{
+  $matches=@(Get-CimInstance -ClassName Win32_Printer -Filter 'Default = TRUE' -OperationTimeoutSec 10 -ErrorAction Stop|Select-Object -First 2 -Property Name)
+  if($matches.Count -eq 1 -and -not [string]::IsNullOrWhiteSpace($matches[0].Name)){$default.Name=[string]$matches[0].Name;$default.Status='Read';$default.Detail='Windows default printer for the current account; queried at selection time.'}
+  elseif($matches.Count){$default.Status='Ambiguous';$default.Detail='Default-printer query returned ambiguous data; no queue is assumed default.'}
+ }catch{$default.Status='Unavailable';$default.Detail=$_.Exception.Message}
+ $state=@{};$found=$false
+ $rows=@(for($i=0;$i -lt $Printers.Count;$i++){
+  $p=$Printers[$i];$isDefault=$default.Status -eq 'Read' -and [string]::Equals([string]$p.Name,$default.Name,[StringComparison]::OrdinalIgnoreCase)
+  if($isDefault -and -not $found){$state.SelectedId=[string]$i;$found=$true}
+  [pscustomobject]@{Id=[string]$i;Label=($(if($isDefault){'[Default] '}else{''})+$p.Name);Detail=([string]$p.PrinterStatus+' | '+$p.DriverName);Record=$p}
+ })
+ $header=switch($default.Status){
+  'Read'{'Default printer for current account: '+$default.Name+$(if(-not $found){' (not in the visible list)'}else{''})}
+  'None'{'No default printer reported for the current account; choose a queue.'}
+  'Ambiguous'{'Default printer is ambiguous; choose a queue.'}
+  default{'Default printer could not be determined; choose a queue.'}
+ }
+ [pscustomobject]@{Items=$rows;State=$state;Default=$default;Header=$header}
+}
 function Start-PcPrinterDiagnosis {
  try{
   $inventoryError=''
@@ -2454,14 +2476,15 @@ function Start-PcPrinterDiagnosis {
    Write-Warning ('PrintManagement inventory failed; attempting CIM queue names: '+$inventoryError)
    $printers=@(Get-CimInstance -ClassName Win32_Printer -OperationTimeoutSec 10 -ErrorAction Stop|Select-Object Name,PrinterStatus,DriverName,PortName,Shared)
   }
-  $state=@{}
-  $rows=@(for($i=0;$i -lt $printers.Count;$i++){$p=$printers[$i];[pscustomobject]@{Id=[string]$i;Label=$p.Name;Detail=([string]$p.PrinterStatus+' | '+$p.DriverName);Record=$p}})
-  $choice=Show-PcMenu -Title 'Select printer to diagnose' -Items $rows -State $state -Filterable -HeaderLines @('Printers visible to the current account; elevation may change connected queues. No test page or automatic repairs.')
+  $selection=New-PcPrinterSelection $printers
+  $choice=Show-PcMenu -Title 'Select printer to diagnose' -Items $selection.Items -State $selection.State -Filterable -HeaderLines @($selection.Header,'Printers visible to the current account; elevation may change connected queues. Arrows + Enter: choose.')
   if($choice.Action -ne 'Select'){return}
   $time=Read-PcCategoryMenu -Title 'Printer diagnosis lookback' -Items @((New-PcMenuItem '1' 'Last 24 hours'),(New-PcMenuItem '2' 'Last hour'),(New-PcMenuItem '3' 'Last 7 days')) -State @{}
   $hours=switch($time){'1'{24} '2'{1} '3'{168} default{return}}
   Write-Host 'Reading queue, device status and retained local events; probing only an established configured TCP endpoint...' -ForegroundColor Cyan
   $report=Get-PcPrinterDiagnosis -Printer $choice.Item.Record -Hours $hours
+  $report|Add-Member NoteProperty DefaultPrinter $selection.Default
+  $report.Coverage+=New-PcPrintCoverage 'Current-account default printer' $selection.Default.Status $selection.Default.Detail $(if($selection.Default.Status -eq 'Read'){1}else{0})
   if($inventoryError){$report.Coverage+=New-PcPrintCoverage 'PrintManagement queue inventory' 'Unavailable' ($inventoryError+' | Queue selected from CIM fallback.')}
   Show-PcPrinterDiagnosis $report
  }catch [System.Management.Automation.PipelineStoppedException]{throw}catch [OperationCanceledException]{}catch{
