@@ -32,6 +32,7 @@ $safeTests = @(
     'Test-NetworkMenus.ps1'
     'Test-NetworkRepairs.ps1'
     'Test-PowerToolkit.ps1'
+    'Test-PrinterDiagnostics.ps1'
     'Test-RegistryTweaks.ps1'
     'Test-SecurityUpdates.ps1'
     'Test-SqlSnippets.ps1'

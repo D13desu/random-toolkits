@@ -34,6 +34,8 @@ push / pull request
 - Files in `tests/Sync-*.ps1` are build scripts despite living under `tests/`.
 - Never hand-edit a generated toolkit `index.html`. Run the appropriate sync script instead. The root homepage and `editor/index.html` are maintained HTML sources.
 
+Printer diagnosis is maintained in `win/modules/Printer-Diagnostics.ps1`, embedded by `tests/Sync-PrinterDiagnostics.ps1`, and registered first in the Printing category. Its synthetic tests mock printer/event data and use only loopback sockets to validate endpoint handshakes.
+
 ## Repository map
 
 ```text

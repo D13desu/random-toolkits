@@ -80,6 +80,10 @@ jobs:
           ./tests/Test-DFIR.ps1
           ./tests/Test-DFIRActivity.ps1
 
+      - name: Test printer diagnostics
+        shell: pwsh
+        run: ./tests/Test-PrinterDiagnostics.ps1
+
       - name: Test Windows file search
         shell: pwsh
         run: ./tests/Test-FileSearch.ps1
