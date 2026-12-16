@@ -36,6 +36,7 @@ $syncScripts=@(
     'Sync-LocksTimeline.ps1'
     'Sync-PrinterDiagnostics.ps1'
     'Sync-Pktmon.ps1'
+    'Sync-RpcDiagnostics.ps1'
     'Sync-NpsAudit.ps1'
     'Sync-DiskMft.ps1'
     'Sync-NetworkDiscovery.ps1'

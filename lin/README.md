@@ -1,4 +1,4 @@
-# Linux Toolkit v0.7.1
+# Linux Toolkit v0.8.0
 
 Portable Linux diagnostics and carefully confirmed maintenance actions in one Bash menu.
 
@@ -56,6 +56,24 @@ Run a single read-only check without the menu:
 bash Linux-Toolkit.sh --list
 bash Linux-Toolkit.sh --check storage
 ```
+
+## Storage diagnostics
+
+**4 — Storage summary and diagnostics** includes:
+
+- **Deleted but open files**: scans `/proc/<pid>/fd` for unlinked regular files on the filesystem of the selected directory. Shows PID, command, descriptors, device/inode, logical size and allocated bytes. Deduplicates allocation by device/inode, retaining up to eight owner references per file. Limits: 10 seconds, 50,000 descriptors, 500 unique files. The display reports limits, inaccessible processes and races. This is not a guaranteed reclaimable-space estimate; shared/CoW blocks, namespaces and mmap-only references limit coverage. No descriptor is closed or process restarted.
+- **Filesystem usage discrepancy**: shows filesystem byte/inode usage, runs `du -x -s -B1` for the selected directory (up to 20 seconds), then collects deleted-open evidence. For a complete scan of the mount root it shows the observed filesystem-used minus directory-allocation difference, with accounting caveats. A subdirectory is explicitly labelled partial scope. Incomplete scans never produce a complete-tree comparison. Bind mounts on the same device, snapshots, metadata, reserved blocks and permissions can explain differences; no automatic deletion or mount changes occur.
+
+Python 3 is required for these inspectors (standard library only); nothing is installed automatically. GNU-compatible `df`/`du` are used for discrepancy evidence; missing/unsupported commands are labelled unavailable/incomplete. Root gives broader process visibility but the toolkit never invokes sudo. Paths and process names are escaped to prevent terminal control sequences.
+
+Read-only command-line entry points use the root filesystem. The discrepancy check explicitly requested below includes the bounded directory scan:
+
+```bash
+bash Linux-Toolkit.sh --check deleted-open
+bash Linux-Toolkit.sh --check storage-discrepancy
+```
+
+The Python helper is embedded into the generated Bash endpoint, so `curl | bash` needs no extra source files.
 
 ## Maintenance safety
 

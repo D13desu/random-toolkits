@@ -40,6 +40,10 @@ Packet Monitor is maintained in `win/modules/Pktmon.ps1`, embedded by `tests/Syn
 
 NPS audit controls are maintained in `win/modules/Nps-Audit.ps1`, embedded by `tests/Sync-NpsAudit.ps1`, and registered under Windows Security. `Test-NpsAudit.ps1` mocks policy changes and event queries; `Test-NpsAuditNative.ps1` only queries the NPS subcategory on Windows.
 
+RPC diagnostics are maintained in `win/modules/Rpc-Diagnostics.ps1`, embedded by `tests/Sync-RpcDiagnostics.ps1`, and registered under Network connectivity. `Test-RpcDiagnostics.ps1` tests target handling, pinned endpoint probes and mocked diagnosis; `Test-RpcDiagnosticsNative.ps1` only enumerates localhost RPC endpoints on Windows.
+
+Linux storage diagnostics use `lin/helpers/StorageInspector.py` (standard-library Python), embedded as a Bash heredoc function by `tests/Sync-LinuxToolkit.ps1`, with `lin/modules/StorageDiagnostics.sh` providing menus. `Test-StorageDiagnostics.py` exercises unlinked file allocation/deduplication, permissions, caps, device filtering, scan failures and source/endpoint parity. Keep the helper's heredoc terminator `D0XD_STORAGE_PY` out of its standalone content.
+
 ## Repository map
 
 ```text

@@ -1,8 +1,204 @@
 #!/usr/bin/env bash
-# Random Toolkits | Linux Toolkit 0.7.2
+# Random Toolkits | Linux Toolkit 0.8.0
 # Generated from lin/modules/*.sh by tests/Sync-LinuxToolkit.ps1.
 set -o pipefail
-LIN_TOOLKIT_VERSION='0.7.2'
+LIN_TOOLKIT_VERSION='0.8.0'
+lin_storage_python() {
+    python3 - "$@" <<'D0XD_STORAGE_PY'
+"""Read-only Linux storage evidence, embedded in the curl|bash endpoint at build time."""
+import argparse
+import json
+import os
+import stat
+import subprocess
+import tempfile
+import time
+
+
+def quoted(value):
+    # Escape control characters, including terminal escape sequences and newlines.
+    return json.dumps(str(value), ensure_ascii=True)
+
+
+def deleted_open(path=None, proc='/proc', seconds=10, descriptor_limit=50000, file_limit=500):
+    if path and not os.path.isdir(path):
+        raise ValueError('Choose an existing directory.')
+    device = os.stat(path).st_dev if path else None
+    end = time.monotonic() + seconds
+    files = {}
+    counts = dict(processes=0, descriptors=0, inaccessible=0, raced=0)
+    capped = False
+    with os.scandir(proc) as processes:
+        for process in processes:
+            if not process.name.isdigit():
+                continue
+            if time.monotonic() >= end:
+                capped = True
+                break
+            counts['processes'] += 1
+            try:
+                with open(os.path.join(process.path, 'comm'), errors='replace') as stream:
+                    command = stream.read(256).strip()
+                with os.scandir(os.path.join(process.path, 'fd')) as descriptors:
+                    for entry in descriptors:
+                        if counts['descriptors'] >= descriptor_limit or time.monotonic() >= end:
+                            capped = True
+                            break
+                        counts['descriptors'] += 1
+                        try:
+                            info = os.stat(entry.path)
+                            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 0:
+                                continue
+                            if device is not None and info.st_dev != device:
+                                continue
+                            key = (info.st_dev, info.st_ino)
+                            if key not in files:
+                                if len(files) >= file_limit:
+                                    capped = True
+                                    break
+                                files[key] = dict(device=info.st_dev, inode=info.st_ino,
+                                                  logical=info.st_size, allocated=info.st_blocks * 512,
+                                                  name=os.readlink(entry.path), owners=[], references=0)
+                            record = files[key]
+                            record['references'] += 1
+                            if len(record['owners']) < 8:
+                                record['owners'].append(dict(pid=int(process.name), fd=entry.name, command=command))
+                        except PermissionError:
+                            counts['inaccessible'] += 1
+                        except OSError:
+                            counts['raced'] += 1
+                if capped:
+                    break
+            except PermissionError:
+                counts['inaccessible'] += 1
+            except OSError:
+                counts['raced'] += 1
+    return dict(files=sorted(files.values(), key=lambda f: f['allocated'], reverse=True),
+                counts=counts, capped=capped, allocated=sum(f['allocated'] for f in files.values()))
+
+
+def command_evidence(args, seconds):
+    # stderr can be large on a permission-restricted tree; do not retain it all in RAM.
+    with tempfile.TemporaryFile() as errors:
+        try:
+            result = subprocess.run(args, stdout=subprocess.PIPE, stderr=errors, timeout=seconds,
+                                    env=dict(os.environ, LC_ALL='C'), check=False)
+            status = 'complete' if result.returncode == 0 else 'incomplete (exit %s)' % result.returncode
+            output = result.stdout.decode(errors='replace')[:8192]
+        except subprocess.TimeoutExpired as exc:
+            status = 'incomplete (time limit)'
+            output = (exc.stdout or b'').decode(errors='replace')[:8192]
+        except OSError as exc:
+            return dict(status='unavailable', output='', errors=str(exc))
+        errors.seek(0)
+        detail = errors.read(4096).decode(errors='replace')
+    return dict(status=status, output=output, errors=detail)
+
+
+def mount_for(path, mountinfo='/proc/self/mountinfo'):
+    def decode(text):
+        for code, char in [('040', ' '), ('011', '\t'), ('012', '\n'), ('134', '\\')]:
+            text = text.replace('\\' + code, char)
+        return text
+    candidates = []
+    with open(mountinfo, errors='replace') as stream:
+        for line in stream:
+            fields = line.split()
+            if len(fields) < 6:
+                continue
+            mount = decode(fields[4])
+            if path == mount or path.startswith(mount.rstrip('/') + '/'):
+                candidates.append(mount)
+    if not candidates:
+        raise ValueError('Selected path has no visible mount entry.')
+    return max(candidates, key=len)
+
+
+def discrepancy(path, seconds=20):
+    path = os.path.realpath(path)
+    if not os.path.isdir(path):
+        raise ValueError('Choose an existing directory.')
+    mount = mount_for(path)
+    print('Selected directory:', quoted(path))
+    print('Visible mount:', quoted(mount))
+    print('df accounts for the filesystem; du below accounts only for the selected directory.')
+    if path != mount:
+        print('PARTIAL SCOPE: select the mount root to compare a full directory tree with filesystem usage.')
+    results = {}
+    for label, args, duration in [
+        ('Filesystem bytes', ['df', '-B1', '-P', '--', path], 5),
+        ('Filesystem inodes', ['df', '-Pi', '--', path], 5),
+        ('Directory allocated bytes', ['du', '-x', '-s', '-B1', '--', path], seconds),
+    ]:
+        result = command_evidence(args, duration)
+        results[label] = result
+        print('\n%s [%s]' % (label, result['status']))
+        print(quoted(result['output']))
+        if result['errors']:
+            print('Evidence/errors (first 4096 bytes):', quoted(result['errors']))
+    directory = results['Directory allocated bytes']
+    if path == mount and directory['status'] == 'complete':
+        try:
+            allocated = int(directory['output'].split()[0])
+            info = os.statvfs(path)
+            filesystem_used = (info.f_blocks - info.f_bfree) * info.f_frsize
+            print('\nObserved filesystem used bytes (statvfs):', filesystem_used)
+            print('Directory allocated bytes (du):', allocated)
+            print('Observed difference (filesystem used minus directory):', filesystem_used - allocated)
+            print('Samples are not atomic; this difference is evidence, not a leak or reclaimable-space estimate.')
+        except (OSError, ValueError, IndexError):
+            print('Comparison unavailable: directory byte count or filesystem counters could not be read.')
+    print('\nInterpretation: du stays on one device and counts allocated blocks, deduplicating hard links.')
+    print('Bind mounts on the same device may still be traversed. Snapshots/CoW, compression, reserved blocks,')
+    print('metadata, permissions, other mounts/namespaces and changing files can explain differences.')
+    print('Reserved blocks affect available space; they are not automatically missing used space.')
+    print('No automatic df-minus-du "leak" or reclaimable-space claim is made from incomplete/different scopes.')
+    print('\nDeleted-open evidence on the selected filesystem (not limited to the selected directory):')
+    show_deleted(deleted_open(path))
+    return results
+
+
+def show_deleted(report):
+    print('Observed unique unlinked regular files:', len(report['files']))
+    print('Observed retained allocation (bytes):', report['allocated'])
+    print('Coverage:', json.dumps(report['counts'], sort_keys=True), '| cap/time limit reached:', report['capped'])
+    for record in report['files']:
+        print('\nAllocated %s B | logical %s B | device %s | inode %s | descriptor references %s' %
+              (record['allocated'], record['logical'], record['device'], record['inode'], record['references']))
+        print('Name:', quoted(record['name']))
+        for owner in record['owners']:
+            print('  PID %s | FD %s | process %s' % (owner['pid'], quoted(owner['fd']), quoted(owner['command'])))
+        if record['references'] > len(record['owners']):
+            print('  Additional owners omitted (first 8 shown).')
+    print('\nVisibility is limited to this /proc, mount/PID namespaces and account permissions; files may race.')
+    print('Only open file descriptors are inspected; mmap-only files and inaccessible processes can be missed.')
+    print('Allocation is deduplicated by device/inode. CoW/shared blocks can overstate physical reclaimable bytes.')
+    print('Closing one descriptor may not release space. Target contents are not read, descriptors are not closed and services are not restarted.')
+    print('An empty or capped scan is not proof that no deleted-open files exist.')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('mode', choices=['deleted', 'discrepancy'])
+    parser.add_argument('path', nargs='?')
+    args = parser.parse_args()
+    try:
+        if args.path and not os.path.isabs(args.path):
+            raise ValueError('Use an absolute directory path.')
+        if args.mode == 'deleted':
+            show_deleted(deleted_open(args.path))
+        else:
+            discrepancy(args.path or '/')
+    except (OSError, ValueError) as exc:
+        print('UNAVAILABLE:', quoted(exc))
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
+D0XD_STORAGE_PY
+}
 
 # BEGIN MENUENGINE
 # Bash menu input uses the controlling terminal, never the curl | bash script stream.
@@ -333,6 +529,47 @@ lin_raw_storage() {
     if lin_has lsblk; then lin_section 'lsblk'; lsblk -o NAME,TYPE,FSTYPE,SIZE,FSUSED,FSAVAIL,FSUSE%,MOUNTPOINTS 2>&1 || lsblk; fi
 }
 # END STORAGE
+
+# BEGIN STORAGEDIAGNOSTICS
+# Python is optional; no package downloads or privilege escalation.
+lin_check_deleted_open() {
+    lin_header 'Deleted but open files'
+    lin_has python3 || { lin_warn 'This inspector requires Python 3 (standard library only).'; return 1; }
+    lin_storage_python deleted "${1:-/}"
+}
+
+lin_check_storage_discrepancy() {
+    lin_header 'Filesystem usage discrepancy diagnostics'
+    lin_has python3 || { lin_warn 'This inspector requires Python 3 (standard library only).'; return 1; }
+    lin_storage_python discrepancy "${1:-/}"
+}
+
+lin_storage_menu() {
+    local choice path
+    while true; do
+        lin_header 'Storage diagnostics'
+        lin_menu_item '1' 'Storage summary'
+        lin_menu_item '2' 'Deleted but open files (10 second / 50,000 descriptor limit)'
+        lin_menu_item '3' 'Filesystem usage discrepancy (optional bounded directory scan)'
+        lin_menu_item 'B' 'Back' "$LIN_DIM"
+        lin_menu_read || return 0
+        choice=$LIN_MENU_CHOICE
+        case ${choice^^} in
+            1) lin_show_check storage ;;
+            2|3)
+                path=$(lin_read 'Filesystem directory [/]; B: back: ') || continue
+                [[ ${path^^} == B || ${path^^} == Q ]] && continue
+                path=${path:-/}
+                if [[ $choice == 2 ]]; then lin_check_deleted_open "$path"
+                elif lin_confirm 'Scan this directory with du (up to 20s), then inspect deleted-open files (up to 10s)?'; then
+                    lin_check_storage_discrepancy "$path"
+                fi
+                lin_pause ;;
+            B|Q|0) return 0 ;;
+        esac
+    done
+}
+# END STORAGEDIAGNOSTICS
 
 # BEGIN NETWORK
 lin_listener_rows() {
@@ -1819,6 +2056,8 @@ health       Combined health summary with measured thresholds
 system       System and user summary
 resources    CPU, memory, and resource-heavy processes
 storage      Friendly filesystem, capacity, and inode summary
+deleted-open Deleted but open files on the root filesystem (bounded /proc scan)
+storage-discrepancy Root filesystem df/du and deleted-open evidence (bounded scan)
 network      Friendly connection and listening-service summary
 services     Friendly failed-service and recent-log summary
 security     Firewall, SSH, and mandatory-access-control status
@@ -1854,6 +2093,8 @@ lin_run_check() {
         system) lin_check_system ;;
         resources) lin_check_resources ;;
         storage) lin_check_storage ;;
+        deleted-open) lin_check_deleted_open ;;
+        storage-discrepancy) lin_check_storage_discrepancy ;;
         network) lin_check_network ;;
         services) lin_check_services ;;
         security) lin_check_security ;;
@@ -1893,7 +2134,7 @@ lin_main_menu() {
         lin_menu_item '1' 'Health summary'
         lin_menu_item '2' 'System and user summary'
         lin_menu_item '3' 'CPU, memory, and heavy processes'
-        lin_menu_item '4' 'Storage summary'
+        lin_menu_item '4' 'Storage summary and diagnostics'
         lin_menu_item '5' 'Network summary'
         lin_menu_item '6' 'Services and logs summary'
         lin_menu_item '7' 'Firewall and SSH inspection'
@@ -1910,7 +2151,7 @@ lin_main_menu() {
             1) lin_show_check health ;;
             2) lin_show_check system ;;
             3) lin_show_check resources ;;
-            4) lin_show_check storage ;;
+            4) lin_storage_menu ;;
             5) lin_show_check network ;;
             6) lin_show_check services ;;
             7) lin_show_check security ;;

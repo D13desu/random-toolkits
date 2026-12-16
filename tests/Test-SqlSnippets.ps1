@@ -19,7 +19,7 @@ function AssertThrows([scriptblock]$Action, [string]$message) {
 
 # --- Registry integrity (independent of the sync-time validation) ---
 $registry = @(. (Join-Path $PSScriptRoot '../win/sql/snippets.ps1'))
-Assert ($registry.Count -eq 32) 'Registry declares 32 snippets'
+Assert ($registry.Count -eq 35) 'Registry declares 35 snippets'
 $ids = @($registry | ForEach-Object { [string]$_.Id })
 Assert (($ids | Select-Object -Unique).Count -eq $ids.Count) 'Snippet identifiers are unique'
 Assert (@($registry | Where-Object { [string]$_.Type -notin @('READ-ONLY', 'MODIFICATION') }).Count -eq 0) 'Every snippet type is READ-ONLY or MODIFICATION'
@@ -83,6 +83,21 @@ Assert ((Get-PcSqlSnippet 'does-not-exist') -eq $null) 'Unknown snippet id resol
 foreach ($newId in @('blocking-chain','database-free-space','long-running-transactions','backup-compliance')) {
     Assert ($null -ne (Get-PcSqlSnippet $newId)) "New v0.28.0 snippet is registered: $newId"
 }
+
+# Diagnostic queries retain sleeping/internal transaction evidence and validated numeric inputs.
+$oldest=Get-PcSqlSnippet 'oldest-active-transaction'
+$oldestSql=Expand-PcSqlSnippet $oldest @{Database='a]b';TopCount='10'}
+Assert ($oldestSql -match 'USE \[a\]\]b\]' -and $oldestSql -match 'TOP \(10\)') 'Oldest transaction parameters escape identifiers and bound row count'
+Assert ($oldestSql -match 'LEFT JOIN sys.dm_exec_sessions' -and $oldestSql -notmatch 'is_user_process\s*=') 'Oldest inspector retains idle and internal transactions'
+AssertThrows {Expand-PcSqlSnippet $oldest @{TopCount='201'}} 'Oldest inspector rejects unbounded row counts'
+$buffer=Get-PcSqlSnippet 'session-input-buffer'
+AssertThrows {Expand-PcSqlSnippet $buffer @{SessionId='51; KILL 51'}} 'Session inspector rejects injected session IDs'
+$bufferSql=Expand-PcSqlSnippet $buffer @{SessionId='51'}
+Assert ($bufferSql -match 'LastSubmittedCommand' -and $bufferSql -match 'CurrentStatement' -and $bufferSql -match 'LEFT JOIN sys.dm_exec_requests') 'Input buffer and active statement are distinct, including sleeping sessions'
+$reuse=Get-PcSqlSnippet 'log-reuse-diagnostics'
+$reuseSql=Expand-PcSqlSnippet $reuse @{}
+Assert ($reuse.Compatibility -match '2016 SP2' -and $reuseSql -match 'sys.dm_db_log_stats') 'Log stats version requirement is visible'
+Assert ($reuseSql -match 'sys.dm_db_log_space_usage' -and $reuseSql -match 'sys.dm_hadr_database_replica_states' -and $reuseSql -match 'database_transaction_log_bytes_used') 'Log reuse has usage, transaction and replica evidence'
 
 # --- Type classification in menu items ---
 $modItem = New-PcSqlSnippetMenuItem $fix
