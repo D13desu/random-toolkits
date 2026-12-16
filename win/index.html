@@ -2496,7 +2496,7 @@ function Start-PcPrinterDiagnosis {
 # END PRINTER DIAGNOSTICS
 
 # BEGIN PKTMON
-# Packet Monitor is machine-wide. No eval, shell execution, filter reset or implicit global stop.
+# Packet Monitor is machine-wide. No eval/shell execution or implicit global filter clear/stop.
 function Get-PcPktmonExecutable {
  $system=if([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess){'Sysnative'}else{'System32'}
  $path=Join-Path $env:windir ($system+'\pktmon.exe')
@@ -2507,11 +2507,15 @@ function ConvertTo-PcPktmonArgument([string]$Value) {
  '"'+([regex]::Replace([regex]::Replace($Value,'(\\*)"','$1$1\"'),'(\\+)$','$1$1'))+'"'
 }
 function Invoke-PcPktmon {
- param([string[]]$Arguments,[ValidateRange(1,300)][int]$TimeoutSeconds=20)
+ param([string[]]$Arguments,[ValidateRange(1,300)][int]$TimeoutSeconds=20,[switch]$AllowGlobalFilterClear)
  $allowed=@('help','status','list','counters','filter','start','stop','etl2pcap','etl2txt')
  if(-not $Arguments.Count -or $Arguments[0] -notin $allowed){throw 'Unsupported pktmon command.'}
  if($Arguments[0] -eq 'filter' -and ($Arguments.Count -lt 2 -or $Arguments[1] -notin @('list','add','remove'))){throw 'Unsupported filter command.'}
- if($Arguments[0] -eq 'filter' -and $Arguments[1] -eq 'remove' -and ($Arguments.Count -ne 3 -or ($Arguments[2] -ne 'help' -and $Arguments[2] -notmatch '^d0xd_[a-f0-9]{12}$'))){throw 'Only one explicitly named wrapper filter can be removed; global filter removal is forbidden.'}
+ if($Arguments[0] -eq 'filter' -and $Arguments[1] -eq 'remove'){
+  $clear=$Arguments.Count -eq 2 -and $AllowGlobalFilterClear
+  $named=$Arguments.Count -eq 3 -and ($Arguments[2] -eq 'help' -or $Arguments[2] -match '^d0xd_[a-f0-9]{12}$')
+  if(-not $clear -and -not $named){throw 'Filter removal requires a named wrapper filter or an explicitly confirmed global-clear operation.'}
+ }
  $info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=Get-PcPktmonExecutable;$info.UseShellExecute=$false;$info.CreateNoWindow=$true
  $info.Arguments=(@($Arguments|ForEach-Object {ConvertTo-PcPktmonArgument $_}) -join ' ');$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
  $process=[Diagnostics.Process]::new();$process.StartInfo=$info;$started=$false
@@ -2623,6 +2627,16 @@ function Remove-PcPktmonFilter([string]$Name,[switch]$Confirmed) {
  $mutex=Enter-PcPktmonLock
  try{$result=Invoke-PcPktmon @('filter','remove',$Name);Write-PcPktmonResult $result;Assert-PcPktmonResult $result}finally{Exit-PcPktmonLock $mutex}
 }
+function Clear-PcPktmonFilters {
+ param([string]$ExpectedFilters,[switch]$Confirmed)
+ if(-not $Confirmed){throw 'Clearing all global filters requires explicit confirmation.'}
+ $mutex=Enter-PcPktmonLock
+ try{
+  $current=Invoke-PcPktmon @('filter','list');Assert-PcPktmonResult $current
+  if($current.Output -cne $ExpectedFilters){throw 'Filters changed after preview; review the new list before clearing.'}
+  $result=Invoke-PcPktmon @('filter','remove') -AllowGlobalFilterClear;Write-PcPktmonResult $result;Assert-PcPktmonResult $result
+ }finally{Exit-PcPktmonLock $mutex}
+}
 function Convert-PcPktmonCapture {
  param([string]$Path,[ValidateSet('pcapng','drops','text','stats')][string]$Format)
  $full=[IO.Path]::GetFullPath($Path);$null=Test-PcPktmonDirectory ([IO.Path]::GetDirectoryName($full))
@@ -2649,7 +2663,7 @@ function Start-PcPktmon {
    (New-PcMenuItem '1' 'Status and current filters'),(New-PcMenuItem '2' 'Packet-processing components'),(New-PcMenuItem '3' 'Packet counters'),
    (New-PcMenuItem '4' 'Start bounded capture' 'Change' -DisabledReason $(if(-not $capabilities.Capture){'Modern pktmon capture syntax is unavailable'}else{''})),
    (New-PcMenuItem '5' 'Add named IP / port / transport filter' 'Change'),
-   (New-PcMenuItem '6' 'Remove a filter added in this wrapper' 'Change' -DisabledReason $(if(-not $capabilities.NamedRemove){'Named filter removal not confirmed by native help'}else{''})),
+   (New-PcMenuItem '6' $(if($capabilities.NamedRemove){'Remove a filter added in this wrapper'}else{'Clear ALL machine-wide filters (native removal scope)'}) 'Change'),
    (New-PcMenuItem '7' 'Convert a stopped ETL (PCAPNG / text / stats)'),
    (New-PcMenuItem '8' 'Stop current machine-wide capture' 'Change'),(New-PcMenuItem '9' 'Native command help')
   )
@@ -2680,6 +2694,12 @@ function Start-PcPktmon {
      if((Read-Host 'Add this global filter? [y/N]') -match '^(?i:y|yes)$'){$filters.Add((Add-PcPktmonFilter $filter -Confirmed))}
     }
     '6'{
+     if(-not $capabilities.NamedRemove){
+      Write-PcPktmonResult (Invoke-PcPktmon @('status'));$current=Invoke-PcPktmon @('filter','list');Write-PcPktmonResult $current;Assert-PcPktmonResult $current
+      Write-Host 'This Windows build only removes ALL pktmon filters. This includes filters added by other tools and changes any active capture. With no filters, all traffic in scope is eligible.' -ForegroundColor Yellow
+      if((Read-Host 'Type CLEAR to remove ALL displayed filters, or Enter to return') -ceq 'CLEAR'){Clear-PcPktmonFilters -ExpectedFilters $current.Output -Confirmed;$filters.Clear()}
+      break
+     }
      if(-not $filters.Count){Write-Host 'No filters added in this wrapper session.';break}
      $items=@(for($i=0;$i -lt $filters.Count;$i++){New-PcMenuItem ([string]($i+1)) ($filters[$i].Name+' '+$filters[$i].Address+' '+$filters[$i].Port+' '+$filters[$i].Protocol)})
      $selected=Read-PcCategoryMenu -Title 'Remove one wrapper filter' -State @{} -Items $items;if($selected -eq 'B'){continue};$filter=$filters[[int]$selected-1]

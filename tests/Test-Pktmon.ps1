@@ -11,7 +11,7 @@ foreach($case in @(@{Port='0';Protocol='TCP'},@{Port='65536';Protocol='TCP'},@{P
 }
 Assert ((ConvertTo-PcPktmonArgument 'C:\path with spaces\') -eq '"C:\path with spaces\\"') 'Native quoting doubles trailing backslash'
 foreach($path in @('\\server\share','relative\path','C:\path"bad')){$bad=$false;try{$null=Test-PcPktmonDirectory $path}catch{$bad=$true};Assert $bad 'Capture location must be a local absolute directory'}
-foreach($arguments in @(@('filter','remove'),@('filter','remove','all'),@('filter','remove','other-tool'),@('unload'),@('reset'))){$bad=$false;try{$null=Invoke-PcPktmon $arguments}catch{$bad=$true};Assert $bad 'Global filter clear, driver unload and counter reset cannot be invoked'}
+foreach($arguments in @(@('filter','remove'),@('filter','remove','all'),@('filter','remove','other-tool'),@('unload'),@('reset'))){$bad=$false;try{$null=Invoke-PcPktmon $arguments}catch{$bad=$true};Assert $bad 'Unguarded filter clear, driver unload and counter reset cannot be invoked'}
 $temp=Join-Path ([IO.Path]::GetTempPath()) ('pktmon-test-'+[guid]::NewGuid().ToString('N'));$null=New-Item -ItemType Directory -Path $temp
 $script:Calls=New-Object 'Collections.Generic.List[string]';$script:StatusFile='';$script:Mode='Success';$script:Locked=$false;$script:Unlocked=0
 function Enter-PcPktmonLock {if($script:Locked){throw 'Other wrapper owns the lock'};$script:Locked=$true;return [pscustomobject]@{Fixture=$true}}
@@ -20,7 +20,7 @@ function Exit-PcPktmonLock($Mutex){$script:Locked=$false;$script:Unlocked++}
 function Test-PcPktmonDirectory($Path){$full=[IO.Path]::GetFullPath($Path);if(-not $full.StartsWith($temp,[StringComparison]::OrdinalIgnoreCase)){throw 'Outside fixture'};$full}
 function Wait-PcPktmonCapture($Seconds){if($script:Mode -eq 'Cancel'){throw [OperationCanceledException]::new('Windows Toolkit quit requested.')}}
 function Invoke-PcPktmon {
- param($Arguments,$TimeoutSeconds)
+ param($Arguments,$TimeoutSeconds,[switch]$AllowGlobalFilterClear)
  $script:Calls.Add(($Arguments -join '|'));$output='';$code=0
  if($Arguments[-1] -eq 'help'){
   $output=if($Arguments[0] -eq 'start'){'--capture --comp --type --pkt-size --file-name --file-size --log-mode'}elseif($Arguments[0] -eq 'filter'){'pktmon filter remove <name>'}else{'--out'}
@@ -29,7 +29,7 @@ function Invoke-PcPktmon {
  switch($Arguments[0]){
   'help'{$output='Native top-level help'}
   'status'{$output='Localized status: '+$script:StatusFile}
-  'filter'{if($Arguments[1] -eq 'list'){$output='Existing filter from another tool'}elseif($script:Mode -eq 'FailFilter'){$code=1;$output='Filter failed'}}
+  'filter'{if($Arguments[1] -eq 'remove' -and $Arguments.Count -eq 2 -and -not $AllowGlobalFilterClear){throw 'Missing explicit global-clear guard'};if($Arguments[1] -eq 'list'){$output='Existing filter from another tool'}elseif($script:Mode -eq 'FailFilter'){$code=1;$output='Filter failed'}}
   'start'{
    if($script:Mode -eq 'StartFailure'){$code=5;$output='Already running';$script:StatusFile='unrelated.etl'}
    else{$index=[array]::IndexOf($Arguments,'--file-name');$script:StatusFile=$Arguments[$index+1];[IO.File]::WriteAllText($script:StatusFile,'Synthetic ETL fixture')}
@@ -69,6 +69,12 @@ try{
  Assert ($bad -and $script:Calls.Count -eq $before) 'Filter changes require an explicit operator confirmation'
  $added=Add-PcPktmonFilter $f -Confirmed;Remove-PcPktmonFilter $added.Name -Confirmed
  Assert ($script:Calls[$script:Calls.Count-1] -eq ('filter|remove|'+$f.Name)) 'Filter removal names exactly one wrapper filter'
+ $before=$script:Calls.Count;$bad=$false;try{Clear-PcPktmonFilters -ExpectedFilters 'Existing filter from another tool'}catch{$bad=$true}
+ Assert ($bad -and $script:Calls.Count -eq $before) 'Global clearing without operator confirmation is blocked'
+ $bad=$false;$before=$script:Calls.Count;try{Clear-PcPktmonFilters -ExpectedFilters 'Changed scope' -Confirmed}catch{$bad=$true}
+ Assert ($bad -and @($script:Calls|Select-Object -Skip $before|Where-Object {$_ -eq 'filter|remove'}).Count -eq 0) 'Changed filter scope after preview prevents global clearing'
+ Clear-PcPktmonFilters -ExpectedFilters 'Existing filter from another tool' -Confirmed
+ Assert ($script:Calls[$script:Calls.Count-1] -eq 'filter|remove' -and -not $script:Locked) 'Explicit global clearing uses native supported scope and releases the lock'
  $script:Mode='FailFilter';$bad=$false;try{Add-PcPktmonFilter $f -Confirmed}catch{$bad=$true}
  Assert ($bad -and -not $script:Locked) 'Native filter failure propagates and releases the lock'
  $script:Mode='Success';$source=Join-Path $temp 'stopped capture.etl';[IO.File]::WriteAllText($source,'Synthetic ETL')
