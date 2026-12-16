@@ -56,6 +56,8 @@ Requires Windows PowerShell 5.0 or later; PowerShell 5.1 or 7 is recommended. Th
 
 Reference: [Microsoft pktmon commands](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/pktmon). Tests mock capture/filter/conversion operations; Windows CI checks native help/status/filter listing only, never packet collection or filter changes.
 
+**Network > Connectivity and adapters > RPC endpoint and connectivity diagnostics** resolves a selected host, tests TCP 135 on one explicitly displayed IP address, then queries its RPC endpoint mapper with built-in Windows RPC APIs. DNS failures, TCP failures/timeouts, enumeration errors (including access denied) and successful empty/partial results are separate. Enumeration is bounded to 256 entries / a 15-second loop budget with 3-second native call timeouts. Results show interface UUID/version, protocol, advertised endpoint and annotation; select an entry for its complete binding and an optional confirmed TCP handshake to that port on the originally selected IP. Named-pipe/local endpoints are displayed without automatic probes. Reachable ports do not establish RPC authentication or application operation success. No downloads, service changes or firewall changes are performed.
+
 ### 3. Power and device health
 
 - Battery and laptop detection, active power plan, sleep states, and sleep blockers.
@@ -172,6 +174,9 @@ Reference: [Microsoft pktmon commands](https://learn.microsoft.com/en-us/windows
 - Queries are generated, displayed, and copied to the clipboard; the toolkit never connects to a server, executes SQL, or requests SQL Server credentials.
 - Parameters substitute safely: identifiers are bracket-escaped, string literals are N-quoted and escaped, and numeric or enumerated values are validated before SQL is generated.
 - v0.28.0 adds blocking-chain diagnostics (including sleeping blockers), net tempdb usage, database and volume free space, long-running transaction context, and configurable backup-threshold checks.
+- **Connections & Sessions > Oldest active transaction inspector**: selects a database and result-row limit; includes idle sessions, internal/sessionless transactions, log allocation, wait context and the last submitted command.
+- **Connections & Sessions > Session input buffer inspector**: selects one numeric session ID; shows its last submitted command separately from the active statement. Session absence/metadata visibility is explained; IDs may be reused and command text can contain sensitive literals.
+- **Database Health > Transaction log reuse diagnostics**: correlates the reuse wait with log usage, VLF/log-backup evidence, oldest transactions and availability-replica queues, with investigation hints. Requires SQL Server 2016 SP2+ for `sys.dm_db_log_stats`; required DMV permissions are shown. It does not shrink logs, execute backups or change recovery models.
 - See [win/sql/README.md](sql/README.md) for how to add a snippet.
 
 ### 99. Toolkit cleanup

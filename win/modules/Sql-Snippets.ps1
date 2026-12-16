@@ -234,6 +234,157 @@ function Start-PcSqlSnippetsMenu {
 function Get-PcSqlSnippetRegistry {
     return @(
         [pscustomobject]@{
+            Id='oldest-active-transaction'
+            Title='Oldest active transaction inspector'
+            Category='connections'
+            Description='Oldest database transactions including idle sessions, allocated log bytes and last submitted command.'
+            Type='READ-ONLY'
+            Scope='Database and server'
+            Permissions='VIEW SERVER STATE (2022+: VIEW SERVER PERFORMANCE STATE) and database access'
+            Compatibility='SQL Server 2016-2025'
+            Cost='Light'
+            Docs=''
+            Parameters=@([pscustomobject]@{Name='Database';Default='YourDatabase';Kind='Identifier'},[pscustomobject]@{Name='TopCount';Default='20';Kind='Integer';Min='1';Max='200'})
+            Sql=@'
+-- Oldest transactions with work in the selected database, including idle sessions.
+-- Shared/distributed transactions can have several sessions. Internal transactions may have none.
+-- Requires VIEW SERVER STATE; SQL Server 2022+: VIEW SERVER PERFORMANCE STATE.
+USE {{Database}};
+GO
+SELECT TOP ({{TopCount}})
+       at.transaction_id AS TransactionId, at.name AS TransactionName,
+       at.transaction_begin_time AS BeginTime,
+       DATEDIFF_BIG(SECOND, at.transaction_begin_time, GETDATE()) AS AgeSeconds,
+       at.transaction_type AS TransactionType, at.transaction_state AS TransactionState,
+       DB_NAME(dt.database_id) AS DatabaseName,
+       dt.database_transaction_log_bytes_used AS LogBytesUsed,
+       dt.database_transaction_log_bytes_reserved AS LogBytesReserved,
+       st.session_id AS SessionId, s.login_name AS LoginName,
+       s.host_name AS HostName, s.program_name AS ProgramName,
+       s.status AS SessionStatus, s.open_transaction_count AS OpenTransactionCount,
+       r.status AS RequestStatus, r.command AS CurrentRequestCommand,
+       r.wait_type AS WaitType, r.blocking_session_id AS BlockingSessionId,
+       CASE WHEN st.session_id IS NOT NULL THEN ib.event_info END AS LastSubmittedCommand
+FROM sys.dm_tran_active_transactions AS at
+JOIN sys.dm_tran_database_transactions AS dt ON dt.transaction_id = at.transaction_id
+LEFT JOIN sys.dm_tran_session_transactions AS st ON st.transaction_id = at.transaction_id
+LEFT JOIN sys.dm_exec_sessions AS s ON s.session_id = st.session_id
+LEFT JOIN sys.dm_exec_requests AS r ON r.session_id = st.session_id
+OUTER APPLY sys.dm_exec_input_buffer(COALESCE(st.session_id, @@SPID), NULL) AS ib
+WHERE dt.database_id = DB_ID()
+ORDER BY at.transaction_begin_time, at.transaction_id, st.session_id, r.request_id;
+-- LastSubmittedCommand is the input buffer, not proof of currently executing SQL.
+-- TOP limits result rows (a shared transaction can occupy several rows).
+GO
+
+'@
+        },
+        [pscustomobject]@{
+            Id='session-input-buffer'
+            Title='Session input buffer inspector'
+            Category='connections'
+            Description='Last submitted command and separate current statement for one session; includes sleeping sessions.'
+            Type='READ-ONLY'
+            Scope='Server'
+            Permissions='VIEW SERVER STATE (2022+: VIEW SERVER PERFORMANCE STATE)'
+            Compatibility='SQL Server 2016-2025'
+            Cost='Light'
+            Docs=''
+            Parameters=@([pscustomobject]@{Name='SessionId';Default='51';Kind='Integer';Min='1';Max='32767'})
+            Sql=@'
+-- Last submitted command for one session, even when it has no active request.
+-- Input buffers may contain sensitive SQL/literals. This query does not execute the command.
+-- Requires VIEW SERVER STATE; SQL Server 2022+: VIEW SERVER PERFORMANCE STATE.
+DECLARE @SessionId smallint = {{SessionId}};
+IF NOT EXISTS (SELECT 1 FROM sys.dm_exec_sessions WHERE session_id = @SessionId)
+BEGIN
+    SELECT N'Session absent or not visible to this login; it may have disconnected.' AS Observation;
+    RETURN;
+END;
+SELECT s.session_id AS SessionId, s.login_name AS LoginName,
+       s.host_name AS HostName, s.program_name AS ProgramName,
+       s.status AS SessionStatus, s.open_transaction_count AS OpenTransactionCount,
+       s.last_request_start_time AS LastRequestStart, s.last_request_end_time AS LastRequestEnd,
+       r.request_id AS RequestId, r.status AS RequestStatus, r.command AS RequestCommand,
+       r.wait_type AS WaitType, r.blocking_session_id AS BlockingSessionId,
+       ib.event_type AS InputEventType, ib.event_info AS LastSubmittedCommand,
+       CASE WHEN r.sql_handle IS NOT NULL THEN
+         SUBSTRING(txt.text, (r.statement_start_offset / 2) + 1,
+           ((CASE WHEN r.statement_end_offset = -1 THEN DATALENGTH(txt.text)
+                   ELSE r.statement_end_offset END - r.statement_start_offset) / 2) + 1)
+       END AS CurrentStatement
+FROM sys.dm_exec_sessions AS s
+LEFT JOIN sys.dm_exec_requests AS r ON r.session_id = s.session_id
+OUTER APPLY sys.dm_exec_input_buffer(s.session_id, NULL) AS ib
+OUTER APPLY sys.dm_exec_sql_text(r.sql_handle) AS txt
+WHERE s.session_id = @SessionId;
+-- Session IDs can be reused; correlate login, host, application and observation time.
+GO
+
+'@
+        },
+        [pscustomobject]@{
+            Id='log-reuse-diagnostics'
+            Title='Transaction log reuse diagnostics'
+            Category='health'
+            Description='Reuse wait, usage, VLF/log backup evidence, oldest transactions and local availability-replica state.'
+            Type='READ-ONLY'
+            Scope='Database and server'
+            Permissions='VIEW SERVER STATE and VIEW DATABASE STATE (2022+: corresponding PERFORMANCE STATE permissions)'
+            Compatibility='SQL Server 2016 SP2-2025'
+            Cost='Light'
+            Docs=''
+            Parameters=@([pscustomobject]@{Name='Database';Default='YourDatabase';Kind='Identifier'})
+            Sql=@'
+-- A read-only point-in-time investigation; reuse waits can change between result sets.
+-- SQL Server 2016 SP2+ (sys.dm_db_log_stats). No shrink, backup or recovery-model change.
+-- Requires VIEW SERVER STATE (2022+: VIEW SERVER PERFORMANCE STATE), database access,
+-- and VIEW DATABASE STATE (2022+: VIEW DATABASE PERFORMANCE STATE) for log usage.
+USE {{Database}};
+GO
+SELECT SYSDATETIMEOFFSET() AS ObservedAt, d.name AS DatabaseName,
+       d.state_desc AS DatabaseState, d.recovery_model_desc AS RecoveryModel,
+       d.log_reuse_wait_desc AS LogReuseWait,
+       CASE d.log_reuse_wait_desc
+         WHEN 'NOTHING' THEN N'No reuse wait reported at this instant; inspect usage and growth separately.'
+         WHEN 'LOG_BACKUP' THEN N'Check successful regular log backups, backup failures and chain requirements.'
+         WHEN 'ACTIVE_TRANSACTION' THEN N'Inspect oldest transactions, including idle sessions with open transactions.'
+         WHEN 'AVAILABILITY_REPLICA' THEN N'Inspect replica health, synchronization, log send and redo queues.'
+         WHEN 'REPLICATION' THEN N'Inspect replication/CDC log reader health and undistributed work.'
+         WHEN 'ACTIVE_BACKUP_OR_RESTORE' THEN N'Inspect active backup or restore requests and their progress.'
+         WHEN 'CHECKPOINT' THEN N'Inspect checkpoint progress and storage latency; do not assume a manual checkpoint fixes the cause.'
+         ELSE N'Correlate the documented wait with current requests, storage and SQL Server error logs.'
+       END AS InvestigationHint
+FROM sys.databases AS d WHERE d.database_id = DB_ID();
+SELECT total_log_size_in_bytes AS TotalLogBytes, used_log_space_in_bytes AS UsedLogBytes,
+       used_log_space_in_percent AS UsedLogPercent,
+       log_space_in_bytes_since_last_backup AS BytesSinceLastLogBackup
+FROM sys.dm_db_log_space_usage;
+SELECT log_min_lsn, log_end_lsn, total_vlf_count, active_vlf_count,
+       total_log_size_mb, active_log_size_mb, log_truncation_holdup_reason,
+       log_backup_time, log_since_last_log_backup_mb
+FROM sys.dm_db_log_stats(DB_ID());
+-- Database-local transaction allocation; shared transactions can have multiple sessions.
+SELECT TOP (20) at.transaction_id, at.transaction_begin_time, st.session_id,
+       s.login_name, s.host_name, s.program_name, s.status AS SessionStatus,
+       dt.database_transaction_log_bytes_used, dt.database_transaction_log_bytes_reserved
+FROM sys.dm_tran_database_transactions AS dt
+JOIN sys.dm_tran_active_transactions AS at ON at.transaction_id = dt.transaction_id
+LEFT JOIN sys.dm_tran_session_transactions AS st ON st.transaction_id = dt.transaction_id
+LEFT JOIN sys.dm_exec_sessions AS s ON s.session_id = st.session_id
+WHERE dt.database_id = DB_ID()
+ORDER BY at.transaction_begin_time, at.transaction_id;
+-- Local replica evidence; no rows can mean non-AG, unavailable metadata or no visible replica.
+SELECT DB_NAME(database_id) AS DatabaseName, is_local, synchronization_state_desc,
+       synchronization_health_desc, log_send_queue_size, redo_queue_size,
+       last_sent_time, last_hardened_time, last_redone_time
+FROM sys.dm_hadr_database_replica_states WHERE database_id = DB_ID();
+-- DMV log_backup_time is engine evidence; msdb history may be pruned or unavailable.
+GO
+
+'@
+        },
+        [pscustomobject]@{
             Id='orphaned-users'
             Title='Detect orphaned database users'
             Category='users'

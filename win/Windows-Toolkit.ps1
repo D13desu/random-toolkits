@@ -1,4 +1,4 @@
-# Random Toolkits | Windows Toolkit 0.33.0
+# Random Toolkits | Windows Toolkit 0.34.0
 
 # Self-contained: local execution and irm ... | iex use the same source.
 [CmdletBinding()]
@@ -9,7 +9,7 @@ param(
     [ValidateRange(1,65535)][int]$Port = 443,
     [string]$DomainController
 )
-$script:PcToolkitVersion='0.33.0'
+$script:PcToolkitVersion='0.34.0'
 
 function Read-PcInput {
     param([string]$Prompt)
@@ -2728,9 +2728,136 @@ function Start-PcPktmon {
 }
 # END PKTMON
 
+# BEGIN RPC DIAGNOSTICS
+# Read-only endpoint mapper queries. No downloads, service changes or firewall changes.
+function Test-PcRpcTarget([string]$Target) {
+ if([string]::IsNullOrWhiteSpace($Target) -or $Target.Length -gt 253 -or $Target -match '[\s/\\]' -or $Target.StartsWith('-') -or [Uri]::CheckHostName($Target) -eq [UriHostNameType]::Unknown){throw 'Enter a hostname or IP address, without a URL, port or arguments.'}
+}
+function Initialize-PcRpcNative {
+ if('D0xd.RpcInspector' -as [type]){return}
+ Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+namespace D0xd {
+ public class RpcEndpoint { public string InterfaceId; public string Version; public string Protocol; public string Address; public string Endpoint; public string Annotation; public string Binding; }
+ public class RpcResult { public RpcEndpoint[] Endpoints; public int Status; public bool Complete; public string Limit; }
+ public static class RpcInspector {
+  [StructLayout(LayoutKind.Sequential)] struct IfId { public Guid Uuid; public ushort Major; public ushort Minor; }
+  [DllImport("rpcrt4.dll", CharSet=CharSet.Unicode)] static extern int RpcStringBindingComposeW(string obj, string proto, string address, string endpoint, string options, out IntPtr text);
+  [DllImport("rpcrt4.dll", CharSet=CharSet.Unicode)] static extern int RpcBindingFromStringBindingW(string text, out IntPtr binding);
+  [DllImport("rpcrt4.dll")] static extern int RpcBindingSetOption(IntPtr binding, uint option, UIntPtr value);
+  [DllImport("rpcrt4.dll")] static extern int RpcMgmtEpEltInqBegin(IntPtr binding, uint type, IntPtr iface, uint version, IntPtr obj, out IntPtr context);
+  [DllImport("rpcrt4.dll", CharSet=CharSet.Unicode)] static extern int RpcMgmtEpEltInqNextW(IntPtr context, out IfId iface, out IntPtr binding, out Guid obj, out IntPtr annotation);
+  [DllImport("rpcrt4.dll")] static extern int RpcMgmtEpEltInqDone(ref IntPtr context);
+  [DllImport("rpcrt4.dll", CharSet=CharSet.Unicode)] static extern int RpcBindingToStringBindingW(IntPtr binding, out IntPtr text);
+  [DllImport("rpcrt4.dll", CharSet=CharSet.Unicode)] static extern int RpcStringBindingParseW(string binding, out IntPtr obj, out IntPtr proto, out IntPtr address, out IntPtr endpoint, out IntPtr options);
+  [DllImport("rpcrt4.dll")] static extern int RpcBindingFree(ref IntPtr binding);
+  [DllImport("rpcrt4.dll", CharSet=CharSet.Unicode)] static extern int RpcStringFreeW(ref IntPtr text);
+  static string Text(IntPtr ptr) { return ptr==IntPtr.Zero ? "" : Marshal.PtrToStringUni(ptr); }
+  static void FreeText(ref IntPtr ptr) { if(ptr!=IntPtr.Zero) RpcStringFreeW(ref ptr); }
+  public static RpcResult Query(string address) {
+   IntPtr text=IntPtr.Zero, binding=IntPtr.Zero, context=IntPtr.Zero;
+   var rows=new List<RpcEndpoint>(); var result=new RpcResult(); int status=0;
+   try {
+    status=RpcStringBindingComposeW(null,"ncacn_ip_tcp",address,"135",null,out text);
+    if(status==0) status=RpcBindingFromStringBindingW(Text(text),out binding);
+    // RPC_C_OPT_CALL_TIMEOUT: milliseconds per RPC call. Also bound total enumeration time/rows.
+    if(status==0) status=RpcBindingSetOption(binding,12,new UIntPtr(3000));
+    if(status==0) status=RpcMgmtEpEltInqBegin(binding,0,IntPtr.Zero,1,IntPtr.Zero,out context);
+    if(status!=0) { result.Status=status; return result; }
+    var timer=Stopwatch.StartNew();
+    while(rows.Count<256 && timer.ElapsedMilliseconds<15000) {
+     IfId iface; Guid obj; IntPtr entry=IntPtr.Zero, annotation=IntPtr.Zero, raw=IntPtr.Zero;
+     IntPtr o=IntPtr.Zero,p=IntPtr.Zero,a=IntPtr.Zero,e=IntPtr.Zero,opt=IntPtr.Zero;
+     try {
+      status=RpcMgmtEpEltInqNextW(context,out iface,out entry,out obj,out annotation);
+      if(status!=0) break;
+      status=RpcBindingToStringBindingW(entry,out raw); if(status!=0) break;
+      status=RpcStringBindingParseW(Text(raw),out o,out p,out a,out e,out opt); if(status!=0) break;
+      rows.Add(new RpcEndpoint { InterfaceId=iface.Uuid.ToString(), Version=iface.Major+"."+iface.Minor,
+       Protocol=Text(p),Address=Text(a),Endpoint=Text(e),Annotation=Text(annotation),Binding=Text(raw) });
+     } finally {
+      FreeText(ref annotation); FreeText(ref raw); FreeText(ref o); FreeText(ref p); FreeText(ref a); FreeText(ref e); FreeText(ref opt);
+      if(entry!=IntPtr.Zero) RpcBindingFree(ref entry);
+     }
+    }
+    result.Status=status;
+    result.Complete=status==1772; // RPC_X_NO_MORE_ENTRIES
+    result.Limit=result.Complete ? "" : (rows.Count>=256 ? "256 endpoint limit" : (timer.ElapsedMilliseconds>=15000 ? "15 second enumeration budget" : "RPC error"));
+    return result;
+   } finally {
+    result.Endpoints=rows.ToArray();
+    if(context!=IntPtr.Zero) RpcMgmtEpEltInqDone(ref context);
+    if(binding!=IntPtr.Zero) RpcBindingFree(ref binding);
+    FreeText(ref text);
+   }
+  }
+ }
+}
+'@
+}
+function Resolve-PcRpcTarget([string]$Target) {
+ Test-PcRpcTarget $Target
+ $ip=$null;if([Net.IPAddress]::TryParse($Target,[ref]$ip)){return ,@($ip.IPAddressToString)}
+ $pending=[Net.Dns]::BeginGetHostAddresses($Target,$null,$null)
+ try{if(-not $pending.AsyncWaitHandle.WaitOne(3000)){throw 'DNS resolution timed out after 3 seconds.'};$addresses=@([Net.Dns]::EndGetHostAddresses($pending)|ForEach-Object {$_.IPAddressToString});if(-not $addresses.Count){throw 'DNS returned no addresses.'};return ,$addresses}finally{$pending.AsyncWaitHandle.Close()}
+}
+function Test-PcRpcTcp([string]$Address,[ValidateRange(1,65535)][int]$Port) {
+ $ip=$null;if(-not [Net.IPAddress]::TryParse($Address,[ref]$ip)){throw 'TCP probe requires a resolved IP address.'}
+ $client=[Net.Sockets.TcpClient]::new($ip.AddressFamily);$pending=$null
+ try{$pending=$client.BeginConnect($ip,$Port,$null,$null);if(-not $pending.AsyncWaitHandle.WaitOne(2000)){return [pscustomobject]@{Address=$Address;Port=$Port;Status='Timeout';Detail='No TCP handshake within 2 seconds.'}};$client.EndConnect($pending);[pscustomobject]@{Address=$Address;Port=$Port;Status='Reachable';Detail='TCP handshake only; RPC bind, authentication and service operations are not tested.'}}
+ catch{[pscustomobject]@{Address=$Address;Port=$Port;Status='Failed';Detail=$_.Exception.GetBaseException().Message}}
+ finally{if($pending){$pending.AsyncWaitHandle.Close()};$client.Dispose()}
+}
+function Get-PcRpcEndpoints([string]$Address) {Initialize-PcRpcNative;[D0xd.RpcInspector]::Query($Address)}
+function Get-PcRpcDiagnosis([string]$Target) {
+ Test-PcRpcTarget $Target
+ try{$addresses=Resolve-PcRpcTarget $Target}catch{return [pscustomobject]@{Target=$Target;Status='DNS failed';Detail=$_.Exception.Message;Addresses=@();Address='';Mapper=$null;Enumeration=$null}}
+ # Probe one explicit address; do not imply all DNS addresses have been tested.
+ $address=[string]$addresses[0];$mapper=Test-PcRpcTcp $address 135;$enumeration=$null;$status='Mapper TCP '+$mapper.Status;$detail=$mapper.Detail
+ if($mapper.Status -eq 'Reachable'){
+  try{$enumeration=Get-PcRpcEndpoints $address;$status=if($enumeration.Complete){'Enumeration complete'}else{'Enumeration incomplete'};$detail='RPC status '+$enumeration.Status+' | '+$enumeration.Limit
+   if($enumeration.Status -eq 5){$detail+=' | Access denied to endpoint enumeration; TCP connectivity alone does not grant RPC permissions.'}
+  }catch{$status='Enumeration unavailable';$detail=$_.Exception.GetBaseException().Message}
+ }
+ [pscustomobject]@{Target=$Target;Status=$status;Detail=$detail;Addresses=@($addresses);Address=$address;Mapper=$mapper;Enumeration=$enumeration}
+}
+function Get-PcRpcEndpointPort($Endpoint) {
+ $port=0
+ if($Endpoint.Protocol -ne 'ncacn_ip_tcp' -or [string]$Endpoint.Endpoint -notmatch '^\d{1,5}$' -or -not [int]::TryParse([string]$Endpoint.Endpoint,[ref]$port) -or $port -lt 1 -or $port -gt 65535){return $null}
+ $port
+}
+function Start-PcRpcDiagnostics {
+ $target=Read-PcInput 'RPC server hostname or IP [localhost]';if(-not $target){$target='localhost'}
+ $report=Get-PcRpcDiagnosis $target;$state=@{}
+ while($true){
+  $rows=@();if($report.Enumeration){$number=0;$rows=@(foreach($endpoint in $report.Enumeration.Endpoints){$number++;[pscustomobject]@{Id=[string]$number;Label=($endpoint.Protocol+' | '+$endpoint.Endpoint+' | '+$endpoint.InterfaceId);Detail=($endpoint.Annotation -replace '[\x00-\x1f\x7f]',' ');Record=$endpoint}})}
+  $choice=Show-PcMenu -Title 'RPC endpoint and connectivity diagnostics' -Items $rows -State $state -Filterable -Commands @{R='Refresh';D='Diagnosis'} -HeaderLines @(
+   ($report.Status+' | '+$report.Detail),('Requested: '+$target+' | Tested address: '+$report.Address),
+   ('DNS addresses: '+($report.Addresses -join ', ')),
+   'Select an endpoint to inspect and optionally probe its TCP port. R: refresh | D: diagnosis.',
+   '256 endpoint / 15s enumeration budget; each RPC call up to 3s. Local/named-pipe endpoints are displayed only.',
+   'Port 135 reachability does not prove service reachability; enumeration does not test an application RPC operation.')
+  if($choice.Action -eq 'Back'){return}
+  if($choice.Action -eq 'Command'){if($choice.Command -eq 'R'){$report=Get-PcRpcDiagnosis $target}else{$report|ConvertTo-Json -Depth 8|Out-Host;Wait-PcMenuReturn};continue}
+  if($choice.Action -eq 'Select'){
+   $endpoint=$choice.Item.Record;$endpoint|ConvertTo-Json -Depth 4|Out-Host;$port=Get-PcRpcEndpointPort $endpoint
+   if($null -ne $port -and (Read-Host ('TCP probe '+$report.Address+':'+$port+'? [y/N]')) -match '^(?i:y|yes)$'){
+    # Ignore any address advertised in the binding: probe only the originally resolved target.
+    Test-PcRpcTcp $report.Address $port|Format-List|Out-Host
+   }
+   Wait-PcMenuReturn
+  }
+ }
+}
+# END RPC DIAGNOSTICS
+
 function Get-NetworkChecks {
     # Add entries here. Requirements are evaluated before displaying AND running a check.
     @(
+        [pscustomobject]@{Key='rpc';Id='rpc';Name='RPC endpoint and connectivity diagnostics';MinPS='5.0';Commands=@();Admin=$false;Action={param($t,$p) Start-PcRpcDiagnostics}}
         [pscustomobject]@{Key='pktmon';Id='pktmon';Name='Packet Monitor (pktmon capture and exports)';MinPS='5.0';Commands=@();Admin=$true;Action={param($t,$p) Start-PcPktmon}}
         [pscustomobject]@{Key='connections';Id='connections';Name='Network connections (TCP/UDP, PID and process)';MinPS='5.0';Commands=@('Get-NetTCPConnection','Get-CimInstance');Admin=$false;Action={param($t,$p) Start-PcNetworkConnections}}
         [pscustomobject]@{Key='smb-connections';Id='smb-connections';Name='SMB diagnostics (connections, mappings, files and ACLs)';MinPS='5.0';Commands=@();Admin=$false;Action={param($t,$p) Start-PcSmbMenu}}
@@ -2796,7 +2923,7 @@ function Invoke-NetworkCheck {
 function Get-NetworkCategories {
     @(
         [pscustomobject]@{Key='1'; Id='overview'; Name='Overview and quick diagnosis'; Checks=@('overview','quick'); AdChecks=@(); Repairs=@()}
-        [pscustomobject]@{Key='2'; Id='connectivity'; Name='Connectivity and adapters'; Checks=@('connectivity','tcp','overview','discovery','connections','smb-connections','pktmon'); AdChecks=@(); Repairs=@('renew-dhcp')}
+        [pscustomobject]@{Key='2'; Id='connectivity'; Name='Connectivity and adapters'; Checks=@('connectivity','tcp','overview','discovery','connections','smb-connections','pktmon','rpc'); AdChecks=@(); Repairs=@('renew-dhcp')}
         [pscustomobject]@{Key='3'; Id='dns'; Name='DNS'; Checks=@('dns'); AdChecks=@(); Repairs=@('flush-dns')}
         [pscustomobject]@{Key='4'; Id='ad'; Name='Active Directory and time'; Checks=@(); AdChecks=@('ad-context','ad-discovery','ad-dns','ad-secure','ad-time','ad-shares','ad-identity','ad-ports','ad-rootdse','ad-fsmo','ad-replication','ad-dcdiag','ad-events','ad-site-subnet','ad-user','ad-computer','ad-spn','ad-spn-duplicates','ad-dns-quality'); Repairs=@('repair-trust','resync-time')}
         [pscustomobject]@{Key='5'; Id='routing'; Name='Routing and proxy'; Checks=@('routes','proxy'); AdChecks=@(); Repairs=@()}
@@ -4743,6 +4870,157 @@ function Start-PcSqlSnippetsMenu {
 # BEGIN SQL SNIPPET DATA
 function Get-PcSqlSnippetRegistry {
     return @(
+        [pscustomobject]@{
+            Id='oldest-active-transaction'
+            Title='Oldest active transaction inspector'
+            Category='connections'
+            Description='Oldest database transactions including idle sessions, allocated log bytes and last submitted command.'
+            Type='READ-ONLY'
+            Scope='Database and server'
+            Permissions='VIEW SERVER STATE (2022+: VIEW SERVER PERFORMANCE STATE) and database access'
+            Compatibility='SQL Server 2016-2025'
+            Cost='Light'
+            Docs=''
+            Parameters=@([pscustomobject]@{Name='Database';Default='YourDatabase';Kind='Identifier'},[pscustomobject]@{Name='TopCount';Default='20';Kind='Integer';Min='1';Max='200'})
+            Sql=@'
+-- Oldest transactions with work in the selected database, including idle sessions.
+-- Shared/distributed transactions can have several sessions. Internal transactions may have none.
+-- Requires VIEW SERVER STATE; SQL Server 2022+: VIEW SERVER PERFORMANCE STATE.
+USE {{Database}};
+GO
+SELECT TOP ({{TopCount}})
+       at.transaction_id AS TransactionId, at.name AS TransactionName,
+       at.transaction_begin_time AS BeginTime,
+       DATEDIFF_BIG(SECOND, at.transaction_begin_time, GETDATE()) AS AgeSeconds,
+       at.transaction_type AS TransactionType, at.transaction_state AS TransactionState,
+       DB_NAME(dt.database_id) AS DatabaseName,
+       dt.database_transaction_log_bytes_used AS LogBytesUsed,
+       dt.database_transaction_log_bytes_reserved AS LogBytesReserved,
+       st.session_id AS SessionId, s.login_name AS LoginName,
+       s.host_name AS HostName, s.program_name AS ProgramName,
+       s.status AS SessionStatus, s.open_transaction_count AS OpenTransactionCount,
+       r.status AS RequestStatus, r.command AS CurrentRequestCommand,
+       r.wait_type AS WaitType, r.blocking_session_id AS BlockingSessionId,
+       CASE WHEN st.session_id IS NOT NULL THEN ib.event_info END AS LastSubmittedCommand
+FROM sys.dm_tran_active_transactions AS at
+JOIN sys.dm_tran_database_transactions AS dt ON dt.transaction_id = at.transaction_id
+LEFT JOIN sys.dm_tran_session_transactions AS st ON st.transaction_id = at.transaction_id
+LEFT JOIN sys.dm_exec_sessions AS s ON s.session_id = st.session_id
+LEFT JOIN sys.dm_exec_requests AS r ON r.session_id = st.session_id
+OUTER APPLY sys.dm_exec_input_buffer(COALESCE(st.session_id, @@SPID), NULL) AS ib
+WHERE dt.database_id = DB_ID()
+ORDER BY at.transaction_begin_time, at.transaction_id, st.session_id, r.request_id;
+-- LastSubmittedCommand is the input buffer, not proof of currently executing SQL.
+-- TOP limits result rows (a shared transaction can occupy several rows).
+GO
+
+'@
+        },
+        [pscustomobject]@{
+            Id='session-input-buffer'
+            Title='Session input buffer inspector'
+            Category='connections'
+            Description='Last submitted command and separate current statement for one session; includes sleeping sessions.'
+            Type='READ-ONLY'
+            Scope='Server'
+            Permissions='VIEW SERVER STATE (2022+: VIEW SERVER PERFORMANCE STATE)'
+            Compatibility='SQL Server 2016-2025'
+            Cost='Light'
+            Docs=''
+            Parameters=@([pscustomobject]@{Name='SessionId';Default='51';Kind='Integer';Min='1';Max='32767'})
+            Sql=@'
+-- Last submitted command for one session, even when it has no active request.
+-- Input buffers may contain sensitive SQL/literals. This query does not execute the command.
+-- Requires VIEW SERVER STATE; SQL Server 2022+: VIEW SERVER PERFORMANCE STATE.
+DECLARE @SessionId smallint = {{SessionId}};
+IF NOT EXISTS (SELECT 1 FROM sys.dm_exec_sessions WHERE session_id = @SessionId)
+BEGIN
+    SELECT N'Session absent or not visible to this login; it may have disconnected.' AS Observation;
+    RETURN;
+END;
+SELECT s.session_id AS SessionId, s.login_name AS LoginName,
+       s.host_name AS HostName, s.program_name AS ProgramName,
+       s.status AS SessionStatus, s.open_transaction_count AS OpenTransactionCount,
+       s.last_request_start_time AS LastRequestStart, s.last_request_end_time AS LastRequestEnd,
+       r.request_id AS RequestId, r.status AS RequestStatus, r.command AS RequestCommand,
+       r.wait_type AS WaitType, r.blocking_session_id AS BlockingSessionId,
+       ib.event_type AS InputEventType, ib.event_info AS LastSubmittedCommand,
+       CASE WHEN r.sql_handle IS NOT NULL THEN
+         SUBSTRING(txt.text, (r.statement_start_offset / 2) + 1,
+           ((CASE WHEN r.statement_end_offset = -1 THEN DATALENGTH(txt.text)
+                   ELSE r.statement_end_offset END - r.statement_start_offset) / 2) + 1)
+       END AS CurrentStatement
+FROM sys.dm_exec_sessions AS s
+LEFT JOIN sys.dm_exec_requests AS r ON r.session_id = s.session_id
+OUTER APPLY sys.dm_exec_input_buffer(s.session_id, NULL) AS ib
+OUTER APPLY sys.dm_exec_sql_text(r.sql_handle) AS txt
+WHERE s.session_id = @SessionId;
+-- Session IDs can be reused; correlate login, host, application and observation time.
+GO
+
+'@
+        },
+        [pscustomobject]@{
+            Id='log-reuse-diagnostics'
+            Title='Transaction log reuse diagnostics'
+            Category='health'
+            Description='Reuse wait, usage, VLF/log backup evidence, oldest transactions and local availability-replica state.'
+            Type='READ-ONLY'
+            Scope='Database and server'
+            Permissions='VIEW SERVER STATE and VIEW DATABASE STATE (2022+: corresponding PERFORMANCE STATE permissions)'
+            Compatibility='SQL Server 2016 SP2-2025'
+            Cost='Light'
+            Docs=''
+            Parameters=@([pscustomobject]@{Name='Database';Default='YourDatabase';Kind='Identifier'})
+            Sql=@'
+-- A read-only point-in-time investigation; reuse waits can change between result sets.
+-- SQL Server 2016 SP2+ (sys.dm_db_log_stats). No shrink, backup or recovery-model change.
+-- Requires VIEW SERVER STATE (2022+: VIEW SERVER PERFORMANCE STATE), database access,
+-- and VIEW DATABASE STATE (2022+: VIEW DATABASE PERFORMANCE STATE) for log usage.
+USE {{Database}};
+GO
+SELECT SYSDATETIMEOFFSET() AS ObservedAt, d.name AS DatabaseName,
+       d.state_desc AS DatabaseState, d.recovery_model_desc AS RecoveryModel,
+       d.log_reuse_wait_desc AS LogReuseWait,
+       CASE d.log_reuse_wait_desc
+         WHEN 'NOTHING' THEN N'No reuse wait reported at this instant; inspect usage and growth separately.'
+         WHEN 'LOG_BACKUP' THEN N'Check successful regular log backups, backup failures and chain requirements.'
+         WHEN 'ACTIVE_TRANSACTION' THEN N'Inspect oldest transactions, including idle sessions with open transactions.'
+         WHEN 'AVAILABILITY_REPLICA' THEN N'Inspect replica health, synchronization, log send and redo queues.'
+         WHEN 'REPLICATION' THEN N'Inspect replication/CDC log reader health and undistributed work.'
+         WHEN 'ACTIVE_BACKUP_OR_RESTORE' THEN N'Inspect active backup or restore requests and their progress.'
+         WHEN 'CHECKPOINT' THEN N'Inspect checkpoint progress and storage latency; do not assume a manual checkpoint fixes the cause.'
+         ELSE N'Correlate the documented wait with current requests, storage and SQL Server error logs.'
+       END AS InvestigationHint
+FROM sys.databases AS d WHERE d.database_id = DB_ID();
+SELECT total_log_size_in_bytes AS TotalLogBytes, used_log_space_in_bytes AS UsedLogBytes,
+       used_log_space_in_percent AS UsedLogPercent,
+       log_space_in_bytes_since_last_backup AS BytesSinceLastLogBackup
+FROM sys.dm_db_log_space_usage;
+SELECT log_min_lsn, log_end_lsn, total_vlf_count, active_vlf_count,
+       total_log_size_mb, active_log_size_mb, log_truncation_holdup_reason,
+       log_backup_time, log_since_last_log_backup_mb
+FROM sys.dm_db_log_stats(DB_ID());
+-- Database-local transaction allocation; shared transactions can have multiple sessions.
+SELECT TOP (20) at.transaction_id, at.transaction_begin_time, st.session_id,
+       s.login_name, s.host_name, s.program_name, s.status AS SessionStatus,
+       dt.database_transaction_log_bytes_used, dt.database_transaction_log_bytes_reserved
+FROM sys.dm_tran_database_transactions AS dt
+JOIN sys.dm_tran_active_transactions AS at ON at.transaction_id = dt.transaction_id
+LEFT JOIN sys.dm_tran_session_transactions AS st ON st.transaction_id = dt.transaction_id
+LEFT JOIN sys.dm_exec_sessions AS s ON s.session_id = st.session_id
+WHERE dt.database_id = DB_ID()
+ORDER BY at.transaction_begin_time, at.transaction_id;
+-- Local replica evidence; no rows can mean non-AG, unavailable metadata or no visible replica.
+SELECT DB_NAME(database_id) AS DatabaseName, is_local, synchronization_state_desc,
+       synchronization_health_desc, log_send_queue_size, redo_queue_size,
+       last_sent_time, last_hardened_time, last_redone_time
+FROM sys.dm_hadr_database_replica_states WHERE database_id = DB_ID();
+-- DMV log_backup_time is engine evidence; msdb history may be pruned or unavailable.
+GO
+
+'@
+        },
         [pscustomobject]@{
             Id='orphaned-users'
             Title='Detect orphaned database users'

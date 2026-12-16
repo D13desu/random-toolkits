@@ -5,6 +5,8 @@ health       Combined health summary with measured thresholds
 system       System and user summary
 resources    CPU, memory, and resource-heavy processes
 storage      Friendly filesystem, capacity, and inode summary
+deleted-open Deleted but open files on the root filesystem (bounded /proc scan)
+storage-discrepancy Root filesystem df/du and deleted-open evidence (bounded scan)
 network      Friendly connection and listening-service summary
 services     Friendly failed-service and recent-log summary
 security     Firewall, SSH, and mandatory-access-control status
@@ -40,6 +42,8 @@ lin_run_check() {
         system) lin_check_system ;;
         resources) lin_check_resources ;;
         storage) lin_check_storage ;;
+        deleted-open) lin_check_deleted_open ;;
+        storage-discrepancy) lin_check_storage_discrepancy ;;
         network) lin_check_network ;;
         services) lin_check_services ;;
         security) lin_check_security ;;
@@ -79,7 +83,7 @@ lin_main_menu() {
         lin_menu_item '1' 'Health summary'
         lin_menu_item '2' 'System and user summary'
         lin_menu_item '3' 'CPU, memory, and heavy processes'
-        lin_menu_item '4' 'Storage summary'
+        lin_menu_item '4' 'Storage summary and diagnostics'
         lin_menu_item '5' 'Network summary'
         lin_menu_item '6' 'Services and logs summary'
         lin_menu_item '7' 'Firewall and SSH inspection'
@@ -96,7 +100,7 @@ lin_main_menu() {
             1) lin_show_check health ;;
             2) lin_show_check system ;;
             3) lin_show_check resources ;;
-            4) lin_show_check storage ;;
+            4) lin_storage_menu ;;
             5) lin_show_check network ;;
             6) lin_show_check services ;;
             7) lin_show_check security ;;

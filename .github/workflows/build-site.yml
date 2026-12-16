@@ -80,6 +80,13 @@ jobs:
           ./tests/Test-DFIR.ps1
           ./tests/Test-DFIRActivity.ps1
 
+      - name: Test RPC diagnostics
+        shell: pwsh
+        run: ./tests/Test-RpcDiagnostics.ps1
+
+      - name: Test Linux storage diagnostics
+        run: python3 tests/Test-StorageDiagnostics.py
+
       - name: Test NPS audit policy (mocked)
         shell: pwsh
         run: ./tests/Test-NpsAudit.ps1
