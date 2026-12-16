@@ -44,6 +44,8 @@ RPC diagnostics are maintained in `win/modules/Rpc-Diagnostics.ps1`, embedded by
 
 Linux storage diagnostics use `lin/helpers/StorageInspector.py` (standard-library Python), embedded as a Bash heredoc function by `tests/Sync-LinuxToolkit.ps1`, with `lin/modules/StorageDiagnostics.sh` providing menus. `Test-StorageDiagnostics.py` exercises unlinked file allocation/deduplication, permissions, caps, device filtering, scan failures and source/endpoint parity. Keep the helper's heredoc terminator `D0XD_STORAGE_PY` out of its standalone content.
 
+AD Replication Health is maintained in `win/modules/Ad-ReplicationHealth.ps1`, embedded by `tests/Sync-AdReplicationHealth.ps1` and exposed as `ad-replication-health` under the AD category. It reuses the existing RPC native helper, shared menus and `Export-PcSearchResults`. Owned background jobs bound structured/native/remoting work, and selected-source workers verify FQDN/DC role before `Test-NetConnection`. `Test-AdReplicationHealth.ps1` mocks AD/RPC/native evidence; `Test-AdReplicationHealthWorkers.ps1` exercises real job timeout/error cleanup and existing export semantics without AD traffic. Operational scope, DNS safety adjustment and official references are documented in `win/AD-REPLICATION-HEALTH.md`.
+
 ## Repository map
 
 ```text

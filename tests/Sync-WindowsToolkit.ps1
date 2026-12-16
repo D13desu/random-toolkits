@@ -38,6 +38,7 @@ $syncScripts=@(
     'Sync-Pktmon.ps1'
     'Sync-RpcDiagnostics.ps1'
     'Sync-NpsAudit.ps1'
+    'Sync-AdReplicationHealth.ps1'
     'Sync-DiskMft.ps1'
     'Sync-NetworkDiscovery.ps1'
     'Sync-NetworkConnections.ps1'

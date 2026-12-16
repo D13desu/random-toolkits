@@ -80,6 +80,12 @@ jobs:
           ./tests/Test-DFIR.ps1
           ./tests/Test-DFIRActivity.ps1
 
+      - name: Test AD replication health diagnostics
+        shell: pwsh
+        run: |
+          ./tests/Test-AdReplicationHealth.ps1
+          ./tests/Test-AdReplicationHealthWorkers.ps1
+
       - name: Test RPC diagnostics
         shell: pwsh
         run: ./tests/Test-RpcDiagnostics.ps1

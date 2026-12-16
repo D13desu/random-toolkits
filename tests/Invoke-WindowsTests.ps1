@@ -13,6 +13,8 @@ $PSNativeCommandUseErrorActionPreference = $false
 $safeTests = @(
     'Test-AdminTools.ps1'
     'Test-AdToolkit.ps1'
+    'Test-AdReplicationHealth.ps1'
+    'Test-AdReplicationHealthWorkers.ps1'
     'Test-CertificateTls.ps1'
     'Test-DiscoveryOui.ps1'
     'Test-DriverUpdates.ps1'
