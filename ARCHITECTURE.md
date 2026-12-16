@@ -38,6 +38,8 @@ Printer diagnosis is maintained in `win/modules/Printer-Diagnostics.ps1`, embedd
 
 Packet Monitor is maintained in `win/modules/Pktmon.ps1`, embedded by `tests/Sync-Pktmon.ps1`, and registered under network connectivity. `Test-Pktmon.ps1` mocks machine-wide changes; `Test-PktmonNative.ps1` only queries native help/status/filters.
 
+NPS audit controls are maintained in `win/modules/Nps-Audit.ps1`, embedded by `tests/Sync-NpsAudit.ps1`, and registered under Windows Security. `Test-NpsAudit.ps1` mocks policy changes and event queries; `Test-NpsAuditNative.ps1` only queries the NPS subcategory on Windows.
+
 ## Repository map
 
 ```text
