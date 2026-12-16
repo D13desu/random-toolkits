@@ -2,12 +2,14 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot '../win/modules/Nps-Audit.ps1')
 function Assert($Value,$Message){if(-not $Value){throw $Message};Write-Output "PASS: $Message"}
 function New-AuditCsv([int]$Value,[string]$Guid=(Get-PcNpsAuditGuid)){
- 'Equipo,Destino,Subcategoría,GUID,Inclusión,Exclusión,Valor'+"`n"+'TEST,System,"Servidor, NPS",'+$Guid+',"Éxito y error",,'+$Value
+ 'Equipo,Destino,Subcategoría,GUID,Inclusión,Exclusión'+"`n"+'TEST,System,"Servidor, NPS",'+$Guid+',"Éxito y error",'
 }
-foreach($mask in 0..3){$r=ConvertFrom-PcNpsAuditReport (New-AuditCsv $mask);Assert ($r.Value -eq $mask -and $r.Success -eq [bool]($mask -band 1) -and $r.Failure -eq [bool]($mask -band 2)) ('Numeric mask '+$mask+' parsed without English labels')}
-foreach($bad in @('Not CSV',(New-AuditCsv 8),(New-AuditCsv 4),(New-AuditCsv 3 '{00000000-0000-0000-0000-000000000000}'),((New-AuditCsv 3)+"`n"+('TEST,System,NPS,'+(Get-PcNpsAuditGuid)+',Success,,1')))){
- $blocked=$false;try{$null=ConvertFrom-PcNpsAuditReport $bad}catch{$blocked=$true};Assert $blocked 'Unknown, malformed or ambiguous audit report is rejected'
+foreach($mask in 0..3){$r=ConvertFrom-PcNpsAuditReport (New-AuditCsv $mask) $mask;Assert ($r.Value -eq $mask -and $r.Success -eq [bool]($mask -band 1) -and $r.Failure -eq [bool]($mask -band 2)) ('Numeric mask '+$mask+' parsed without English labels')}
+foreach($bad in @('Not CSV',(New-AuditCsv 3 '{00000000-0000-0000-0000-000000000000}'),((New-AuditCsv 3)+"`n"+('TEST,System,NPS,'+(Get-PcNpsAuditGuid)+',Success,')))){
+ $blocked=$false;try{$null=ConvertFrom-PcNpsAuditReport $bad 3}catch{$blocked=$true};Assert $blocked 'Unknown, malformed or ambiguous audit report is rejected'
 }
+foreach($badFlag in @(-1,4,8)){$blocked=$false;try{$null=ConvertFrom-PcNpsAuditReport (New-AuditCsv 3) $badFlag}catch{$blocked=$true};Assert $blocked 'Unknown or absent normalized native flags are rejected'}
+function Get-PcNpsAuditFlags {$script:Current}
 $temp=Join-Path ([IO.Path]::GetTempPath()) ('nps-audit-'+[guid]::NewGuid().ToString('N'));$null=New-Item -ItemType Directory -Path $temp
 $script:NativeCalls=New-Object 'Collections.Generic.List[string]';$script:Current=1;$script:Mode='Normal';$script:Admin=$true;$script:Machine='TEST';$script:MachineGuid='11111111-2222-3333-4444-555555555555';$script:Locked=$false
 function Get-NetworkAvailability {param($Entry);[pscustomobject]@{Available=$script:Admin;Reason='Administrator required'}}

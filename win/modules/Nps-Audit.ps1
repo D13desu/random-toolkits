@@ -19,25 +19,57 @@ function Invoke-PcNpsAuditPol {
   [pscustomobject]@{ExitCode=$process.ExitCode;Arguments=$arguments;Output=($stdout.GetAwaiter().GetResult()+$stderr.GetAwaiter().GetResult()).Trim()}
  }finally{if($started -and -not $process.HasExited){try{$process.Kill()}catch{}};$process.Dispose()}
 }
-function ConvertFrom-PcNpsAuditReport([string]$Text) {
- # /r uses CSV with a GUID and numeric Setting Value. Never parse translated Success/Failure labels.
+function Get-PcNpsAuditFlags {
+ if(-not ('D0xd.NpsAuditNative' -as [type])){
+  Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+namespace D0xd {
+ public static class NpsAuditNative {
+  [StructLayout(LayoutKind.Sequential)] struct Policy { public Guid Subcategory; public uint Flags; public Guid Category; }
+  [DllImport("advapi32.dll", SetLastError=true)] [return:MarshalAs(UnmanagedType.U1)]
+  static extern bool AuditQuerySystemPolicy(ref Guid subcategory, uint count, out IntPtr policy);
+  [DllImport("advapi32.dll")] static extern void AuditFree(IntPtr buffer);
+  public static int Query(Guid subcategory) {
+   IntPtr buffer;
+   if(!AuditQuerySystemPolicy(ref subcategory, 1, out buffer)) throw new Win32Exception(Marshal.GetLastWin32Error());
+   try {
+    Policy value=(Policy)Marshal.PtrToStructure(buffer, typeof(Policy));
+    if(value.Subcategory!=subcategory) throw new InvalidOperationException("Unexpected audit subcategory returned.");
+    // POLICY_AUDIT_EVENT_NONE is 4; 0 also has no enabled flags. Reject undefined combinations.
+    if(value.Flags>4) throw new InvalidOperationException("Unexpected native audit flags.");
+    return value.Flags==4 ? 0 : (int)value.Flags;
+   } finally { AuditFree(buffer); }
+  }
+ }
+}
+'@
+ }
+ [D0xd.NpsAuditNative]::Query([guid](Get-PcNpsAuditGuid))
+}
+function ConvertFrom-PcNpsAuditReport([string]$Text,[int]$Flags=-1) {
+ if($Flags -notin @(0,1,2,3)){throw 'Exact native NPS audit flags are required.'}
+ # /get /r has six CSV columns with translated labels, not numeric flags.
+ # Use its fixed GUID for identity/name and AuditQuerySystemPolicy for exact flags.
  $clean=$Text.Replace([string][char]0,'').Trim([char[]]@([char]0xFEFF,[char]0xFFFD,[char]32,[char]13,[char]10))
  $rows=@($clean|ConvertFrom-Csv -ErrorAction Stop);$matching=New-Object 'Collections.Generic.List[object]';$wanted=[guid](Get-PcNpsAuditGuid)
  foreach($row in $rows){
   $values=@($row.PSObject.Properties|ForEach-Object {[string]$_.Value});$hasGuid=$false
   foreach($cell in $values){$id=[guid]::Empty;if([guid]::TryParse($cell.Trim(),[ref]$id) -and $id -eq $wanted){$hasGuid=$true;break}}
   if(-not $hasGuid){continue}
-  if($values.Count -lt 7 -or $values[-1].Trim() -notmatch '^[0-3]$'){throw 'Unexpected auditpol numeric report format; no audit setting will be guessed.'}
-  $number=[int]$values[-1].Trim()
+  if($values.Count -ne 6 -or $values[3].Trim() -ne (Get-PcNpsAuditGuid)){throw 'Unexpected auditpol report format; no audit setting will be guessed.'}
+  $number=$Flags
   $matching.Add([pscustomobject]@{Guid=(Get-PcNpsAuditGuid);Value=$number;Success=([bool]($number -band 1));Failure=([bool]($number -band 2));NativeName=$values[2];QueriedUtc=[datetime]::UtcNow.ToString('o')})
  }
- if($matching.Count -ne 1){throw 'Expected exactly one NPS system-policy row with a numeric setting; query was unavailable or ambiguous.'}
+ if($matching.Count -ne 1){throw 'Expected exactly one NPS system-policy row; query was unavailable or ambiguous.'}
  $matching[0]
 }
 function Get-PcNpsAuditPolicy {
  $result=Invoke-PcNpsAuditPol Get
  if($result.ExitCode -ne 0){throw ('auditpol query failed ('+$result.ExitCode+'): '+$result.Output)}
- $policy=ConvertFrom-PcNpsAuditReport $result.Output
+ $flags=Get-PcNpsAuditFlags
+ $policy=ConvertFrom-PcNpsAuditReport $result.Output $flags
  $policy|Add-Member NoteProperty NativeOutput $result.Output
  $policy
 }
