@@ -36,6 +36,8 @@ push / pull request
 
 Printer diagnosis is maintained in `win/modules/Printer-Diagnostics.ps1`, embedded by `tests/Sync-PrinterDiagnostics.ps1`, and registered first in the Printing category. Its synthetic tests mock printer/event data and use only loopback sockets to validate endpoint handshakes.
 
+Packet Monitor is maintained in `win/modules/Pktmon.ps1`, embedded by `tests/Sync-Pktmon.ps1`, and registered under network connectivity. `Test-Pktmon.ps1` mocks machine-wide changes; `Test-PktmonNative.ps1` only queries native help/status/filters.
+
 ## Repository map
 
 ```text

@@ -42,6 +42,20 @@ Requires Windows PowerShell 5.0 or later; PowerShell 5.1 or 7 is recommended. Th
 - Active Directory membership, DC discovery, DNS, secure channel, time, SYSVOL/NETLOGON, Kerberos identity, DC service ports, LDAP RootDSE, FSMO roles, replication, selected DCDiag tests, recent DC events, site/subnet mapping, targeted user/computer diagnostics, SPN queries, and per-resolver AD DNS checks.
 - Confirmed repairs: renew DHCP, flush DNS, repair member trust, and resync time.
 
+### Packet Monitor (pktmon)
+
+**Network > Connectivity and adapters > Packet Monitor (pktmon capture and exports)** wraps Windows' built-in Packet Monitor. Administrator is required. No download or packet-capture driver installation is performed. Native help is checked for modern capture/conversion syntax; unsupported actions are disabled or report the native error.
+
+- View native status, filters, components and counters.
+- Capture for 5–600 seconds (default 30), with early stop using Enter/S/Q/Esc/Backspace. Choose NICs or all stack components and all matching packets or drops only. Defaults are 128 bytes/packet and a 64 MB circular ETL; full-packet capture is available with 0. Even the default packet bytes can include payload, credentials and personal information.
+- Capture uses current machine-wide filters unchanged. With no filters, all traffic in the chosen scope is eligible. Multiple filters are OR-ed; criteria within one filter are combined. Preview shows native status/filter scope and the local output path before confirmation.
+- Add a uniquely named `d0xd_…` filter for an IP/CIDR, transport and/or TCP/UDP port. Global filter edits are explicitly confirmed and can affect an existing native capture. Existing filters are preserved. Remove only one filter added in the current wrapper session, when native help confirms named removal; no global filter-clear command is offered. Added filters remain until explicitly removed, including after leaving/relaunching the toolkit. The wrapper prints remaining names on return; use native commands to manage filters from an earlier process if necessary.
+- Managed captures use a unique local directory under `%LOCALAPPDATA%\Random-Toolkits\win\captures` by default, or another chosen local directory. UTC metadata, filter output, start/stop results and settings are saved beside the ETL in `capture.json`. Circular logging overwrites old packets when full. Files remain for analysis and are outside the toolkit cache-cleanup targets. UNC and reparse-point destinations are rejected.
+- Stop attempts after timeout, early return or Ctrl+C require the unique capture filename to appear in native status. An unconfirmed or failed stop is reported; it is not called a finalized capture. A separate **Stop current machine-wide capture** action shows status and requires confirmation because it can stop collection begun elsewhere. A named mutex serializes toolkit changes, but cannot coordinate other native pktmon operators; concurrent external changes can race with filename checks. Forced termination or a host crash can leave pktmon active: inspect status and stop explicitly when appropriate.
+- Convert a **stopped** local ETL to PCAPNG, drop-only PCAPNG, text or text statistics. A read handle rejects an actively written source during conversion. Outputs have unique filenames and SHA256 hashes; source ETL is retained. Conversion has a 120-second native-command budget; failed/partial conversion output may remain. PCAPNG loses drop reasons and component-traversal metadata, and normal export omits drops. Retain the ETL and use drop-only/text/statistics output when needed. Nothing is uploaded or opened automatically in another application.
+
+Reference: [Microsoft pktmon commands](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/pktmon). Tests mock capture/filter/conversion operations; Windows CI checks native help/status/filter listing only, never packet collection or filter changes.
+
 ### 3. Power and device health
 
 - Battery and laptop detection, active power plan, sleep states, and sleep blockers.
