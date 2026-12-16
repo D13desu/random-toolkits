@@ -80,6 +80,10 @@ jobs:
           ./tests/Test-DFIR.ps1
           ./tests/Test-DFIRActivity.ps1
 
+      - name: Test NPS audit policy (mocked)
+        shell: pwsh
+        run: ./tests/Test-NpsAudit.ps1
+
       - name: Test pktmon wrapper (mocked)
         shell: pwsh
         run: ./tests/Test-Pktmon.ps1
