@@ -108,6 +108,29 @@ function Get-PcPrinterDiagnosis {param($Printer,$Hours);$script:RefreshedPort=$P
 Show-PcPrinterDiagnosis $snapshot
 Assert ($script:RefreshedPort -eq 'NewPort') 'Refresh fetches current queue configuration'
 Set-Item Function:Get-PcPrinterDiagnosis $original
+# Default selection is current-account metadata; it never changes the chosen record or Windows default.
+$script:DefaultMode='Read';$script:DefaultName='office'
+function Get-CimInstance {
+ [CmdletBinding()]param($ClassName,$Filter,$OperationTimeoutSec)
+ $script:DefaultFilter=$Filter
+ if($script:DefaultMode -eq 'Unavailable'){throw 'Default lookup denied'}
+ if($script:DefaultMode -eq 'None'){return}
+ if($script:DefaultMode -eq 'Ambiguous'){[pscustomobject]@{Name='Other'}}
+ [pscustomobject]@{Name=$script:DefaultName}
+}
+$queues=@([pscustomobject]@{Name='Virtual PDF';PrinterStatus='Normal';DriverName='PDF'},[pscustomobject]@{Name='Office';PrinterStatus='Normal';DriverName='Vendor'})
+$selected=New-PcPrinterSelection $queues
+Assert ($script:DefaultFilter -eq 'Default = TRUE') 'Default query uses Windows current-account default metadata'
+Assert ($selected.State.SelectedId -eq '1' -and $selected.Items[1].Label -eq '[Default] Office') 'Default printer is marked and initially highlighted with case-insensitive exact matching'
+Assert ($selected.Items[0].Label -eq 'Virtual PDF' -and $selected.Items[1].Record.Name -eq 'Office') 'Queue order, original identity and alternative choices remain intact'
+$script:DefaultName='Not visible';$selected=New-PcPrinterSelection $queues
+Assert (-not $selected.State.ContainsKey('SelectedId') -and $selected.Header -match 'not in the visible list') 'Invisible default is explained without choosing a different queue as default'
+foreach($mode in @('None','Ambiguous','Unavailable')){
+ $script:DefaultMode=$mode;$selected=New-PcPrinterSelection $queues
+ Assert ($selected.Default.Status -eq $mode -and -not $selected.State.ContainsKey('SelectedId') -and @($selected.Items|Where-Object Label -like '[[]Default[]]*').Count -eq 0) ('No guessed default for '+$mode)
+}
+$script:DefaultMode='Read';$selected=New-PcPrinterSelection @()
+Assert ($selected.Items.Count -eq 0 -and -not $selected.State.ContainsKey('SelectedId')) 'An empty visible queue list has no initial selection'
 $category=Get-NetworkCategories|Where-Object Id -eq 'printing'
 Assert ($category.Checks[0] -eq 'printer-diagnosis') 'Diagnosis is first in Printing'
 $source=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../win/Windows-Toolkit.ps1'))
