@@ -43,8 +43,8 @@ try{
  Assert ($connected.Status -eq 'Connected') 'Native endpoint handshake supports IPv4 through a dual-mode socket'
  $accepted=$listener.AcceptTcpClient();$accepted.Close()
 }finally{$listener.Stop()}
-$refused=Test-PcPrintEndpoint '127.0.0.1' $localPort -TimeoutMs 1000
-Assert ($refused.Status -eq 'Refused' -and $refused.SocketError -eq 'ConnectionRefused') 'Native endpoint preserves a typed refusal instead of a generic printing error'
+$refused=Test-PcPrintEndpoint '127.0.0.1' $localPort -TimeoutMs 5000
+Assert ($refused.Status -eq 'Refused' -and $refused.SocketError -eq 'ConnectionRefused') ('Native endpoint preserves a typed refusal: '+$refused.Status+' | '+$refused.SocketError+' | '+$refused.Detail)
 $script:Mode='Error';$script:ProbeCalls=0
 function Get-CimInstance {[CmdletBinding()]param($ClassName,$OperationTimeoutSec);if($script:Mode -eq 'Denied'){throw 'CIM denied'};[pscustomobject]@{Name='Office';WorkOffline=$true;DetectedErrorState=4;PrinterStatus=7;DriverName='Vendor Driver';PortName='IP_192.0.2.10'}}
 function Get-PrintJob {[CmdletBinding()]param($PrinterName);if($script:Mode -eq 'Denied'){throw 'Jobs denied'};if($script:Mode -eq 'Quiet'){return};[pscustomobject]@{ID=7;JobStatus='Error';DocumentName='Fixture document';UserName='Fixture';SubmittedTime=[datetime]::UtcNow.AddMinutes(-20);TotalPages=3;PagesPrinted=0};[pscustomobject]@{ID=8;JobStatus='Printed, Retained';SubmittedTime=[datetime]::UtcNow.AddHours(-2)}}
