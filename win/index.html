@@ -2511,7 +2511,7 @@ function Invoke-PcPktmon {
  $allowed=@('help','status','list','counters','filter','start','stop','etl2pcap','etl2txt')
  if(-not $Arguments.Count -or $Arguments[0] -notin $allowed){throw 'Unsupported pktmon command.'}
  if($Arguments[0] -eq 'filter' -and ($Arguments.Count -lt 2 -or $Arguments[1] -notin @('list','add','remove'))){throw 'Unsupported filter command.'}
- if($Arguments[0] -eq 'filter' -and $Arguments[1] -eq 'remove' -and ($Arguments.Count -ne 3 -or $Arguments[2] -notmatch '^d0xd_[a-f0-9]{12}$')){throw 'Only one explicitly named wrapper filter can be removed; global filter removal is forbidden.'}
+ if($Arguments[0] -eq 'filter' -and $Arguments[1] -eq 'remove' -and ($Arguments.Count -ne 3 -or ($Arguments[2] -ne 'help' -and $Arguments[2] -notmatch '^d0xd_[a-f0-9]{12}$'))){throw 'Only one explicitly named wrapper filter can be removed; global filter removal is forbidden.'}
  $info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=Get-PcPktmonExecutable;$info.UseShellExecute=$false;$info.CreateNoWindow=$true
  $info.Arguments=(@($Arguments|ForEach-Object {ConvertTo-PcPktmonArgument $_}) -join ' ');$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
  $process=[Diagnostics.Process]::new();$process.StartInfo=$info;$started=$false
@@ -2529,7 +2529,7 @@ function Assert-PcPktmonResult($Result) {
  if($Result.ExitCode -ne 0){throw ('pktmon exit '+$Result.ExitCode+': '+$Result.Output)}
 }
 function Get-PcPktmonCapabilities {
- $start=Invoke-PcPktmon @('help','start');$pcap=Invoke-PcPktmon @('help','etl2pcap');$text=Invoke-PcPktmon @('help','etl2txt');$remove=Invoke-PcPktmon @('help','filter','remove')
+ $start=Invoke-PcPktmon @('start','help');$pcap=Invoke-PcPktmon @('etl2pcap','help');$text=Invoke-PcPktmon @('etl2txt','help');$remove=Invoke-PcPktmon @('filter','remove','help')
  $capture=$start.ExitCode -eq 0
  foreach($token in @('--capture','--comp','--pkt-size','--file-name','--file-size','--log-mode','--type')){if($start.Output.IndexOf($token,[StringComparison]::OrdinalIgnoreCase) -lt 0){$capture=$false}}
  [pscustomobject]@{Capture=$capture;Pcap=($pcap.ExitCode -eq 0 -and $pcap.Output -match '--out');Text=($text.ExitCode -eq 0 -and $text.Output -match '--out');NamedRemove=($remove.ExitCode -eq 0 -and $remove.Output -match '(?i)[<\[]name[>\]]');StartHelp=$start.Output;RemoveHelp=$remove.Output}

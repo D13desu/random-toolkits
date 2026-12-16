@@ -22,8 +22,12 @@ function Wait-PcPktmonCapture($Seconds){if($script:Mode -eq 'Cancel'){throw [Ope
 function Invoke-PcPktmon {
  param($Arguments,$TimeoutSeconds)
  $script:Calls.Add(($Arguments -join '|'));$output='';$code=0
+ if($Arguments[-1] -eq 'help'){
+  $output=if($Arguments[0] -eq 'start'){'--capture --comp --type --pkt-size --file-name --file-size --log-mode'}elseif($Arguments[0] -eq 'filter'){'pktmon filter remove <name>'}else{'--out'}
+  return [pscustomobject]@{ExitCode=0;Output=$output;Arguments=$Arguments}
+ }
  switch($Arguments[0]){
-  'help'{$output=if($Arguments[1] -eq 'start'){'--capture --comp --type --pkt-size --file-name --file-size --log-mode'}elseif($Arguments[1] -eq 'filter'){'pktmon filter remove <name>'}else{'--out'}}
+  'help'{$output='Native top-level help'}
   'status'{$output='Localized status: '+$script:StatusFile}
   'filter'{if($Arguments[1] -eq 'list'){$output='Existing filter from another tool'}elseif($script:Mode -eq 'FailFilter'){$code=1;$output='Filter failed'}}
   'start'{
@@ -39,6 +43,7 @@ function Invoke-PcPktmon {
 }
 try{
  $cap=Get-PcPktmonCapabilities
+ Assert ($script:Calls[0] -eq 'start|help' -and $script:Calls[3] -eq 'filter|remove|help') 'Capability queries use documented trailing help syntax'
  Assert ($cap.Capture -and $cap.Pcap -and $cap.Text -and $cap.NamedRemove) 'Capabilities use documented option/name tokens, not localized descriptions'
  $plan=New-PcPktmonPlan -Directory $temp
  Assert ($plan.Seconds -eq 30 -and $plan.SizeMB -eq 64 -and $plan.PacketSize -eq 128 -and $plan.Components -eq 'nics') 'Capture defaults are bounded with a unique output path'
@@ -73,6 +78,10 @@ try{
  Assert ($other.Path -ne $converted.Path -and $script:Calls[$script:Calls.Count-1] -match '--drop-only$') 'Drop-only export is separate from ordinary PCAPNG'
  $null=Convert-PcPktmonCapture $source stats
  Assert ($script:Calls[$script:Calls.Count-1] -match 'etl2txt\|.*--stats-only$') 'Statistics use native text conversion flags'
+ if($env:OS -eq 'Windows_NT'){
+  $writer=[IO.File]::Open($source,[IO.FileMode]::Open,[IO.FileAccess]::Write,[IO.FileShare]::ReadWrite)
+  try{$before=$script:Calls.Count;$bad=$false;try{Convert-PcPktmonCapture $source text}catch{$bad=$true};Assert ($bad -and $script:Calls.Count -eq $before) 'Actively written ETL is rejected before native conversion'}finally{$writer.Dispose()}
+ }
  $script:Mode='ConvertFailure';$bad=$false;try{Convert-PcPktmonCapture $source text}catch{$bad=$true};Assert $bad 'Conversion failure does not produce a success record'
  # None of these tests execute a native pktmon capture or alter machine-wide filters.
  $scriptText=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../win/Windows-Toolkit.ps1'));$module=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../win/modules/Pktmon.ps1'))
