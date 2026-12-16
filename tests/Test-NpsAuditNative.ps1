@@ -2,6 +2,8 @@
 $ErrorActionPreference='Stop'
 if($env:OS -ne 'Windows_NT'){Write-Output 'Native NPS audit query requires Windows; skipped.';return}
 . (Join-Path $PSScriptRoot '../win/modules/Nps-Audit.ps1')
+$raw=Invoke-PcNpsAuditPol Get
+Write-Output $raw.Output
 $policy=Get-PcNpsAuditPolicy
 Write-Output $policy.NativeOutput
 if($policy.Value -notin @(0,1,2,3)){throw 'Unexpected numeric audit flags.'}
