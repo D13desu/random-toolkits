@@ -58,6 +58,8 @@ Reference: [Microsoft pktmon commands](https://learn.microsoft.com/en-us/windows
 
 **Network > Connectivity and adapters > RPC endpoint and connectivity diagnostics** resolves a selected host, tests TCP 135 on one explicitly displayed IP address, then queries its RPC endpoint mapper with built-in Windows RPC APIs. DNS failures, TCP failures/timeouts, enumeration errors (including access denied) and successful empty/partial results are separate. Enumeration is bounded to 256 entries / a 15-second loop budget with 3-second native call timeouts. Results show interface UUID/version, protocol, advertised endpoint and annotation; select an entry for its complete binding and an optional confirmed TCP handshake to that port on the originally selected IP. Named-pipe/local endpoints are displayed without automatic probes. Reachable ports do not establish RPC authentication or application operation success. No downloads, service changes or firewall changes are performed.
 
+**Network > Active Directory and time > Replication Health (forest diagnostics and report)** adds the eight-option read-only replication health module: quick/detailed checks, queues/topology, DNS, time, selected-source DC-to-DC RPC, full timestamped report and Return. It reuses existing RPC enumeration and JSON/CSV exports, preserves raw localized evidence and reports missing/partial checks as UNKNOWN. Source-DC identity is verified before connectivity tests; unavailable WinRM never becomes a local substitute. See [AD Replication Health: scope, requirements, safety and limits](AD-REPLICATION-HEALTH.md) and the [Windows changelog](CHANGELOG.md).
+
 ### 3. Power and device health
 
 - Battery and laptop detection, active power plan, sleep states, and sleep blockers.
