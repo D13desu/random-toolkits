@@ -91,6 +91,21 @@ try{
  $script:Mode='ConvertFailure';$bad=$false;try{Convert-PcPktmonCapture $source text}catch{$bad=$true};Assert $bad 'Conversion failure does not produce a success record'
  # None of these tests execute a native pktmon capture or alter machine-wide filters.
  $scriptText=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../win/Windows-Toolkit.ps1'));$module=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../win/modules/Pktmon.ps1'))
+ # A nested capture's Ctrl+C must pass through the network dispatcher to the toolkit root.
+ $tokens=$null;$errors=$null;$ast=[Management.Automation.Language.Parser]::ParseInput($scriptText,[ref]$tokens,[ref]$errors)
+ $definition=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Start-NetworkCategory'},$true)
+ . ([scriptblock]::Create($definition.Extent.Text))
+ function Get-NetworkCategories {[pscustomobject]@{Id='connectivity';Name='Connectivity'}}
+ function Get-AdContext {[pscustomobject]@{}}
+ function Get-NetworkMenuItems {param($Category);[pscustomobject]@{Key='1';Kind='Check';Entry=[pscustomobject]@{Id='pktmon';Name='Pktmon';MinPS='5.0';Admin=$true}}}
+ function Get-NetworkItemAvailability {param($Item,$Context);[pscustomobject]@{Available=$true;Reason=''}}
+ function New-PcMenuItem {param($Key,$Label,$Kind,$Detail,$DisabledReason);[pscustomobject]@{Key=$Key;Label=$Label}}
+ $script:DispatchReads=0
+ function Read-PcCategoryMenu {param($Title,$Items,$State,$Description);$script:DispatchReads++;if($script:DispatchReads -gt 1){throw 'Quit was swallowed by network dispatcher'};'1'}
+ function Clear-PcMenuScreen {}
+ function Invoke-InteractiveCheck {param($Item);throw [OperationCanceledException]::new('Windows Toolkit quit requested.')}
+ $quit=$false;try{Start-NetworkCategory 'connectivity'}catch [OperationCanceledException]{$quit=$_.Exception.Message -eq 'Windows Toolkit quit requested.'}
+ Assert ($quit -and $script:DispatchReads -eq 1) 'Ctrl+C quit escapes nested pktmon/network menus after cleanup'
  $embedded=[regex]::Match($scriptText,'(?s)# BEGIN PKTMON\r?\n(.*?)\r?\n# END PKTMON').Groups[1].Value
  Assert (($embedded -replace '\r\n',"`n").TrimEnd() -ceq ($module -replace '\r\n',"`n").TrimEnd()) 'Embedded pktmon module matches source'
  Assert ((Get-FileHash (Join-Path $PSScriptRoot '../win/Windows-Toolkit.ps1')).Hash -eq (Get-FileHash (Join-Path $PSScriptRoot '../win/index.html')).Hash) 'Published endpoint matches toolkit'

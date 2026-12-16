@@ -2898,7 +2898,7 @@ function Start-NetworkCategory {
             $availability=Get-NetworkItemAvailability $item (Get-AdContext)
             if(-not $availability.Available){throw $availability.Reason}
             Invoke-InteractiveCheck $item | Format-List | Out-Host
-        }catch [OperationCanceledException]{continue}catch{Write-Warning $_.Exception.Message}
+        }catch [OperationCanceledException]{if($_.Exception.Message -eq 'Windows Toolkit quit requested.'){throw};continue}catch{Write-Warning $_.Exception.Message}
         if($item.Entry.Id -in @('disk','disk-helper','event-browser','discovery','connections','smb-connections','printer-diagnosis','pktmon')){continue}
         $null=Read-Host 'Press Enter to return'
     }
