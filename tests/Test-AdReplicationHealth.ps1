@@ -34,7 +34,8 @@ $inventory=[pscustomobject]@{Forest='example.test';RootDomain='example.test';Dom
 $list=New-Object 'Collections.Generic.List[object]'
 Add-PcAdRhReplication $list $inventory
 Assert ($list[0].Status -eq 'PASS' -and $list[1].Status -eq 'PASS') 'Completed empty failure inventory and fresh successful partners are scoped PASS'
-Assert (($script:Requests.Text -join ' ') -match 'Get-ADReplicationPartnerMetadata -Target \* -Scope Forest -Partition \*') 'Partner query includes all hosted partitions'
+Assert (($script:Requests.Text -join ' ') -match 'Get-ADReplicationPartnerMetadata -Target \$forest -Scope Forest -Partition \*') 'Partner query includes all hosted partitions'
+Assert (@($script:Requests|Where-Object {$_.Text -match 'Get-ADReplication(Failure|PartnerMetadata)' -and $_.Arguments[0] -eq 'example.test'}).Count -eq 2) 'Structured replication queries explicitly target the discovered forest'
 $script:FailRows=@([pscustomobject]@{LastError=1722;FailureCount=1;Server='dc1';Partner='dc2'});$script:QueryComplete=$false
 $list.Clear();Add-PcAdRhReplication $list $inventory
 Assert ($list[0].Status -eq 'FAIL' -and @($list|Where-Object Status -eq UNKNOWN).Count) 'Observed failure survives partial query and incomplete coverage stays visible'

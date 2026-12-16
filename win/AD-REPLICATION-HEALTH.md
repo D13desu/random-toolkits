@@ -31,7 +31,7 @@ The module uses the existing JSON/CSV exporter and shared status colours. It add
 
 ## Replication, DNS and time evidence
 
-Structured queries include `Get-ADReplicationFailure -Target * -Scope Forest` and `Get-ADReplicationPartnerMetadata -Target * -Scope Forest -Partition *`. Failure counts/error codes, last attempts/successes, partition, server and partner are retained. The 24-hour last-success threshold is a **review warning**, not proof of failure: account for replication schedules and intentionally offline controllers.
+Structured queries include `Get-ADReplicationFailure -Target <discovered-forest-FQDN> -Scope Forest` and `Get-ADReplicationPartnerMetadata -Target <discovered-forest-FQDN> -Scope Forest -Partition *`. The explicit forest target follows Microsoft's documented forest-scoping examples instead of relying on `-Target *`; `-Partition *` is documented for all hosted partitions. Failure counts/error codes, last attempts/successes, partition, server and partner are retained. The 24-hour last-success threshold is a **review warning**, not proof of failure: account for replication schedules and intentionally offline controllers.
 
 Native commands preserve stdout, stderr, arguments, execution machine, timeout and exit code. Repadmin uses `/replsummary`, `/showrepl *`, `/showrepl * /csv`, `/queue *`, `/showconn *`. DCDiag uses `/test:Replications /e /v` and `/test:Advertising /e`.
 
