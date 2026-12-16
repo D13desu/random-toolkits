@@ -105,8 +105,12 @@ function Get-PcPrinterEvents {
      $data=ConvertFrom-PcPrintXml $xml;$message='';try{$message=[string]$event.Message}catch{$message='[Rendered message unavailable; inspect XML.]'}
      $match='';$values=@($data.PSObject.Properties|ForEach-Object {[string]$_.Value})
      if($source.Kind -eq 'Print'){
+      $printerFields=@($data.PSObject.Properties|Where-Object Name -Match '^(?i)(PrinterName|Printer|QueueName|PrintQueue|DeviceName)$'|ForEach-Object {[string]$_.Value})
       foreach($alias in $aliases){
-       if($values -contains $alias){$match='Structured printer-name value';break}
+       if($printerFields -contains $alias){$match='Structured printer-name field';break}
+       # An explicit different queue overrides coincidental user/document/message text.
+       if($printerFields.Count){continue}
+       if($values -contains $alias){$match='Structured value only (possible match)';break}
        if($alias.Length -ge 3 -and $message -match ('(?i)(?<![\p{L}\p{N}_])'+[regex]::Escape($alias)+'(?![\p{L}\p{N}_])')){$match='Message text only (possible match)'}
       }
      }elseif($source.Kind -eq 'Crash'){
@@ -175,7 +179,7 @@ function Get-PcPrinterDiagnosis {
  $history=Get-PcPrinterEvents $Printer $spooler $start $end -Jobs $jobs;foreach($c in $history.Coverage){$coverage.Add($c)}
  foreach($event in $history.Events){
   if($event.Kind -eq 'Print' -and $event.Level -in @(1,2,3)){
-   $level=if($event.Match -eq 'Structured printer-name value'){'Reported'}else{'Context'}
+   $level=if($event.Match -eq 'Structured printer-name field'){'Reported'}else{'Context'}
    $findings.Add((New-PcPrintFinding $level ('Print failure/warning event '+$event.Id) ($event.TimeUtc+' | '+$event.Log+'#'+$event.RecordId+' | '+$event.Match+' | '+($event.Codes -join '; ')+' | '+$event.Message) 'Open the event evidence for the original Windows message and XML. Verify job/time; name matching is not definitive job correlation.'))
   }elseif($event.Kind -ne 'Print'){$findings.Add((New-PcPrintFinding 'Context' ('Local '+$event.Kind.ToLowerInvariant()+' event '+$event.Id) ($event.TimeUtc+' | '+$event.Log+'#'+$event.RecordId+' | '+$event.Message) 'Review failing component/module and timing; this event is not attributed to this printer or driver automatically.'))}
  }

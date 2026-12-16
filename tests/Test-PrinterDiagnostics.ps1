@@ -69,7 +69,7 @@ function Get-WinEvent {
  switch($FilterHashtable.LogName){
   'Microsoft-Windows-PrintService/Admin'{
    New-PrintEvent 372 '<Event><UserData><PrintFailure xmlns="test"><PrinterName>Office</PrinterName><JobId>7</JobId><ErrorCode>0x80070005</ErrorCode></PrintFailure></UserData></Event>' 'Localized failure text'
-   New-PrintEvent 372 '<Event><EventData><Data Name="PrinterName">Other queue</Data><Data Name="JobId">7</Data></EventData></Event>' 'Other queue failure'
+   New-PrintEvent 372 '<Event><EventData><Data Name="PrinterName">Other queue</Data><Data Name="UserName">Office</Data><Data Name="JobId">7</Data></EventData></Event>' 'Other queue failure'
    New-PrintEvent 372 '<Event><EventData /></Event>' 'Office printer had a failure (possible name match only)'
    New-PrintEvent 372 '<broken>' 'Invalid XML'
   }
@@ -83,7 +83,7 @@ Assert ($script:ProbeCalls -eq 1) 'Only one established configured endpoint test
 Assert (@($snapshot.Results|Where-Object {$_.Title -match 'not running' -and $_.Level -eq 'Observed'}).Count -eq 1) 'Stopped spooler is an observed current condition'
 Assert (@($snapshot.Results|Where-Object Title -eq 'Device condition: No paper').Count -eq 1) 'CIM hardware condition combined with PrintManagement status'
 Assert (@($snapshot.Results|Where-Object Level -eq 'Likely').Count -eq 1) 'TCP failure is a likely cause, not a confirmed hardware verdict'
-Assert ($snapshot.Events.Count -eq 4) 'Other printer events excluded even when job ID overlaps; print-process and service context retained'
+Assert ($snapshot.Events.Count -eq 4) 'Other printer events excluded even when job ID and user/name text overlap; process/service context retained'
 Assert (@($snapshot.Events|Where-Object {$_.JobId -eq 7 -and $_.CurrentJobIdMatch}).Count -eq 1) 'Named job ID correlation retained with printer-name evidence'
 Assert (@($snapshot.Events|Where-Object Match -like 'Message text*').Count -eq 1) 'Message-only matches are explicitly weaker evidence'
 Assert (@($snapshot.Coverage|Where-Object Status -eq 'Disabled').Count -eq 1) 'Disabled operational log is reported, not enabled'
