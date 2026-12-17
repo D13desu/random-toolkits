@@ -760,5 +760,478 @@ export const catalog = [
     ],
     "PowerQueryOnly": true,
     "OutputNote": "PowerQuery correlation output contains matching download/execution pairs, not event counts. Downloaded/executed times use EDR epoch milliseconds; no hash/content identity is inferred. Multiple downloads or launches can yield multiple pairs."
+  },
+  {
+    "Id": "iis-lineage",
+    "Title": "IIS lineage and activity by process UID",
+    "Category": "Infected-machine investigation",
+    "Filter": "src.process.storyline.id = {{Storyline}} OR tgt.process.storyline.id = {{Storyline}} OR src.process.parent.storyline.id = {{Storyline}}",
+    "SummaryBy": [
+      "agent.uuid",
+      "endpoint.name",
+      "event.type",
+      "src.process.uid",
+      "src.process.parent.uid",
+      "tgt.process.uid",
+      "src.process.name",
+      "tgt.process.name"
+    ],
+    "Fields": [
+      "endpoint.name",
+      "agent.uuid",
+      "event.time",
+      "event.type",
+      "src.process.uid",
+      "src.process.parent.uid",
+      "tgt.process.uid",
+      "src.process.storyline.id",
+      "tgt.process.storyline.id",
+      "src.process.parent.storyline.id"
+    ],
+    "Description": "Use a recorded IIS/suspicious storyline ID. Groups related activity by recorded source/parent/target process UIDs; optional WorkerUID narrows to direct recorded relationships. Only Process Creation establishes a creator/child edge; cross-process access is not ancestry. This is not a recursive or complete descendant tree.",
+    "Docs": "process-event-types.html#process-creation",
+    "Parameters": [
+      {
+        "Name": "Storyline",
+        "Kind": "Text",
+        "Default": ""
+      },
+      {
+        "Name": "WorkerUID",
+        "Kind": "Text",
+        "Default": "",
+        "Optional": true
+      }
+    ]
+  },
+  {
+    "Id": "process-files",
+    "Title": "Files written by process / storyline",
+    "Category": "Infected-machine investigation",
+    "Filter": "event.type in (\"File Creation\", \"File Modification\") AND {{ActorIdentity}}",
+    "SummaryBy": [
+      "agent.uuid",
+      "endpoint.name",
+      "event.type",
+      "src.process.uid",
+      "src.process.name",
+      "tgt.file.path"
+    ],
+    "Fields": [
+      "endpoint.name",
+      "agent.uuid",
+      "event.time",
+      "event.type",
+      "src.process.uid",
+      "src.process.storyline.id",
+      "src.process.name",
+      "tgt.file.path",
+      "tgt.file.sha256"
+    ],
+    "Description": "Recorded file creations/modifications attributed to the source process UID or source storyline. Optional path substring narrows results. No reads/deletions or inferred descendant attribution; absent telemetry does not establish that no files were written.",
+    "Docs": "files.html",
+    "Parameters": [
+      {
+        "Name": "IdentityType",
+        "Kind": "Enum",
+        "Default": "Process UID",
+        "AllowedValues": [
+          "Process UID",
+          "Storyline ID"
+        ]
+      },
+      {
+        "Name": "Identity",
+        "Kind": "Text",
+        "Default": ""
+      },
+      {
+        "Name": "Path",
+        "Kind": "Text",
+        "Default": "",
+        "Optional": true
+      }
+    ]
+  },
+  {
+    "Id": "storyline-network",
+    "Title": "Connections and DNS by storyline",
+    "Category": "Infected-machine investigation",
+    "Filter": "(event.category = \"dns\" OR event.type = \"IP Connect\") AND src.process.storyline.id = {{Storyline}}",
+    "SummaryBy": [
+      "agent.uuid",
+      "endpoint.name",
+      "src.process.uid",
+      "src.process.name",
+      "event.type",
+      "event.dns.request",
+      "dst.ip.address",
+      "dst.port.number",
+      "event.network.connectionStatus"
+    ],
+    "Fields": [
+      "endpoint.name",
+      "agent.uuid",
+      "event.time",
+      "event.type",
+      "src.process.storyline.id",
+      "src.process.uid",
+      "src.process.name",
+      "event.dns.request",
+      "event.dns.responseCode",
+      "dst.ip.address",
+      "dst.port.number",
+      "event.network.connectionStatus"
+    ],
+    "Description": "DNS/network events attributed to the source storyline, grouped by process UID, domain and destination/status. Requests/connections are observations, not proof of transfer or command-and-control. Missing fields remain unknown; this does not reconstruct every descendant.",
+    "Docs": "dns.html; network-actions.html",
+    "Parameters": [
+      {
+        "Name": "Storyline",
+        "Kind": "Text",
+        "Default": ""
+      }
+    ]
+  },
+  {
+    "Id": "web-root-changes",
+    "Title": "Web-root file changes",
+    "Category": "Infected-machine investigation",
+    "Filter": "event.type in (\"File Creation\", \"File Modification\", \"File Rename\", \"File Deletion\") AND {{WebRootFilter}}",
+    "SummaryBy": [
+      "agent.uuid",
+      "endpoint.name",
+      "event.type",
+      "tgt.file.path",
+      "tgt.file.oldPath",
+      "src.process.name"
+    ],
+    "Fields": [
+      "endpoint.name",
+      "agent.uuid",
+      "event.time",
+      "event.type",
+      "tgt.file.path",
+      "tgt.file.oldPath",
+      "src.process.name"
+    ],
+    "Description": "Recorded changes beneath an absolute web-root directory, including rename source paths. Optional extension (e.g. aspx) applies to the same path as the root boundary. Deployments also match; this does not identify a web shell or cover missing/offline file activity.",
+    "Docs": "files.html",
+    "Parameters": [
+      {
+        "Name": "RootPath",
+        "Kind": "RootPath",
+        "Default": ""
+      },
+      {
+        "Name": "Extension",
+        "Kind": "Extension",
+        "Default": "",
+        "Optional": true
+      }
+    ]
+  },
+  {
+    "Id": "process-modules",
+    "Title": "Module loads / unusual-path candidates",
+    "Category": "Infected-machine investigation",
+    "Filter": "event.type = \"Module Load\" AND {{ActorIdentity}}",
+    "SummaryBy": [
+      "agent.uuid",
+      "endpoint.name",
+      "src.process.uid",
+      "src.process.name",
+      "module.path",
+      "module.sha1"
+    ],
+    "Fields": [
+      "endpoint.name",
+      "agent.uuid",
+      "event.time",
+      "event.type",
+      "src.process.uid",
+      "src.process.storyline.id",
+      "src.process.name",
+      "module.path",
+      "module.sha1",
+      "module.md5"
+    ],
+    "Description": "Recorded module loads for the source process UID/storyline. Optional path filter or common user/temp-directory heuristic highlights candidates; no ACL inspection, signature verdict or proof of injection is inferred. Legitimate modules match and collection depends on OS/policy.",
+    "Docs": "modules.html",
+    "Parameters": [
+      {
+        "Name": "IdentityType",
+        "Kind": "Enum",
+        "Default": "Process UID",
+        "AllowedValues": [
+          "Process UID",
+          "Storyline ID"
+        ]
+      },
+      {
+        "Name": "Identity",
+        "Kind": "Text",
+        "Default": ""
+      },
+      {
+        "Name": "Path",
+        "Kind": "Text",
+        "Default": "",
+        "Optional": true
+      },
+      {
+        "Name": "ModuleMode",
+        "Kind": "Enum",
+        "Default": "All recorded modules",
+        "AllowedValues": [
+          "All recorded modules",
+          "Common user/temp paths"
+        ]
+      }
+    ]
+  },
+  {
+    "Id": "persistence-investigation",
+    "Title": "Persistence activity candidates",
+    "Category": "Infected-machine investigation",
+    "Filter": "event.category = \"scheduled_task\" OR registry.keyPath contains (\"\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\", \"\\\\SYSTEM\\\\CurrentControlSet\\\\Services\\\\\") OR (event.type = \"Process Creation\" AND ((tgt.process.name = \"schtasks.exe\" AND tgt.process.cmdline contains \"/create\") OR (tgt.process.name = \"sc.exe\" AND tgt.process.cmdline contains \" create \") OR (tgt.process.name in:anycase (\"powershell.exe\", \"pwsh.exe\") AND tgt.process.cmdline contains (\"Register-ScheduledTask\", \"New-Service\"))))",
+    "SummaryBy": [
+      "agent.uuid",
+      "endpoint.name",
+      "event.type",
+      "src.process.name",
+      "registry.keyPath",
+      "task.name"
+    ],
+    "Fields": [
+      "endpoint.name",
+      "agent.uuid",
+      "event.time",
+      "event.type",
+      "src.process.storyline.id",
+      "src.process.user",
+      "src.process.name",
+      "registry.keyPath",
+      "registry.value",
+      "task.name",
+      "tgt.process.cmdline"
+    ],
+    "Description": "Task events, service/Run-prefixed registry activity and selected creation commands. Optional user/storyline/path filters apply to recorded fields only. Legitimate updates, read-only commands and failed attempts can match; Run-prefix coverage is broad and this is not a complete persistence audit.",
+    "Docs": "registry.html; scheduled-tasks-event-types.html",
+    "Parameters": [
+      {
+        "Name": "User",
+        "Kind": "Text",
+        "Default": "",
+        "Optional": true
+      },
+      {
+        "Name": "Storyline",
+        "Kind": "Text",
+        "Default": "",
+        "Optional": true
+      },
+      {
+        "Name": "Path",
+        "Kind": "Text",
+        "Default": "",
+        "Optional": true
+      }
+    ]
+  },
+  {
+    "Id": "credential-access",
+    "Title": "Credential-access candidates",
+    "Category": "Infected-machine investigation",
+    "Filter": "(event.type in (\"Open Remote Process Handle\", \"Duplicate Process Handle\", \"Duplicate Thread Handle\", \"Remote Thread Creation\") AND tgt.process.name = \"lsass.exe\") OR (event.type = \"Process Creation\" AND ((tgt.process.name in:anycase (\"procdump.exe\", \"procdump64.exe\") AND tgt.process.cmdline contains \"lsass\") OR (tgt.process.name = \"rundll32.exe\" AND tgt.process.cmdline contains \"comsvcs.dll\" AND tgt.process.cmdline contains \"MiniDump\") OR tgt.process.name in:anycase (\"mimikatz.exe\", \"rubeus.exe\") OR (tgt.process.name = \"reg.exe\" AND tgt.process.cmdline contains \" save \" AND tgt.process.cmdline contains (\"HKLM\\\\SAM\", \"HKLM\\\\SECURITY\", \"HKLM\\\\SYSTEM\")))) OR (event.type = \"File Creation\" AND tgt.file.path contains (\"lsass\", \"ntds.dit\"))",
+    "SummaryBy": [
+      "agent.uuid",
+      "endpoint.name",
+      "event.type",
+      "src.process.name",
+      "tgt.process.name",
+      "tgt.process.accessRights",
+      "tgt.file.path"
+    ],
+    "Fields": [
+      "endpoint.name",
+      "agent.uuid",
+      "event.time",
+      "event.type",
+      "src.process.user",
+      "src.process.name",
+      "tgt.process.name",
+      "tgt.process.accessRights",
+      "tgt.process.cmdline",
+      "tgt.file.path"
+    ],
+    "Description": "Recorded LSASS cross-process operations and selected dump/tool/hive-save/filename candidates. Handle access is not proof of memory read or credential theft; comsvcs can target other processes and filenames/tool names can be misleading. No bitmask interpretation, decoding or success verification; legitimate security work can match.",
+    "Docs": "cross-process.html; process-event-types.html#process-creation",
+    "Parameters": [
+      {
+        "Name": "Process",
+        "Kind": "Text",
+        "Default": "",
+        "Optional": true
+      },
+      {
+        "Name": "User",
+        "Kind": "Text",
+        "Default": "",
+        "Optional": true
+      }
+    ]
+  },
+  {
+    "Id": "lateral-movement",
+    "Title": "Lateral-movement candidates",
+    "Category": "Infected-machine investigation",
+    "Filter": "{{LateralFilter}}",
+    "SummaryBy": [
+      "agent.uuid",
+      "endpoint.name",
+      "event.type",
+      "src.endpoint.name",
+      "src.endpoint.ip.address",
+      "event.login.userName",
+      "src.process.name",
+      "tgt.process.name",
+      "dst.ip.address",
+      "dst.port.number",
+      "event.network.connectionStatus",
+      "event.login.loginIsSuccessful",
+      "src.process.user",
+      "tgt.process.cmdline"
+    ],
+    "Fields": [
+      "endpoint.name",
+      "agent.uuid",
+      "event.time",
+      "event.type",
+      "src.endpoint.name",
+      "src.endpoint.ip.address",
+      "event.login.type",
+      "event.login.userName",
+      "event.login.loginIsSuccessful",
+      "src.process.user",
+      "tgt.process.cmdline",
+      "event.network.direction",
+      "event.network.connectionStatus",
+      "dst.ip.address",
+      "dst.port.number"
+    ],
+    "Description": "Recorded network/RDP logins, outgoing connections to common remote-administration ports and selected remote-tool commands. SourceDevice means reporting endpoint for outgoing/tool events but src.endpoint.name for logins. A destination IP restricts output to the connection branch because equivalent destination fields are not assumed for logins/tool commands. None alone proves lateral movement.",
+    "Docs": "network-actions.html; logins.html; process-event-types.html#process-creation",
+    "Parameters": [
+      {
+        "Name": "SourceDevice",
+        "Kind": "Text",
+        "Default": "",
+        "Optional": true
+      },
+      {
+        "Name": "User",
+        "Kind": "Text",
+        "Default": "",
+        "Optional": true
+      },
+      {
+        "Name": "DestinationIP",
+        "Kind": "IP",
+        "Default": "",
+        "Optional": true
+      }
+    ]
+  },
+  {
+    "Id": "payload-prevalence",
+    "Title": "Payload prevalence across agent identities",
+    "Category": "Infected-machine investigation",
+    "Filter": "agent.uuid = * AND agent.uuid != \"\" AND {{IndicatorFilter}}",
+    "SummaryBy": [],
+    "Fields": [
+      "endpoint.name",
+      "agent.uuid",
+      "event.time",
+      "event.type",
+      "src.process.name",
+      "tgt.process.name",
+      "tgt.file.name",
+      "src.process.image.path",
+      "tgt.process.image.path",
+      "tgt.file.path",
+      "src.process.cmdline",
+      "tgt.process.cmdline"
+    ],
+    "Description": "Find an indicator across token-visible telemetry. Summary groups by agent UUID, retaining newest endpoint name and first/last recorded activity; matchingDevices counts those groups. Reinstalls can change UUIDs, names can change, and scope/retention/server limits constrain counts. A match is not proof of infection.",
+    "Docs": "powerqueries-group-command.html; powerqueries-function-reference.html",
+    "Parameters": [
+      {
+        "Name": "IndicatorType",
+        "Kind": "Enum",
+        "Default": "Hash",
+        "AllowedValues": [
+          "Hash",
+          "Filename",
+          "Path",
+          "Command text"
+        ]
+      },
+      {
+        "Name": "Indicator",
+        "Kind": "Text",
+        "Default": ""
+      }
+    ],
+    "SummaryPipeline": "| group events=count(), firstSeen=min(event.time), lastSeen=max(event.time), endpoint=newest(endpoint.name) by agent.uuid\n| let matchingDevices=overall_count()\n| sort -events",
+    "OutputNote": "Summary counts grouped agent UUIDs within the query scope before the displayed row limit, and uses the newest recorded endpoint name. Server omissions/caps still apply; UUIDs are agent identities, not guaranteed unique physical machines."
+  },
+  {
+    "Id": "post-containment",
+    "Title": "Recorded activity after containment",
+    "Category": "Infected-machine investigation",
+    "Filter": "event.time = * AND {{RequiredDevice}} AND event.time >= {{ContainmentMs}}",
+    "SummaryBy": [
+      "agent.uuid",
+      "endpoint.name",
+      "event.type",
+      "src.process.uid",
+      "src.process.name",
+      "tgt.process.name"
+    ],
+    "Fields": [
+      "endpoint.name",
+      "agent.uuid",
+      "event.time",
+      "event.type",
+      "src.process.uid",
+      "src.process.name",
+      "tgt.process.name",
+      "dst.ip.address",
+      "event.dns.request"
+    ],
+    "Description": "A user-supplied UTC containment timestamp is an event-time pivot, not proof containment occurred or failed. Local activity may continue during network isolation; delayed ingestion can surface older observations later. Choose a console time window covering containment to now, allow for endpoint clock errors, and review the actual containment state separately.",
+    "Docs": "powerqueries-filter-command.html",
+    "Parameters": [
+      {
+        "Name": "DeviceKind",
+        "Kind": "Enum",
+        "Default": "Agent UUID",
+        "AllowedValues": [
+          "Agent UUID",
+          "Endpoint name"
+        ]
+      },
+      {
+        "Name": "Device",
+        "Kind": "Text",
+        "Default": ""
+      },
+      {
+        "Name": "ContainmentUtc",
+        "Kind": "Utc",
+        "Default": ""
+      }
+    ]
   }
 ];

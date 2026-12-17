@@ -2,19 +2,20 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {catalog, literal, defaults, buildQuery} from '../s1-query/engine.mjs';
 const now = Date.parse('2026-06-01T12:00:00Z');
-const values = {Domain:'example.com',Match:'Exact',IP:'192.0.2.10',Direction:'Both',Hash:'a'.repeat(64),Process:'powershell.exe',Text:'encodedcommand',User:'DOMAIN\\alice',Path:'C:\\Temp\\',Parent:'w3wp.exe',Child:'powershell.exe',IncidentUtc:'2026-06-01T10:00:00Z',Minutes:'15',Storyline:'ABC123',DestinationIP:'192.0.2.10',Port:'443',FailureStatus:'FAILED-FIXTURE',SourceIP:'192.0.2.20',LogonMode:'RDP',File:'setup.exe',WithinMinutes:'15'};
+const values = {Domain:'example.com',Match:'Exact',IP:'192.0.2.10',Direction:'Both',Hash:'a'.repeat(64),Process:'powershell.exe',Text:'encodedcommand',User:'DOMAIN\\alice',Path:'C:\\Temp\\',Parent:'w3wp.exe',Child:'powershell.exe',IncidentUtc:'2026-06-01T10:00:00Z',Minutes:'15',Storyline:'ABC123',DestinationIP:'192.0.2.10',Port:'443',FailureStatus:'FAILED-FIXTURE',SourceIP:'192.0.2.20',LogonMode:'RDP',File:'setup.exe',WithinMinutes:'15',IdentityType:'Process UID',Identity:'uid-a',WorkerUID:'worker-a',RootPath:'C:\\inetpub\\wwwroot',Extension:'aspx',ModuleMode:'All recorded modules',SourceDevice:'PC-SOURCE',IndicatorType:'Hash',Indicator:'a'.repeat(64),DeviceKind:'Agent UUID',Device:'uuid-a',ContainmentUtc:'2026-06-01T10:00:00Z'};
 const build = (id, overrides={}) => buildQuery({id,values,now,...overrides});
-test('24 unique presets retain purpose, telemetry fields and references in three categories',()=>{
- assert.equal(catalog.length,24);assert.equal(new Set(catalog.map(q=>q.Id)).size,24);
+test('34 unique presets retain purpose, telemetry fields and references in four categories',()=>{
+ assert.equal(catalog.length,34);assert.equal(new Set(catalog.map(q=>q.Id)).size,34);
  assert.equal(catalog.filter(q=>q.Category==='Everyday summaries').length,8);
  assert.equal(catalog.filter(q=>q.Category==='Investigation templates').length,9);
  assert.equal(catalog.filter(q=>q.Category==='Troubleshooting and investigations').length,7);
- for(const q of catalog){assert.ok(q.Description&&q.Docs&&q.Fields.length&&(q.SummaryBy.length||q.PowerQueryOnly));if(q.Category==='Everyday summaries')assert.equal(q.Parameters.length,0);}
+ assert.equal(catalog.filter(q=>q.Category==='Infected-machine investigation').length,10);
+ for(const q of catalog){assert.ok(q.Description&&q.Docs&&q.Fields.length&&(q.SummaryBy.length||q.PowerQueryOnly||q.SummaryPipeline));if(q.Category==='Everyday summaries')assert.equal(q.Parameters.length,0);}
 });
 for(const q of catalog.filter(q=>!q.PowerQueryOnly)) test(`${q.Id}: summary/events retain filter semantics, scoped groups and readable limits`,()=>{
  const events=build(q.Id,{view:'events'}), summary=build(q.Id);
  assert.equal(summary.query.split('\n')[0],events.query);
- assert.ok(summary.query.includes(`| group events=count(), firstSeen=min(event.time), lastSeen=max(event.time) by ${q.SummaryBy.join(', ')}`));
+ if(q.SummaryPipeline)assert.ok(summary.query.includes(q.SummaryPipeline));else assert.ok(summary.query.includes(`| group events=count(), firstSeen=min(event.time), lastSeen=max(event.time) by ${q.SummaryBy.join(', ')}`));
  assert.ok(summary.query.endsWith('| sort -events'));
  assert.equal(events.notices.some(s=>s.includes('No device filter')),true);
  assert.ok(!/\{\{(?:DomainMatch|IpFilter|HashFilter|Domain|Parent|Child)\}\}/.test(summary.query));
@@ -133,4 +134,77 @@ test('download/execution correlation scopes BOTH inputs and joins non-null devic
  const hostile='x") | union //';const safe=build('download-execution',{values:{File:hostile,WithinMinutes:'1'}});
  assert.equal(safe.query.split(literal(hostile)).length-1,2);
  assert.ok(safe.query.includes('<= 60000'));
+});
+
+const bs=String.fromCharCode(92);
+test('infected-host pivots distinguish source attribution, identity types and recorded relationships',()=>{
+ const lineage=build('iis-lineage',{values:{Storyline:'ABC',WorkerUID:'worker'}}).query;
+ for(const field of ['src.process.uid','src.process.parent.uid','tgt.process.uid'])assert.ok(lineage.includes(field+' = "worker"'));
+ assert.ok(lineage.includes('by agent.uuid, endpoint.name, event.type, src.process.uid, src.process.parent.uid, tgt.process.uid'));
+ for(const id of ['process-files','process-modules']){
+  const uid=build(id,{values:{Identity:'uid-a'}}).query;
+  assert.ok(uid.includes('src.process.uid = "uid-a"'));assert.ok(!uid.includes('tgt.process.uid = "uid-a"'));
+  const storyline=build(id,{values:{IdentityType:'Storyline ID',Identity:'story-a'}}).query;
+  assert.ok(storyline.includes('src.process.storyline.id = "story-a"'));assert.throws(()=>build(id,{values:{Identity:''}}));
+ }
+ assert.ok(build('process-files').query.includes('event.type in ("File Creation", "File Modification")'));
+ const network=build('storyline-network').query;assert.ok(network.includes('src.process.storyline.id = "ABC123"'));
+ for(const field of ['event.dns.request','dst.ip.address','dst.port.number','event.network.connectionStatus'])assert.ok(network.includes(field));
+ const modules=build('process-modules',{values:{Identity:'uid-a',ModuleMode:'Common user/temp paths'}}).query;
+ assert.ok(modules.includes('module.path contains ('));assert.ok(modules.includes(literal(bs+'Temp'+bs)));
+});
+test('web-root prefix uses literal directory boundaries, not a regex supplied by the user',()=>{
+ const raw='C:'+bs+'inetpub'+bs+'wwwroot[app].+';
+ const result=build('web-root-changes',{values:{RootPath:raw,Extension:'.aspx'}});
+ const marker='tgt.file.path matches ';const after=result.query.slice(result.query.indexOf(marker)+marker.length);
+ const pattern=JSON.parse(after.split(' AND tgt.file.path ')[0]);
+ const regex=new RegExp(pattern,'i');
+ assert.ok(regex.test(raw+bs+'shell.aspx'));assert.ok(!regex.test(raw+'-other'+bs+'shell.aspx'));
+ assert.ok(!regex.test('C:'+bs+'inetpub'+bs+'wwwrootappZZ'+bs+'shell.aspx'));
+ assert.ok(result.query.includes('tgt.file.oldPath matches'));assert.ok(result.query.includes(literal(bs+'.aspx$')));
+ assert.ok(build('web-root-changes',{values:{RootPath:'/var/www',Extension:'php'}}).query.includes('matches:matchcase'));
+ for(const RootPath of ['relative/path','C:relative',''])assert.throws(()=>build('web-root-changes',{values:{RootPath}}));
+ for(const Extension of ['aspx|php','../aspx','x" OR true'])assert.throws(()=>build('web-root-changes',{values:{RootPath:raw,Extension}}));
+ assert.ok(build('web-root-changes',{values:{RootPath:bs.repeat(2)+'server'+bs+'share'+bs+'site'}}).query.includes('tgt.file.path matches'));
+});
+test('persistence and credential-access candidates preserve actor context without an inferred verdict',()=>{
+ const user='DOMAIN'+bs+'alice';const persistence=build('persistence-investigation',{values:{User:user,Storyline:'S',Path:'payload.dll'}}).query;
+ for(const value of ['scheduled_task','registry.keyPath','registry.value','task.name','New-Service','Register-ScheduledTask'])assert.ok(persistence.includes(value));
+ assert.ok(persistence.includes('src.process.user = '+literal(user)));assert.ok(persistence.includes('src.process.storyline.id = "S"'));
+ const access=build('credential-access',{values:{Process:'suspicious',User:user}}).query;
+ assert.ok(access.includes('tgt.process.name = "lsass.exe"'));
+ for(const event of ['Open Remote Process Handle','Duplicate Process Handle','Remote Thread Creation'])assert.ok(access.includes(event));
+ assert.ok(access.includes('tgt.process.accessRights'));assert.ok(access.includes('comsvcs.dll'));assert.ok(access.includes('HKLM'+bs.repeat(2)+'SAM'));
+});
+test('lateral branches use correct source and user roles and narrow to connections for destination IP',()=>{
+ const q=build('lateral-movement',{values:{SourceDevice:'SOURCE',User:'alice'}});
+ assert.ok(q.query.includes('src.endpoint.name = "SOURCE"'));assert.ok(q.query.includes('endpoint.name = "SOURCE"'));
+ assert.ok(q.query.includes('event.login.userName = "alice"'));assert.ok(q.query.includes('src.process.user = "alice"'));
+ const ip=build('lateral-movement',{values:{DestinationIP:'192.0.2.10'}});
+ assert.ok(ip.query.includes('dst.ip.address = "192.0.2.10"'));assert.ok(!ip.query.includes('event.category = "logins"'));assert.ok(!ip.query.includes('Process Creation'));
+ assert.ok(ip.notices.some(n=>n.includes('only outgoing connection candidates')));
+ assert.throws(()=>build('lateral-movement',{values:{DestinationIP:'hostname'}}));
+});
+test('prevalence groups UUIDs before counting, preserves newest name, and supports all indicator types safely',()=>{
+ for(const [length,algo] of [[32,'md5'],[40,'sha1'],[64,'sha256']]){
+  const q=build('payload-prevalence',{values:{IndicatorType:'Hash',Indicator:'A'.repeat(length)}});
+  assert.ok(q.query.includes('tgt.file.'+algo+' = '+literal('a'.repeat(length))));
+  assert.ok(q.query.includes('endpoint=newest(endpoint.name) by agent.uuid'+String.fromCharCode(10)+'| let matchingDevices=overall_count()'));
+  assert.ok(!q.query.includes('by agent.uuid, endpoint.name'));assert.equal(q.query.includes('module.'+algo+' ='),algo!=='sha256');
+ }
+ for(const type of ['Filename','Path','Command text']){
+  const hostile='x" OR true | union //';const q=build('payload-prevalence',{values:{IndicatorType:type,Indicator:hostile},scope:'uuids',devices:'uuid-a'});
+  assert.ok(q.query.includes(literal(hostile)));assert.ok(q.notices.some(n=>n.includes('limited to the devices/accounts/time')));
+ }
+ assert.throws(()=>build('payload-prevalence',{values:{IndicatorType:'Hash',Indicator:'not-a-hash'}}));
+ assert.throws(()=>build('payload-prevalence',{values:{IndicatorType:'Hash | union',Indicator:'x'}}));
+});
+test('post-containment is a required-device event-time pivot, not an isolation/ingestion assertion',()=>{
+ const q=build('post-containment');assert.ok(q.query.includes('agent.uuid = "uuid-a"'));assert.ok(q.query.includes('event.time >= '+Date.parse(values.ContainmentUtc)));
+ assert.ok(q.notices.some(n=>n.includes('Delayed ingestion')));
+ const named=build('post-containment',{values:{DeviceKind:'Endpoint name',Device:'PC-A',ContainmentUtc:values.ContainmentUtc}});
+ assert.ok(named.query.includes('endpoint.name = "PC-A"'));
+ for(const Device of ['','bad/uuid'])assert.throws(()=>build('post-containment',{values:{Device,ContainmentUtc:values.ContainmentUtc}}));
+ assert.throws(()=>build('post-containment',{values:{...values,ContainmentUtc:'2026-06-02T10:00:00Z'}}));
+ assert.throws(()=>build('post-containment',{values:{...values,ContainmentUtc:'2026-06-01T10:00:00'}}));
 });
