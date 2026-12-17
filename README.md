@@ -22,7 +22,7 @@ Planned toolkit candidates and priorities are tracked in the [toolkit backlog](B
 | --- | --- | --- |
 | [Windows Toolkit](win/README.md) | Windows diagnostics, inventory, troubleshooting, and confirmed repairs | Windows PowerShell 5.0+; 5.1 or 7 recommended |
 | [M365 Toolkit](m365/README.md) | Read-only Microsoft 365 investigation and reporting | PowerShell 7.4+ and the relevant Microsoft 365 permissions |
-| [SentinelOne Toolkit](s1/README.md) | Read-only endpoint inventory, agent health, threat and isolation diagnostics via MGMT API | PowerShell 7.4+ and a scoped console API token |
+| [SentinelOne Toolkit](s1/README.md) | Endpoint inventory, health, threats/isolation and multi-device event search via scoped APIs | PowerShell 7.4+ and a scoped console API token |
 | [Windows DFIR](dfir-win/README.md) | IIS / ASP.NET triage, logon/RDP and PowerShell history, persistence and local evidence bundles | Windows PowerShell 5.1+; 64-bit shell on 64-bit Windows |
 | [Linux Toolkit](lin/README.md) | Linux diagnostics, inventory, and explicitly confirmed maintenance | Bash 4+ and standard distribution utilities |
 

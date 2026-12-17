@@ -44,7 +44,7 @@ function Export-S1Report($Report,[string]$Path,[ValidateSet('JSON','CSV')][strin
  $full=[IO.Path]::GetFullPath($Path)
  if($Format -eq 'JSON'){$content=$Report|ConvertTo-Json -Depth 40}
  else{
-  $rows=@(foreach($row in $Report.Results){$copy=[ordered]@{};foreach($p in $row.PSObject.Properties){$value=[string]$p.Value;if($value -match '^\s*[=+@-]' -or $value -match '^[\t\r\n]'){$value="'"+$value};$copy[$p.Name]=$value};$copy['Console']=$Report.Console;$copy['CollectedUtc']=$Report.FinishedUtc;$copy['CollectionComplete']=$Report.Complete;[pscustomobject]$copy})
+  $rows=@(foreach($row in $Report.Results){$copy=[ordered]@{};foreach($p in $row.PSObject.Properties){$value=[string]$p.Value;if($value -match '^\s*[=+@-]' -or $value -match '^[\t\r\n]'){$value="'"+$value};$copy[$p.Name]=$value};if($Report.Type -eq 'SentinelOneEventSearch'){foreach($entry in @{Console=$Report.Console;CollectedUtc=$Report.FinishedUtc;CollectionComplete=$Report.Complete}.GetEnumerator()){$key='__s1_'+$entry.Key;while($copy.Contains($key)){$key='_'+$key};$value=[string]$entry.Value;if($value -match '^\s*[=+@-]' -or $value -match '^[\t\r\n]'){$value="'"+$value};$copy[$key]=$value}}else{$copy['Console']=$Report.Console;$copy['CollectedUtc']=$Report.FinishedUtc;$copy['CollectionComplete']=$Report.Complete};[pscustomobject]$copy})
   $content=($rows|ConvertTo-Csv -NoTypeInformation) -join "`r`n"
  }
  $options=[IO.FileStreamOptions]::new();$options.Mode=[IO.FileMode]::CreateNew;$options.Access=[IO.FileAccess]::Write

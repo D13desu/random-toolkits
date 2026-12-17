@@ -1,6 +1,6 @@
-# SentinelOne Toolkit v0.1.0
+# SentinelOne Toolkit v0.2.0
 
-Read-only SentinelOne **MGMT API v2.1** diagnostics in PowerShell 7.4+, using your console URL and API token. No SDK, browser login, backend proxy or dependency installation is required.
+Read-only SentinelOne **MGMT API v2.1** diagnostics in PowerShell 7.4+, using your console URL and API token. No SDK, browser login, backend proxy or dependency installation is required. **Option 6 adds [Event Search across devices](EVENT-SEARCH.md)** using the SDL Long Running Query API.
 
 ```powershell
 pwsh -NoExit -Command "irm https://tools.d0xd.com/s1/ | iex"
@@ -12,9 +12,9 @@ The launcher downloads the self-contained toolkit into the current user's local 
 
 Press **C** or select a view while disconnected. Enter the **HTTPS console origin**, such as `https://your-console.sentinelone.net`, without `/web`, API paths, credentials, query strings or fragments. The origin is shown before the masked token prompt. Requests go directly from your machine to that console, not through tools.d0xd.com.
 
-Use a scoped read-only API token with permission to list Agents and Threats for the needed accounts/sites/groups. The client cannot reduce a token's server-side permissions, but exposes only **GET `/web/api/v2.1/agents`** and **GET `/web/api/v2.1/threats`**. There are no mitigation, isolation/unisolation, scan, uninstall, remote-shell or other action methods.
+Use a scoped read-only API token with permission to list Agents and Threats for the needed accounts/sites/groups. The client cannot reduce a token's server-side permissions, while MGMT diagnostics expose only **GET `/web/api/v2.1/agents`** and **GET `/web/api/v2.1/threats`**. Event Search separately launches/polls/cleans up owned read-query jobs under `/sdl/v2/api/queries`; it cannot delete arbitrary resources. There are no mitigation, isolation/unisolation, scan, uninstall, remote-shell or other action methods.
 
-The supplied Operations Center help archive confirms that service-user tokens are intended for integrations and inherit their role/scope. Its **Help → API Hub → MGMT API → List of APIs** opens the console's current API documentation and offers `swagger_<version>.json`. A service-user token is preferable to a personal user token for ongoing use; generate/manage it in the console according to your organization's policy. Creating or regenerating tokens is outside this toolkit. Newer GraphQL/UAM and ingestion APIs are separate APIs with potentially different authentication; this toolkit does not use them.
+The supplied Operations Center help archive confirms that service-user tokens are intended for integrations and inherit their role/scope. Its **Help → API Hub → MGMT API → List of APIs** opens the console's current API documentation and offers `swagger_<version>.json`. A service-user token is preferable to a personal user token for ongoing use; generate/manage it in the console according to your organization's policy. Creating or regenerating tokens is outside this toolkit. Newer GraphQL/UAM and ingestion APIs are separate APIs with potentially different authentication; they are not used for inventory/threat diagnostics. Option 6 uses SDL Long Running Query with its documented Bearer service token, not GraphQL or ingestion.
 
 Tokens are entered with `Read-Host -AsSecureString` and retained only in the current session. A transient plaintext representation is necessary to construct each HTTPS Authorization header; managed-runtime memory is not guaranteed to be securely wiped. Tokens are never placed in URLs, default client headers, logs, exports or credential files. Disconnect, console replacement and quit dispose the token/client and clear caches; HTTP 401 does likewise. HTTP 403 is resource/scope denial, not proof that all resources are inaccessible. A permission-denied agents connection probe is labelled unverified/limited and still allows trying Threats.
 
@@ -22,7 +22,7 @@ HTTPS uses system certificate validation. Redirects and cookies are disabled: if
 
 ## Diagnostics and controls
 
-All views use the toolkit's shared arrow/Enter menu, search, pagination and row-only repainting. Typed selection remains available. B/Q/Esc/Backspace return; at the main menu they stay there. **Ctrl+C** quits. **D** disconnects at the main menu; in diagnostic views it shows scope/coverage. **L** changes the maximum loaded records per resource (100–50,000; default 10,000) and clears cached data.
+All views use the toolkit's shared arrow/Enter menu, search, pagination and row-only repainting. Typed selection remains available. B/Q/Esc/Backspace return; at the main menu they stay there. **Ctrl+C** quits. **D** disconnects at the main menu; in diagnostic views it shows scope/coverage. **S** configures the separate/reused Event Search service token. **L** changes the maximum loaded records per resource (100–50,000; default 10,000) and clears cached data.
 
 | View | Evidence and limits |
 | --- | --- |
@@ -30,6 +30,7 @@ All views use the toolkit's shared arrow/Enter menu, search, pagination and row-
 | Offline and outdated agents | Explicit `isActive=false` and/or `isUpToDate=false`; explicitly decommissioned/uninstalled agents excluded. Unknown flags are counted across the entire loaded API dataset, not silently treated as healthy or offline. No version-order guessing or last-seen threshold is used. |
 | Active threat incidents | Requests `incidentStatuses=unresolved,in_progress`. Resolved incidents are excluded locally; unknown statuses stay visible for review. Shows endpoint, workflow/mitigation status, verdict, classification, timestamps, hashes/path and complete redacted details. An unresolved incident can be mitigated already; it does not prove currently running malware. |
 | Agent health signals | Reported activity, infection, active-threat count, operational state, scan state and user actions needed. These are reported signals, not an independently verified endpoint-health certificate. |
+| Event Search across devices | Select 1–20 endpoint UUIDs/accounts, a fixed time range and a LOG or PowerQuery TABLE query. Browse/export results with explicit limits, polling and owned-job cleanup. See [Event Search](EVENT-SEARCH.md). |
 | Network isolation status | `networkQuarantineEnabled` and `networkStatus` shown separately, alongside management activity. A disconnected network/isolation signal is distinct from an inactive management connection; flags do not independently prove network enforcement. Transitions/unknown values remain visible in raw details. |
 
 Canonical boolean values (including literal true/false strings seen in some responses) are interpreted explicitly. Missing/unrecognized values are UNKNOWN. Unknown retirement state does not become an affirmative “not retired.” Unknown response fields are retained in redacted details instead of guessed.
@@ -56,6 +57,7 @@ Secret-like response fields (tokens/passwords/credentials/license/recovery/priva
 
 - `modules/Api.ps1`: origin/token/GET boundary, redaction, retries and collection pagination.
 - `modules/Views.ps1`: strict reported-field interpretation, diagnostics and non-overwriting exports.
+- `modules/Events.ps1` / `modules/EventMenu.ps1`: SDL query lifecycle, multi-device builder and event/table browsing; see the [query contract and limits](EVENT-SEARCH.md).
 - `modules/Menu.ps1`: shared-menu adapter, connection/cache lifecycle and views.
 - `S1-Toolkit.ps1`: assembled release with the existing Windows menu engine embedded; no runtime source imports.
 - `Launch-S1.ps1` / `index.html`: matching launcher with pinned release hash.
