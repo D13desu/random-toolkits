@@ -1,4 +1,4 @@
-# Linux Toolkit v0.8.0
+# Linux Toolkit v0.9.0
 
 Portable Linux diagnostics and carefully confirmed maintenance actions in one Bash menu.
 
@@ -74,6 +74,37 @@ bash Linux-Toolkit.sh --check storage-discrepancy
 ```
 
 The Python helper is embedded into the generated Bash endpoint, so `curl | bash` needs no extra source files.
+
+### Performance, device health and process investigation
+
+The existing Storage submenu also provides:
+
+| Option | Diagnostic | Dependencies / privilege |
+| --- | --- | --- |
+| 4 | Storage performance: `iostat -xz 1 3` | `iostat` from **sysstat**; no root gate |
+| 5 | Per-process I/O: `pidstat -d 1 5` | `pidstat` from **sysstat**; existing root session |
+| 6 | Select a discovered disk and run `smartctl -a <device>` | **smartmontools**, `lsblk` from **util-linux**; existing root session |
+| 7 | Prompt for a PID; show `ps -fp`, untruncated arguments and `pstree -asp` | `ps` from **procps** and `pstree` from **psmisc**; visibility depends on permissions |
+| 8 | Guided performance → process I/O → selected process/ancestry → optional SMART workflow | Reuses the same diagnostic functions; unavailable steps can be skipped |
+
+Dependencies are checked by command availability, following the toolkit's portable `lin_has` convention. Package names are guidance, not an installed-package database assertion. Nothing is installed or elevated automatically. Root-gated checks use `lin_require_root`; review/download the script and run it in an existing root session when needed. The existing Synology-specific SMART view stays in its DSM context; there are no duplicate new main-menu entries.
+
+Native stdout/stderr is displayed directly, including partial/error output. The performance screen explains CPU `%iowait`, read/write throughput, latency (`r_await`/`w_await` or older `await`), average queue depth (`aqu-sz`/`avgqu-sz`) and `%util`. The first iostat report covers time since boot, followed by two one-second interval reports. High utilisation alone does **not** establish saturation, especially for parallel SSD/NVMe/RAID or virtual storage. Correlate queue, latency, throughput and workload.
+
+The process-I/O view preserves PID/read/write rates and `iodelay`. Delay is measured in clock ticks and depends on kernel delay-accounting support/settings and permissions; missing/zero delay does not prove that no I/O waiting occurred. The current delay-accounting flag and clock-tick rate are read where available, without changing settings. Cached application I/O, short-lived tasks and hidden processes can limit attribution.
+
+SMART selection uses the discovered disk list, excludes partitions/loop devices and revalidates the selected `/dev` block device before the query. The full native report retains health, error counters, attributes and temperature where supported. `smartctl` exit bits are decoded: command/device errors are distinguished from current findings and historical logs. Exit 0 or a passing SMART assessment does **not** conclusively establish health. USB bridges, RAID controllers and virtual disks can hide information or require controller-specific access; no guessed passthrough options are applied. No self-test or feature enable/disable command is run. Read queries can wake sleeping disks and may wait on an unresponsive device; the technician can interrupt them.
+
+PID input accepts only a positive decimal PID within the local kernel range, never options or expressions. `/proc/<pid>/stat` start identity is checked before/between/after native process commands to detect disappearance or PID reuse. If identity cannot be read, investigation stops; missing `pstree` still leaves the collected `ps` evidence visible. Identity checks and ancestry snapshots are not atomic; process names, arguments and parentage can change, and a sampled PID can be reused before inspection. Command lines can contain sensitive arguments. No process is automatically terminated, suspended, reprioritised or restarted.
+
+Two additional non-interactive checks are available:
+
+```bash
+bash Linux-Toolkit.sh --check storage-performance
+bash Linux-Toolkit.sh --check process-io
+```
+
+Both use fixed sample counts; no persistent monitor or package installation is started. Device/PID selection and the guided workflow remain interactive, using `/dev/tty` so the assembled endpoint still works with `curl | bash`.
 
 ## Maintenance safety
 

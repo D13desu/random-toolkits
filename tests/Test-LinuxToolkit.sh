@@ -20,7 +20,7 @@ grep -Fq "Linux Toolkit $version" "$toolkit" || fail 'Toolkit header version doe
 pass 'Version is synchronized'
 
 checks=$(bash "$toolkit" --list)
-for id in health system resources storage network services security updates applications apache nginx postgres tls containers synology; do
+for id in health system resources storage storage-performance process-io network services security updates applications apache nginx postgres tls containers synology; do
     grep -Eq "^${id}[[:space:]]" <<<"$checks" || fail "Missing check: $id"
 done
 pass 'All read-only checks are registered'
@@ -165,5 +165,6 @@ grep -Fq 'lin_require_root' "$repo_root/lin/modules/Maintenance.sh" || fail 'Mai
 if grep -Eq '(^|[;&|[:space:]])sudo([[:space:]]|$)' "$repo_root/lin/modules/"*.sh; then fail 'A Linux module invokes sudo'; fi
 pass 'Maintenance is root-gated and never invokes sudo'
 
+bash "$repo_root/tests/Test-LinuxStoragePerformance.sh"
 python3 "$repo_root/tests/Test-LinuxMenus.py"
 printf 'All Linux Toolkit tests passed.\n'
