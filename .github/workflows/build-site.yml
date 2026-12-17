@@ -173,7 +173,9 @@ jobs:
 
       - name: Test SentinelOne on PowerShell 7
         shell: pwsh
-        run: ./tests/Test-S1.ps1
+        run: |
+          ./tests/Sync-S1.ps1
+          ./tests/Test-S1.ps1
 
       - name: Run safe Windows test suite on PowerShell 7
         shell: pwsh

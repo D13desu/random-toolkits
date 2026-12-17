@@ -59,7 +59,7 @@ Secret-like response fields (tokens/passwords/credentials/license/recovery/priva
 - `modules/Menu.ps1`: shared-menu adapter, connection/cache lifecycle and views.
 - `S1-Toolkit.ps1`: assembled release with the existing Windows menu engine embedded; no runtime source imports.
 - `Launch-S1.ps1` / `index.html`: matching launcher with pinned release hash.
-- `tests/Sync-S1.ps1`: assembly/version/hash synchronization, included by `Sync-Site.ps1`.
+- `tests/Sync-S1.ps1`: assembly/version/hash synchronization, included by `Sync-Site.ps1`. S1 files use canonical LF bytes via scoped Git attributes and assembly normalization so checksum verification is stable across Windows/Unix.
 - `tests/Test-S1.ps1`: synthetic HTTP handler, auth/redaction/redirect checks, scoped pagination/failures/caps, status interpretation, lifecycle and exports; no console credentials or live API traffic.
 
 Vendor documentation hosts were inaccessible from the development environment. The user-supplied Operations Center help was reviewed offline as reference data, without executing its JavaScript or publishing the archive. Endpoint/header/filter/field conventions were cross-checked against the [maintained SentinelOne v2 integration](https://github.com/demisto/content/tree/master/Packs/SentinelOne/Integrations/SentinelOne-V2). Tests use original synthetic fixtures, not customer records or the supplied documentation archive. No live SentinelOne console/token was available: tenant-version compatibility, actual permissions/rate limits and live update/isolation semantics require validation against the console's MGMT API schema.
