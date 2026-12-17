@@ -738,10 +738,13 @@ function Invoke-S1EventSearch {
   Wait-S1EventPoll
  }
  if(-not $complete -and -not $errors.Count -and -not $warnings.Count){$warnings.Add('Result/page/time cap reached; more matching data may exist.')}
- if(($errors -join ' ') -match 'HTTP 401'){if($Session.EventToken){$Session.EventToken.Dispose();$Session.EventToken=$null};$Session.EventQueries.Clear();$errors.Add('SDL credential rejected and cleared; working MGMT connection was retained. Any unconfirmed job cleanup requires server expiry/console review.')}
+ $rejectedCredential=($errors -join ' ') -match 'HTTP 401'
+ if($rejectedCredential){$errors.Add('SDL credential rejected and cleared; working MGMT connection was retained. Any unconfirmed job cleanup requires server expiry/console review.')}
  $safePlan=Protect-S1EventValue $Plan $Session
  $report=[pscustomobject]@{SchemaVersion=1;ToolkitVersion=$script:S1ToolkitVersion;Type='SentinelOneEventSearch';View='EventSearch';Console=$Session.Origin;StartedUtc=$start;FinishedUtc=[datetime]::UtcNow.ToString('o');Query=$safePlan;Complete=($complete -and $errors.Count -eq 0 -and $warnings.Count -eq 0);HasMore=$more;Pages=$pages;EstimatedMatchCount=$estimated;ResolvedTimeRange=$resolved;Cleanup=$cleanups;QueryDiagnostics=$diagnostics;Columns=$columnDefs;Scope=$Plan.Scope;Errors=$errors.ToArray();Warnings=$warnings.ToArray();Results=$(if($Plan.Mode -eq 'LOG'){@($rows.ToArray()|Select-Object * -ExcludeProperty Raw)}else{@($rows.ToArray())});Records=$raw.ToArray();Notes=@('LOG matches are browsed newest first; raw epoch nanoseconds are retained. UTC display has 100ns precision.','Counts may be estimates. Empty results do not prove absence; token scope, retention, data source, query and partial limits apply.','PowerQuery rows are query output, not necessarily individual events; advanced joins/unions can read other devices in selected authorized accounts.','Only owned search jobs are deleted. No endpoint configuration, mitigation, scan or saved-search actions are performed.')}
- Protect-S1EventValue $report $Session
+ $safeReport=Protect-S1EventValue $report $Session
+ if($rejectedCredential){if($Session.EventToken){$Session.EventToken.Dispose();$Session.EventToken=$null};$Session.EventQueries.Clear()}
+ $safeReport
 }
 function Set-S1EventCredential($Session) {
  if($Session.EventQueries.Count){throw 'Resolve pending query cleanup before changing the search token.'}

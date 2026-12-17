@@ -139,7 +139,9 @@ try{
  Assert ($text -notmatch $secret -and $text -notmatch 'route-fixture' -and $text -notmatch 'SYNTHETIC-MGMT-SECRET') 'Reports export no token or routing header'
 }finally{Remove-Item -LiteralPath $temp -Recurse -Force}
 $script:replies.Enqueue((Reply $null 401))
-$expired=Invoke-S1EventSearch $session $plan
+$rejectedPlan=New-S1EventPlan $devices $end.AddHours(-1) $end LOG ('event.dns.request = "'+$secret+'"') 2
+$expired=Invoke-S1EventSearch $session $rejectedPlan
+Assert (($expired|ConvertTo-Json -Depth 40) -notmatch $secret) 'Rejected service credential is redacted before disposal, including query text'
 Assert ($null -eq $session.EventToken -and $session.Connected -and $session.Token.Length -gt 0) 'SDL 401 clears only the rejected search credential, preserving MGMT access'
 Disconnect-S1Session $session
 Write-Output 'SentinelOne Event Search tests passed; all HTTP/query data synthetic, no customer console queried.'
