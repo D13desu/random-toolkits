@@ -1,5 +1,13 @@
 # Linux Toolkit changes
 
+## 0.9.0
+
+- Extend the existing Storage submenu with native `iostat -xz 1 3` performance and root-gated `pidstat -d 1 5` activity checks, with explanations of I/O wait, throughput, latency, queue depth, utilisation and delay-accounting limits.
+- Add discovered-disk SMART selection, block-device validation and `smartctl -a` exit-bit interpretation; preserve native health/error/temperature evidence without certifying a device from a passing assessment.
+- Add positive-PID validation, owner/full command-line and `pstree -asp` investigation, with `/proc` start-identity checks for process exit/reuse and graceful missing-tool handling.
+- Add a guided read-only workflow reusing these diagnostics and optional SMART inspection; check sysstat/smartmontools/psmisc command availability, reuse root gates and never install packages or manipulate processes automatically.
+- Add CLI performance/process-I/O checks and non-destructive fixture tests. Synchronize the self-contained script and `/lin` launcher; Windows and M365 sources are unchanged.
+
 ## 0.7.1
 
 - Fix arrow navigation overwriting the first menu row: calculate cursor distance after assigning the target row index.

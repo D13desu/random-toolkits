@@ -7,6 +7,8 @@ resources    CPU, memory, and resource-heavy processes
 storage      Friendly filesystem, capacity, and inode summary
 deleted-open Deleted but open files on the root filesystem (bounded /proc scan)
 storage-discrepancy Root filesystem df/du and deleted-open evidence (bounded scan)
+storage-performance iostat CPU/device I/O performance samples (sysstat)
+process-io   Per-process I/O rates and delay samples (sysstat; root)
 network      Friendly connection and listening-service summary
 services     Friendly failed-service and recent-log summary
 security     Firewall, SSH, and mandatory-access-control status
@@ -44,6 +46,8 @@ lin_run_check() {
         storage) lin_check_storage ;;
         deleted-open) lin_check_deleted_open ;;
         storage-discrepancy) lin_check_storage_discrepancy ;;
+        storage-performance) lin_check_storage_performance ;;
+        process-io) lin_check_process_io ;;
         network) lin_check_network ;;
         services) lin_check_services ;;
         security) lin_check_security ;;

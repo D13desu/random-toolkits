@@ -118,3 +118,27 @@ assert len(segments) == 4, output
 up_counts = [segment.split(b'\x1b8', 1)[0].count(b'\x1b[A') for segment in segments]
 assert up_counts == [4, 3, 3, 2], up_counts
 print('PASS: Two Down presses repaint rows 0/1 then 1/2 at distinct physical cursor positions')
+
+# New diagnostics remain inside the existing Storage submenu and reuse its arrow engine.
+storage_fixture = f'''source '{TOOLKIT}'
+lin_setup_colors
+lin_check_storage_performance() {{ printf 'PERFORMANCE_DISPATCHED\\n'; }}
+lin_pause() {{ :; }}
+lin_storage_menu
+'''
+output = run(storage_fixture, [(b'Select: ', b'4\n'), (b'PERFORMANCE_DISPATCHED', b'b')])
+assert b'Storage diagnostics' in output and b'PERFORMANCE_DISPATCHED' in output, output
+print('PASS: Existing Storage submenu dispatches performance and returns with B')
+
+device_fixture = f'''source '{TOOLKIT}'
+lin_setup_colors
+lin_has() {{ return 0; }}
+lin_require_root() {{ return 0; }}
+lin_storage_valid_device() {{ [[ $1 == /dev/fixtureDisk0 || $1 == /dev/fixtureDisk1 ]]; }}
+lsblk() {{ printf '/dev/fixtureDisk0 disk 1T\\n/dev/fixtureDisk1 disk 2T\\n'; }}
+lin_smart_read_device() {{ printf 'SMART_SELECTED:%s\\n' "$1"; }}
+lin_check_device_health
+'''
+output = run(device_fixture, [(b'Select: ', b'\x1b[B\n')])
+assert b'SMART_SELECTED:/dev/fixtureDisk1' in output, output
+print('PASS: SMART device selection uses arrow navigation and passes only the selected disk')
