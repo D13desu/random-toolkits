@@ -17,7 +17,7 @@ Session 2 candidates are implemented in Windows Toolkit 0.34.0 and Linux Toolkit
 
 Show the oldest active transactions with age, database, session, login, host, application, request state and available SQL context. Include idle sessions with open transactions and explain missing visibility or permissions.
 
-Existing related coverage: [long-running transactions](win/sql/connections/long-running-transactions.sql) already lists user transactions older than a threshold. The oldest inspector adds database-specific internal/sessionless transaction and log-allocation context. The [SQL Server snippets](win/sql/README.md) are copy-only; a connected inspector would require a separate implementation decision. Keep inspection read-only; do not kill sessions or roll back transactions.
+Existing related coverage: [long-running transactions](sql-query/sql/connections/long-running-transactions.sql) already lists user transactions older than a threshold. The oldest inspector adds database-specific internal/sessionless transaction and log-allocation context. The [SQL Server snippets](sql-query/sql/README.md) are copy-only; a connected inspector would require a separate implementation decision. Keep inspection read-only; do not kill sessions or roll back transactions.
 
 ### Windows: SQL Server session input buffer inspector
 
@@ -29,7 +29,7 @@ Existing related coverage: existing transaction and blocking snippets use `sys.d
 
 Combine database recovery model, log usage and `log_reuse_wait_desc` with relevant evidence for waits such as active transactions, log backups and availability replicas. Explain what is observed and what still needs checking. Keep the tool diagnostic; no automatic shrink, recovery-model change or backup operation.
 
-Existing related coverage: [recovery models](win/sql/health/recovery-models.sql) already reports the recovery model and current reuse wait. The new diagnostics add log usage, transaction, VLF, backup and replica evidence.
+Existing related coverage: [recovery models](sql-query/sql/health/recovery-models.sql) already reports the recovery model and current reuse wait. The new diagnostics add log usage, transaction, VLF, backup and replica evidence.
 
 ### Windows: RPC endpoint and connectivity diagnostics
 

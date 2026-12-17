@@ -58,6 +58,10 @@ irm https://tools.d0xd.com/dfir-win/ | iex
 
 See the [Windows DFIR guide](dfir-win/README.md) for collection limits, interpretation and local report export.
 
+## SQL Server query builder
+
+The [SQL Server browser builder](sql-query/README.md) provides the former Windows CLI library of 35 T-SQL templates, with category selection, validated parameters, live preview and copy controls. It displays permissions, compatibility, cost and modification warnings, and never connects to or executes against SQL Server. SQL and SentinelOne query builders occupy homepage slots 8 and 9.
+
 ## SentinelOne PowerQuery builder
 
 Use the [browser query builder](s1-query/README.md) to prepare reusable SentinelOne searches with custom parameters, optional device filters and a live preview. Queries are built locally and copied into SentinelOne; no credentials or API calls are needed. The CLI below retains live Event Search and JSON/CSV exports.

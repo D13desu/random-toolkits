@@ -1,5 +1,10 @@
 # Windows Toolkit changelog
 
+## 0.35.1
+
+- Move the copy-only SQL Server query library to `/sql-query/` in Browser Workbench; remove its embedded code and main-menu entry from the Windows launcher.
+- Renumber File and content search, File lock finder and Recent changes timeline to 17, 18 and 19; their diagnostic behavior is unchanged.
+
 ## 0.35.0
 
 - Add Active Directory Replication Health under Network → Active Directory and time, with quick/detailed replication, queues/topology, DNS, time, selected DC-to-DC RPC and consolidated report options.

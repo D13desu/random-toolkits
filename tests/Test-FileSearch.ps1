@@ -109,4 +109,4 @@ $published=Get-Content (Join-Path $PSScriptRoot '../win/Windows-Toolkit.ps1') -R
 $embedded=($published -split '# BEGIN FILE SEARCH',2)[1] -split '# END FILE SEARCH',2
 $module=Get-Content (Join-Path $PSScriptRoot '../win/modules/File-Search.ps1') -Raw
 Assert ($embedded[0].Replace("`r`n","`n").Trim() -eq $module.Replace("`r`n","`n").Trim()) 'Published search module matches maintained source'
-Assert ($published.Contains("'18' { Start-PcFileSearch }")) 'File search is wired into the main menu'
+Assert ($published.Contains("'17' { Start-PcFileSearch }")) 'File search is wired into the main menu'

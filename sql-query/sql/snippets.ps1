@@ -9,7 +9,7 @@
 #   Type        'READ-ONLY' or 'MODIFICATION'.
 #   Scope, Permissions, Compatibility, Cost operational context shown before copying.
 #   Docs        optional Microsoft Learn URL.
-#   SqlFile     path relative to win/sql/ (no leading slash).
+#   SqlFile     path relative to sql-query/sql/ (no leading slash).
 #
 # Parameters (optional; declare them only when the SQL uses {{Name}} tokens):
 #   @{ Name='Database'; Default='YourDatabase'; Kind='Identifier' }

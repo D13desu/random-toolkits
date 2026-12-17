@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>SQL Server query builder — d0xd tools</title>
+  <link rel="stylesheet" href="/browser/style.css">
+  <link rel="stylesheet" href="/s1-query/style.css">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <header class="topbar"><a class="brand" href="/">&gt;_ d0xd <span class="brand-suffix">/ SQL Server</span></a><nav aria-label="Site"><a href="/">Browser tools</a></nav></header>
+  <main>
+    <section class="intro"><p class="eyebrow">SQL SERVER QUERY BUILDER</p><h1>Your SQL toolkit. Ready to copy.</h1><p class="lede">Troubleshooting and maintenance templates with your parameters. Build locally, review the SQL, then copy it into your SQL Server client.</p></section>
+    <div class="builder">
+      <section class="panel options" aria-labelledby="options-heading">
+        <div class="section-heading"><h2 id="options-heading">Query options</h2><button id="reset" class="quiet" type="button">Reset and clear</button></div>
+        <label for="category">Category</label><select id="category"></select>
+        <label for="preset">Query template</label><select id="preset"></select>
+        <fieldset><legend>Parameters</legend><div id="parameters"></div><p id="no-parameters">This template needs no parameters.</p></fieldset>
+        <p class="muted">Identifiers are bracket-escaped. String literals are Unicode-quoted. Numbers are validated before the query is generated.</p>
+      </section>
+      <section class="panel preview" aria-labelledby="preview-heading">
+        <div class="section-heading"><div><p class="eyebrow">T-SQL TEMPLATE</p><h2 id="preview-heading">Generated query</h2></div><button id="copy" type="button">Copy query</button></div>
+        <h3 id="query-title"></h3><p id="description" class="muted"></p>
+        <p id="type" class="query-type"></p>
+        <p id="modification" hidden><strong>MODIFICATION</strong> · This query changes database or server state when you run it. Review the SQL and target before executing it in your SQL client.</p>
+        <dl class="metadata"><div><dt>Scope</dt><dd id="scope"></dd></div><div><dt>Permissions</dt><dd id="permissions"></dd></div><div><dt>Compatibility</dt><dd id="compatibility"></dd></div><div><dt>Cost</dt><dd id="cost"></dd></div></dl>
+        <p id="error" role="alert" hidden></p>
+        <label class="sr-only" for="query">Generated SQL query</label><textarea id="query" readonly rows="17" spellcheck="false"></textarea>
+        <p id="status" role="status" aria-live="polite"></p>
+        <p class="muted">Choose the correct instance and database in your SQL client. Review permissions and estimated cost; read-only queries can still consume resources or acquire locks.</p>
+        <p id="reference-row"><a id="reference" target="_blank" rel="noopener noreferrer">Microsoft documentation ↗</a></p>
+      </section>
+    </div>
+    <p class="page-note">No SQL Server connection, credentials or query execution. Nothing uploaded or saved by this page. Copied SQL remains in your system clipboard. SQL templates previously available in the Windows CLI now live here.</p>
+  </main>
+</body>
+</html>

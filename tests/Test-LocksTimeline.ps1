@@ -84,7 +84,7 @@ try{
 $published=Get-Content (Join-Path $PSScriptRoot '../win/Windows-Toolkit.ps1') -Raw
 $embedded=($published -split '# BEGIN LOCKS TIMELINE',2)[1] -split '# END LOCKS TIMELINE',2
 Assert ($embedded[0].Replace("`r`n","`n").Trim() -eq $source.Replace("`r`n","`n").Trim()) 'Published locks/timeline module matches maintained source'
-Assert ($published.Contains("'19' { Start-PcFileLockFinder }") -and $published.Contains("'20' { Start-PcRecentChanges }")) 'Both features are wired into the main menu'
+Assert ($published.Contains("'18' { Start-PcFileLockFinder }") -and $published.Contains("'19' { Start-PcRecentChanges }")) 'Both features are wired into the main menu'
 
 $service=[pscustomobject]@{TimeUtc='2026-12-10T09:00:00Z';Category='Services';Provider='Service Control Manager';EventId=7040;RecordId=42;Log='System';Message='Localized message';Xml='<Event><EventData><Data Name="param1">Print Spooler</Data><Data Name="param2">automatic</Data><Data Name="param3">disabled</Data></EventData></Event>'}
 $p=Get-PcChangePresentation $service
