@@ -46,6 +46,8 @@ Linux storage diagnostics use `lin/helpers/StorageInspector.py` (standard-librar
 
 AD Replication Health is maintained in `win/modules/Ad-ReplicationHealth.ps1`, embedded by `tests/Sync-AdReplicationHealth.ps1` and exposed as `ad-replication-health` under the AD category. It reuses the existing RPC native helper, shared menus and `Export-PcSearchResults`. Owned background jobs bound structured/native/remoting work, and selected-source workers verify FQDN/DC role before `Test-NetConnection`. `Test-AdReplicationHealth.ps1` mocks AD/RPC/native evidence; `Test-AdReplicationHealthWorkers.ps1` exercises real job timeout/error cleanup and existing export semantics without AD traffic. Operational scope, DNS safety adjustment and official references are documented in `win/AD-REPLICATION-HEALTH.md`.
 
+SentinelOne's `s1/modules/{Api,Views,Menu}.ps1` and the shared Windows menu engine are embedded into `s1/S1-Toolkit.ps1` by `tests/Sync-S1.ps1`. `s1/VERSION` drives the release version, while `s1/index.html` matches `Launch-S1.ps1` and pins the assembled toolkit SHA-256. It requires PowerShell 7.4+ with no SDK installation. Its API boundary permits only GET agents/threats, rejects redirects and redacts credentials before caching/export. `Test-S1.ps1` runs on Linux and Windows PowerShell 7 with synthetic HTTP, not in the Windows PowerShell 5.1 suite. See `s1/README.md` for token scope, privacy, pagination and live-validation limits.
+
 ## Repository map
 
 ```text

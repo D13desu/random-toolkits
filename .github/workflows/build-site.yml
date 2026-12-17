@@ -80,6 +80,10 @@ jobs:
           ./tests/Test-DFIR.ps1
           ./tests/Test-DFIRActivity.ps1
 
+      - name: Test SentinelOne read-only toolkit
+        shell: pwsh
+        run: ./tests/Test-S1.ps1
+
       - name: Test AD replication health diagnostics
         shell: pwsh
         run: |
@@ -166,6 +170,10 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Test SentinelOne on PowerShell 7
+        shell: pwsh
+        run: ./tests/Test-S1.ps1
 
       - name: Run safe Windows test suite on PowerShell 7
         shell: pwsh
