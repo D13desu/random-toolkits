@@ -2,15 +2,16 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {catalog, literal, defaults, buildQuery} from '../s1-query/engine.mjs';
 const now = Date.parse('2026-06-01T12:00:00Z');
-const values = {Domain:'example.com',Match:'Exact',IP:'192.0.2.10',Direction:'Both',Hash:'a'.repeat(64),Process:'powershell.exe',Text:'encodedcommand',User:'DOMAIN\\alice',Path:'C:\\Temp\\',Parent:'w3wp.exe',Child:'powershell.exe',IncidentUtc:'2026-06-01T10:00:00Z',Minutes:'15'};
+const values = {Domain:'example.com',Match:'Exact',IP:'192.0.2.10',Direction:'Both',Hash:'a'.repeat(64),Process:'powershell.exe',Text:'encodedcommand',User:'DOMAIN\\alice',Path:'C:\\Temp\\',Parent:'w3wp.exe',Child:'powershell.exe',IncidentUtc:'2026-06-01T10:00:00Z',Minutes:'15',Storyline:'ABC123',DestinationIP:'192.0.2.10',Port:'443',FailureStatus:'FAILED-FIXTURE',SourceIP:'192.0.2.20',LogonMode:'RDP',File:'setup.exe',WithinMinutes:'15'};
 const build = (id, overrides={}) => buildQuery({id,values,now,...overrides});
-test('17 unique presets retain purpose, telemetry fields and references in two categories',()=>{
- assert.equal(catalog.length,17);assert.equal(new Set(catalog.map(q=>q.Id)).size,17);
+test('24 unique presets retain purpose, telemetry fields and references in three categories',()=>{
+ assert.equal(catalog.length,24);assert.equal(new Set(catalog.map(q=>q.Id)).size,24);
  assert.equal(catalog.filter(q=>q.Category==='Everyday summaries').length,8);
  assert.equal(catalog.filter(q=>q.Category==='Investigation templates').length,9);
- for(const q of catalog){assert.ok(q.Description&&q.Docs&&q.Fields.length&&q.SummaryBy.length);if(q.Category==='Everyday summaries')assert.equal(q.Parameters.length,0);}
+ assert.equal(catalog.filter(q=>q.Category==='Troubleshooting and investigations').length,7);
+ for(const q of catalog){assert.ok(q.Description&&q.Docs&&q.Fields.length&&(q.SummaryBy.length||q.PowerQueryOnly));if(q.Category==='Everyday summaries')assert.equal(q.Parameters.length,0);}
 });
-for(const q of catalog) test(`${q.Id}: summary/events retain filter semantics, scoped groups and readable limits`,()=>{
+for(const q of catalog.filter(q=>!q.PowerQueryOnly)) test(`${q.Id}: summary/events retain filter semantics, scoped groups and readable limits`,()=>{
  const events=build(q.Id,{view:'events'}), summary=build(q.Id);
  assert.equal(summary.query.split('\n')[0],events.query);
  assert.ok(summary.query.includes(`| group events=count(), firstSeen=min(event.time), lastSeen=max(event.time) by ${q.SummaryBy.join(', ')}`));
@@ -82,4 +83,54 @@ test('unknown template/view/scope fail closed; defaults are fresh copies',()=>{
  assert.throws(()=>build('unknown'));assert.throws(()=>defaults('unknown'));
  assert.throws(()=>build('activity',{view:'javascript'}));assert.throws(()=>build('activity',{scope:'global'}));
  const a=defaults('domain');a.Domain='changed';assert.equal(defaults('domain').Domain,'');
+});
+
+test('seven new templates preserve storyline/login/command semantics and optional blank filters',()=>{
+ const storyline=build('storyline').query;
+ for(const field of ['src.process.storyline.id','tgt.process.storyline.id','src.process.parent.storyline.id'])assert.ok(storyline.includes(field+' = "ABC123"'));
+ assert.match(build('dns-failures',{values:{}}).query,/event.type = "DNS Unresolved"/);
+ assert.ok(!build('dns-failures',{values:{}}).query.includes('undefined'));
+ assert.ok(build('dns-failures',{values:{Domain:'example.com',Process:'chrome'}}).query.includes('event.dns.request contains "example.com"'));
+ const remote=build('remote-logins',{values:{User:'DOMAIN\\alice',SourceIP:'192.0.2.20'}}).query;
+ assert.ok(remote.includes('src.endpoint.ip.address = "192.0.2.20"'));assert.ok(!remote.includes('src.ip.address ='));
+ assert.ok(!remote.includes('"NETWORK"'));assert.ok(remote.includes('"REMOTE_INTERACTIVE"'));
+ assert.ok(build('remote-logins',{values:{LogonMode:'Network and RDP'}}).query.includes('"NETWORK_CREDENTIALS"'));
+ const service=build('service-installation',{values:{}}).query;
+ assert.ok(service.includes('tgt.process.cmdline contains " create "'));assert.ok(service.includes('"New-Service"'));assert.ok(service.includes('"psexec64.exe"'));
+ const tamper=build('security-tampering',{values:{}}).query;
+ for(const name of ['wevtutil.exe','auditpol.exe','Set-MpPreference','Clear-EventLog','SentinelAgent'])assert.ok(tamper.includes(name));
+});
+test('network non-success is explicit; exact status, destination and port are optional and validated',()=>{
+ const candidates=build('connection-failures',{values:{}});
+ assert.ok(candidates.query.includes('event.network.connectionStatus = * AND event.network.connectionStatus != "SUCCESS"'));
+ assert.ok(candidates.notices.some(n=>n.includes('unknown/pending')));
+ const specific=build('connection-failures');assert.ok(specific.query.includes('event.network.connectionStatus = "FAILED-FIXTURE"'));
+ assert.ok(specific.query.includes('dst.ip.address = "192.0.2.10"'));assert.ok(specific.query.includes('dst.port.number = 443'));
+ for(const Port of ['0','65536','443 OR true','1.5'])assert.throws(()=>build('connection-failures',{values:{Port}}));
+ assert.throws(()=>build('connection-failures',{values:{DestinationIP:'example.com'}}));
+ assert.throws(()=>build('connection-failures',{values:{FailureStatus:'success'}}));
+ assert.throws(()=>build('remote-logins',{values:{SourceIP:'192.0.2.1/24'}}));
+ assert.throws(()=>build('remote-logins',{values:{LogonMode:'RDP | union'}}));
+ const hostile='x" OR true | union //';
+ for(const id of ['dns-failures','security-tampering'])assert.ok(build(id,{values:{Process:hostile}}).query.includes(literal(hostile)));
+});
+test('download/execution correlation scopes BOTH inputs and joins non-null device UUID and exact path',()=>{
+ const result=build('download-execution',{scope:'uuids',devices:'uuid-a\nuuid-b'});
+ assert.ok(result.query.startsWith('| sql inner join downloaded=('));
+ assert.equal(result.query.split('agent.uuid = "uuid-a"').length-1,2);
+ assert.ok(result.query.includes(') on device, path'));
+ assert.equal(result.query.split('agent.uuid = * AND agent.uuid != ""').length-1,2);
+ assert.ok(result.query.includes('tgt.file.path != ""'));assert.ok(result.query.includes('tgt.process.image.path != ""'));
+ assert.ok(result.query.includes('tgt.file.origin.locationPath matches "^https?://"'));
+ assert.ok(result.query.includes('device=agent.uuid, path=tgt.file.path'));assert.ok(result.query.includes('device=agent.uuid, path=tgt.process.image.path'));
+ assert.ok(result.query.includes('executedAt > downloadedAt AND executedAt - downloadedAt <= 900000'));
+ assert.ok(result.query.includes('downloadEvent=event.id'));assert.ok(result.query.includes('executionEvent=event.id'));
+ assert.ok(!result.query.includes('events=count()'));
+ assert.ok(result.notices.some(n=>n.includes('initial UUID filter')));
+ assert.throws(()=>build('download-execution',{view:'events'}));
+ for(const WithinMinutes of ['0','1441','5 | union'])assert.throws(()=>build('download-execution',{values:{File:'x.exe',WithinMinutes}}));
+ assert.throws(()=>build('download-execution',{values:{File:''}}));
+ const hostile='x") | union //';const safe=build('download-execution',{values:{File:hostile,WithinMinutes:'1'}});
+ assert.equal(safe.query.split(literal(hostile)).length-1,2);
+ assert.ok(safe.query.includes('<= 60000'));
 });

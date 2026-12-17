@@ -33,7 +33,29 @@ Nine **investigation templates**:
 | Parent → child | Exact creator/child executable names |
 | Incident timeline | UTC instant and 1–1,440 minutes on each side |
 
-**PowerQuery summary** is the default output. It groups matching telemetry, counts events, records min/max `event.time` and sorts descending by count. First/last values retain native units; supplied EDR examples use epoch milliseconds. **Events filter** produces just the underlying S1QL 2.0 filter for individual records.
+Seven **troubleshooting and investigation** additions bring the library to **24 templates**:
+
+| Template | Parameters and behavior |
+| --- | --- |
+| Process storyline activity | Required exact Storyline ID; searches source, target and source-parent storyline fields, retaining available related telemetry. |
+| DNS request failures | Explicit DNS Unresolved events; optional domain/process substrings. Missing response codes are not guessed to be failures. |
+| Connection failures / non-success statuses | Optional destination IP, TCP port (1–65,535), process and exact failure status from your console. Without an exact status, selects present values other than documented SUCCESS and warns that unknown/pending values may match. |
+| Remote logins | Optional exact user and source IP; RDP/cached remote interactive by default, optionally network logon types. Uses `src.endpoint.ip.address` for login origin and retains success/unknown/failure outcomes. Network authentication is not proof of an interactive session. |
+| Service creation / remote administration commands | Optional exact process user. Matches sc.exe create, PowerShell New-Service and PsExec/PAExec launches as candidates, not proof of installation or success. |
+| Security/logging tampering command candidates | Optional process/user; logging clears/disables, audit disabling, Defender-preference commands and stop/configuration commands mentioning named security/logging services. No argument evaluation, decoding or verdict; legitimate configuration also matches. |
+| Downloaded files followed by execution | Required file/path fragment and 1–1,440 maximum minutes after download (default 15); PowerQuery-only correlation, described below. |
+
+Optional fields may be left blank to omit their restriction. Provided values use the same validated/quoted parameter handling as other templates. The new grouped summaries include agent UUID as well as endpoint name so same-named endpoints are not silently combined.
+
+### Download/execution correlation
+
+This template uses a documented **sql inner join**, retaining all matching pairs. The download input is a File Creation event with an HTTP(S) `tgt.file.origin.locationPath`; the execution input is a Process Creation event. Both require nonempty agent UUID/path and recorded event time, join on **agent UUID and exact recorded path**, then require `executedAt > downloadedAt` and a gap no greater than the chosen minutes (EDR epoch milliseconds). Output preserves both event IDs, times, path, origin URL, downloader, executable and command line. Equal millisecond timestamps are excluded because they do not establish later execution.
+
+It yields **candidate pairs**, not proof of the same file contents or malicious execution. Multiple downloads/launches can multiply rows. Renames, differing path case, temporary download names, absent origin fields and interpreter-launched scripts can be missed. Use a specific file/path, device UUIDs and a narrow console time range; joins can be expensive. The optional Events-filter view is disabled for this template because an individual-event filter cannot express the relationship; preview text describes pairs rather than event counts.
+
+Device filters chosen on this page are inserted into **both join inputs**. An initial filter added by CLI option 6 does not automatically constrain independent subqueries. When pasting the correlation into the CLI, set device UUIDs here too and choose matching CLI devices/accounts/time. Console/account permissions and retention still apply. The page never runs the query.
+
+**PowerQuery summary** is the default output for ordinary templates; the download/execution template uses **PowerQuery correlation**. It groups matching telemetry, counts events, records min/max `event.time` and sorts descending by count. First/last values retain native units; supplied EDR examples use epoch milliseconds. **Events filter** produces just the underlying S1QL 2.0 filter for individual records.
 
 Optional endpoint-name or agent-UUID filters accept 1–20 devices, one per line. Names may be duplicated across accounts; UUIDs are preferable. These filters are not an access boundary. Choose the correct accounts/devices, **time range and result limits in SentinelOne**. This tool does not launch queries or determine completeness.
 
@@ -47,10 +69,10 @@ Process Creation uses `src.process` for the creator and `tgt.process` for the ne
 
 DNS matching does not search arbitrary URLs. IP matching uses exact recorded source/destination strings, not a network scan; equivalent IPv6 representations may differ. User identities (bare name, DOMAIN\\user, UPN) are not assumed equivalent. Command-line text is not decoded; file/path searches do not scan arbitrary command-line arguments. Missing telemetry depends on OS, agent, policy, permissions, retention and ingestion. No matches does not prove absence, and a match is not a malicious verdict.
 
-Parameter values are validated and quoted with JSON-compatible string escaping, never evaluated as query syntax or JavaScript. Single-pass replacement prevents placeholder text inside a value becoming another parameter. Operators, grouping fields and directions come only from the reviewed catalog. Hashes/IPs/time windows have type checks; blank/control-containing/excessive inputs disable copying. All user-derived display uses DOM text/value properties. No joins, unions, lookup writes or saved-search actions are generated.
+Parameter values are validated and quoted with JSON-compatible string escaping, never evaluated as query syntax or JavaScript. Single-pass replacement prevents placeholder text inside a value becoming another parameter. Operators, grouping fields and directions come only from the reviewed catalog. Hashes/IPs/time windows have type checks; blank required/control-containing/excessive inputs disable copying; blank optional fields are omitted. All user-derived display uses DOM text/value properties. Only the reviewed download/execution template generates a read-only join. No unions, lookup writes or saved-search actions are generated.
 
 ## Maintenance and validation
 
-`catalog.mjs` is the canonical data source for all 17 presets; `engine.mjs` builds query strings and `app.mjs` renders controls. This is a standalone static page using the existing dark Workbench styles, with no build-time dependencies.
+`catalog.mjs` is the canonical data source for all 24 presets; `engine.mjs` builds query strings and `app.mjs` renders controls. This is a standalone static page using the existing dark Workbench styles, with no build-time dependencies.
 
-Run `node --test tests/Test-S1QueryBuilder.mjs`. It covers every preset, both views, string escaping/injection, typed parameters, device filters and incident bounds. `tests/Test-S1QueryBuilderUI.cjs` exercises live preview, copy/fallback, invalid-input clearing, DOM safety, reset, no remote/API requests and desktop/mobile layout using Playwright and a local static server. CLI API tests remain separate and synthetic. No live SentinelOne token or customer console was used.
+Run `node --test tests/Test-S1QueryBuilder.mjs`. It covers every preset, both views, string escaping/injection, typed parameters, device filters, optional parameters, remote-login semantics, port/status validation, incident bounds and both-input scoping/strict ordering for download correlation. `tests/Test-S1QueryBuilderUI.cjs` exercises live preview, copy/fallback, invalid-input clearing, DOM safety, reset, no remote/API requests and desktop/mobile layout using Playwright and a local static server. CLI API tests remain separate and synthetic. No live SentinelOne token or customer console was used.
