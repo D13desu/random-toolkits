@@ -33,7 +33,7 @@ Nine **investigation templates**:
 | Parent → child | Exact creator/child executable names |
 | Incident timeline | UTC instant and 1–1,440 minutes on each side |
 
-Seven **troubleshooting and investigation** additions bring the library to **24 templates**:
+Seven **troubleshooting and investigation** templates:
 
 | Template | Parameters and behavior |
 | --- | --- |
@@ -46,6 +46,25 @@ Seven **troubleshooting and investigation** additions bring the library to **24 
 | Downloaded files followed by execution | Required file/path fragment and 1–1,440 maximum minutes after download (default 15); PowerQuery-only correlation, described below. |
 
 Optional fields may be left blank to omit their restriction. Provided values use the same validated/quoted parameter handling as other templates. The new grouped summaries include agent UUID as well as endpoint name so same-named endpoints are not silently combined.
+
+Ten **infected-machine investigation** templates bring the library to **34 templates**:
+
+| Template | Parameters / interpretation |
+| --- | --- |
+| IIS lineage and activity by process UID | Storyline ID and optional worker UID. Unlike the basic storyline summary, groups source/parent/target UIDs with event type so recorded relationships remain inspectable. Only Process Creation is a creator/child edge; no recursive/complete tree is inferred. |
+| Files written by process/storyline | Select Process UID or Storyline ID and its recorded value; optional path. Attributes File Creation/Modification to the **source** identity, not to whichever process appears as target. |
+| Connections and DNS by storyline | Source storyline ID; group domains, destination IPs/ports, process UIDs and reported status. Requests are not proof of transfer or C2. |
+| Web-root file changes | Required absolute root directory, optional single extension. Anchored literal directory boundary applies to current/old rename paths; extension and root must match the same path. Windows paths use case-insensitive matching, POSIX paths case-sensitive matching. Deployments also match. |
+| Module loads / unusual-path candidates | Source process UID/storyline; optional module path and common user/temp-directory view. Uses documented module.path/sha1/md5 fields; path heuristics do not inspect ACLs or establish signature/injection status. |
+| Persistence activity candidates | Optional exact user/storyline and path fragment. Task events, service/Run-prefixed registry activity and selected creation commands; not complete persistence coverage or proof a change succeeded. |
+| Credential-access candidates | Optional process/user. Recorded LSASS cross-process operations, selected dump/hive-save/tool/filename candidates; exposes accessRights without guessing its bitmask meaning. Handle access is not credential theft and legitimate security tooling can match. |
+| Lateral-movement candidates | Optional source device name, user and destination IP. Uses correct source/user fields for each event branch. Destination IP deliberately narrows to outgoing connection candidates; login/tool destination fields are not invented. |
+| Payload prevalence across agent identities | Hash, exact filename, path fragment or command text. Summary groups by agent UUID, retains newest endpoint name and min/max event.time, then counts those groups with overall_count(). Reinstalls/renames and account/device/time/retention/server limits constrain interpretation. |
+| Recorded activity after containment | Required device UUID/name and UTC timestamp. Filters event.time from that instant; does not assert containment happened or failed, and local activity can continue under network isolation. Delayed ingestion and clock errors require review. |
+
+Use device UUID filters for focused UID/storyline pivots. For prevalence, widen the device/account scope deliberately: existing filters are retained, never silently removed. Prevalence counts **agent identities**, not guaranteed physical machines; counts are computed from grouped query rows before the displayed row limit, subject to server omissions/caps. Unknown/missing UUIDs are excluded from that count.
+
+For post-containment searches, set the console time range to cover containment through now. The supplied timestamp is an event-time pivot, not an ingestion timestamp or an API-verified isolation/remediation record. Future timestamps are rejected; delayed arrival of older events does not itself establish new execution after containment. Global device filters intersect with the required device.
 
 ### Download/execution correlation
 
@@ -69,10 +88,10 @@ Process Creation uses `src.process` for the creator and `tgt.process` for the ne
 
 DNS matching does not search arbitrary URLs. IP matching uses exact recorded source/destination strings, not a network scan; equivalent IPv6 representations may differ. User identities (bare name, DOMAIN\\user, UPN) are not assumed equivalent. Command-line text is not decoded; file/path searches do not scan arbitrary command-line arguments. Missing telemetry depends on OS, agent, policy, permissions, retention and ingestion. No matches does not prove absence, and a match is not a malicious verdict.
 
-Parameter values are validated and quoted with JSON-compatible string escaping, never evaluated as query syntax or JavaScript. Single-pass replacement prevents placeholder text inside a value becoming another parameter. Operators, grouping fields and directions come only from the reviewed catalog. Hashes/IPs/time windows have type checks; blank required/control-containing/excessive inputs disable copying; blank optional fields are omitted. All user-derived display uses DOM text/value properties. Only the reviewed download/execution template generates a read-only join. No unions, lookup writes or saved-search actions are generated.
+Parameter values are validated and quoted with JSON-compatible string escaping, never evaluated as query syntax or JavaScript. Single-pass replacement prevents placeholder text inside a value becoming another parameter. Operators, grouping fields and directions come only from the reviewed catalog. Hashes/IPs/time windows have type checks; blank required/control-containing/excessive inputs disable copying; blank optional fields are omitted. All user-derived display uses DOM text/value properties. Only the reviewed download/execution template generates a read-only join. Web-root regexes escape user text and enforce a directory boundary; users do not supply regex syntax. The prevalence summary groups by UUID before counting to avoid counting endpoint renames as separate agents. No unions, lookup writes or saved-search actions are generated.
 
 ## Maintenance and validation
 
-`catalog.mjs` is the canonical data source for all 24 presets; `engine.mjs` builds query strings and `app.mjs` renders controls. This is a standalone static page using the existing dark Workbench styles, with no build-time dependencies.
+`catalog.mjs` is the canonical data source for all 34 presets; `engine.mjs` builds query strings and `app.mjs` renders controls. This is a standalone static page using the existing dark Workbench styles, with no build-time dependencies.
 
 Run `node --test tests/Test-S1QueryBuilder.mjs`. It covers every preset, both views, string escaping/injection, typed parameters, device filters, optional parameters, remote-login semantics, port/status validation, incident bounds and both-input scoping/strict ordering for download correlation. `tests/Test-S1QueryBuilderUI.cjs` exercises live preview, copy/fallback, invalid-input clearing, DOM safety, reset, no remote/API requests and desktop/mobile layout using Playwright and a local static server. CLI API tests remain separate and synthetic. No live SentinelOne token or customer console was used.
