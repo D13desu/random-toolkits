@@ -129,7 +129,7 @@ function Get-S1EventField($Event,[string]$Name) {
 }
 function ConvertTo-S1EventRow($Event) {
  $device=Get-S1EventField $Event 'endpoint.name';if(-not $device){$identity=Get-S1EventField $Event 'agent.uuid';if($identity){$device='UUID: '+$identity}else{$sourceHost=Get-S1EventField $Event 'serverHost';$device=$(if($sourceHost){'serverHost: '+$sourceHost}else{'UNKNOWN'})}}
- [pscustomobject]@{TimeUtc=(ConvertFrom-S1EventTimestamp $Event.timestamp);TimestampNs=[string]$Event.timestamp;Device=[string]$device;AgentUuid=[string](Get-S1EventField $Event 'agent.uuid');Category=[string](Get-S1EventField $Event 'event.category');Process=[string](Get-S1EventField $Event 'src.process.name');CommandLine=[string](Get-S1EventField $Event 'src.process.cmdline');User=[string](Get-S1EventField $Event 'src.process.user');DNS=[string](Get-S1EventField $Event 'event.dns.request');DestinationIP=[string](Get-S1EventField $Event 'dst.ip.address');Raw=$Event}
+ [pscustomobject]@{TimeUtc=(ConvertFrom-S1EventTimestamp $Event.timestamp);TimestampNs=[string]$Event.timestamp;Device=[string]$device;AgentUuid=[string](Get-S1EventField $Event 'agent.uuid');Category=[string](Get-S1EventField $Event 'event.category');Process=[string](Get-S1EventField $Event 'src.process.name');CommandLine=[string](Get-S1EventField $Event 'src.process.cmdline');TargetProcess=[string](Get-S1EventField $Event 'tgt.process.name');TargetCommandLine=[string](Get-S1EventField $Event 'tgt.process.cmdline');User=[string](Get-S1EventField $Event 'src.process.user');DNS=[string](Get-S1EventField $Event 'event.dns.request');DestinationIP=[string](Get-S1EventField $Event 'dst.ip.address');Raw=$Event}
 }
 function Invoke-S1EventSearch {
  param($Session,$Plan,[ValidateRange(1,600)][int]$BudgetSeconds=120)

@@ -29,6 +29,10 @@ event.category = "dns" | group count() by endpoint.name
 
 The builder preserves quoted pipe characters and scopes the leading filter with endpoint UUIDs. It rejects unbalanced leading-filter parentheses/quotes and line comments that could hide the appended scope. Custom pipeline syntax is validated by SentinelOne, not by executing it locally.
 
+## Reusable query library
+
+Main-menu **7** provides curated everyday summaries and investigation templates. It previews/copies offline and passes the chosen expression/view into this same device selection, time range, row cap, authentication, confirmation and export workflow. Incident templates supply their fixed UTC window instead of prompting for another range. JSON reports preserve preset ID/title, view, expected fields, purpose/limitations and documentation reference under `Query.Preset`. See [Query library](QUERY-LIBRARY.md).
+
 ## API contract and authentication
 
 Implemented against the user-provided **`swagger_2.1.json` Body Schema**, not its potentially inaccurate polymorphic Body Sample:
@@ -47,7 +51,7 @@ This extends the read-only diagnostics boundary with an owned **query-job lifecy
 
 LOG device filters and account IDs are explicit. In advanced PQ mode, device UUID restrictions apply to the **initial filter**; joins/unions/subqueries can read other devices within the selected authorized accounts. The preview/report says so. Account IDs remain in the request with `tenant=false`; there is no automatic global/all-device fallback.
 
-Raw LOG results display UTC time, endpoint/UUID, category, process/command line, user, DNS and destination IP when present, preserving all redacted native event fields. API timestamps are nanoseconds; display uses .NET's 100 ns precision and retains the original nanosecond value as text. Missing endpoint names fall back to a clearly labelled UUID/serverHost field rather than pretending a known device name. PQ rows retain column definitions/types and values; they may be aggregations rather than individual events, and timestamp units are not guessed.
+Raw LOG results display UTC time, endpoint/UUID, category, source and target process/command line, user, DNS and destination IP when present, preserving all redacted native event fields. API timestamps are nanoseconds; display uses .NET's 100 ns precision and retains the original nanosecond value as text. Missing endpoint names fall back to a clearly labelled UUID/serverHost field rather than pretending a known device name. PQ rows retain column definitions/types and values; they may be aggregations rather than individual events, and timestamp units are not guessed.
 
 Reports preserve the query, fixed range, selected scope, collection UTC timestamps, resolved server range, query progress/CPU/error metadata, row/page counts, estimated matches, partial flags, warnings and cleanup status. Routing headers and server query IDs are not exported. PQ column names are preserved (including `Raw`/`Console`); CSV metadata uses collision-safe `__s1_` names rather than overwriting query output. Secret-like named PQ columns are redacted in both summaries and details.
 

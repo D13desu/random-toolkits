@@ -2,7 +2,7 @@
 & {
  $ErrorActionPreference='Stop'
  $toolkitVersion='0.2.0'
- $expectedHash='680B21100E1E9A514B45F5622FFB0460AF4CA69DE1F77A552561BF07EE95E7FF'
+ $expectedHash='67E62EB593A74B9FE8FFA901D8B9ADCD8A71FD62A2E3DDB40B59EE25567FC40F'
  if($PSVersionTable.PSVersion -lt [version]'7.4'){throw 'PowerShell 7.4+ is required. Open pwsh and retry.'}
  $root=[Environment]::GetFolderPath('LocalApplicationData');if(-not $root){$root=Join-Path $HOME '.local/share'}
  $directory=Join-Path $root ('Random-Toolkits/s1/'+$toolkitVersion)

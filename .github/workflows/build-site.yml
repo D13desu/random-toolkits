@@ -85,6 +85,7 @@ jobs:
         run: |
           ./tests/Test-S1.ps1
           ./tests/Test-S1Events.ps1
+          ./tests/Test-S1QueryLibrary.ps1
 
       - name: Test AD replication health diagnostics
         shell: pwsh
@@ -179,6 +180,7 @@ jobs:
           ./tests/Sync-S1.ps1
           ./tests/Test-S1.ps1
           ./tests/Test-S1Events.ps1
+          ./tests/Test-S1QueryLibrary.ps1
 
       - name: Run safe Windows test suite on PowerShell 7
         shell: pwsh
