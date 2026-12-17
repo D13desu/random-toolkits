@@ -1,0 +1,150 @@
+#requires -Version 7.4
+$ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot '../s1/S1-Toolkit.ps1') -NoMenu
+function Assert($Value,$Message){if(-not $Value){throw ('FAIL: '+$Message)};Write-Output ('PASS: '+$Message)}
+function Throws([scriptblock]$Action){try{& $Action|Out-Null;$false}catch{$true}}
+$end=[DateTimeOffset]::UtcNow;$devices=@([pscustomobject]@{computerName='PC1';uuid='uuid-a';accountId='123'},[pscustomobject]@{computerName='PC2';uuid='uuid-b';accountId='456'})
+$plan=New-S1EventPlan $devices $end.AddHours(-4) $end LOG 'event.category = "dns"' 2
+$body=New-S1EventBody $plan
+Assert ($body.queryType -eq 'LOG' -and -not $body.tenant -and $body.accountIds.Count -eq 2 -and $body.log.filter -match 'uuid-a.*uuid-b') 'Explicit accounts and UUID filter scope the same fixed UTC window'
+Assert ($body.log.limit -eq 2 -and $body.log.ascending -eq $false -and -not $body.Contains('pq')) 'LOG request matches Swagger attributes without PQ fields'
+$pq=New-S1EventPlan $devices $end.AddHours(-1) $end PQ 'event.dns.request contains "a|b" | group count() by endpoint.name' 2
+$pqBody=New-S1EventBody $pq
+Assert ($pqBody.pq.resultType -eq 'TABLE' -and $pqBody.pq.query -match '\| limit 3$' -and -not $pqBody.Contains('log')) 'PowerQuery uses TABLE schema and a sentinel row cap; quoted pipe preserved'
+$next=New-S1EventBody $plan 'opaque/+=cursor'
+Assert ($next.log.exclusive -and $next.log.cursor -eq 'opaque/+=cursor') 'LOG continuation uses documented exclusive cursor'
+Assert (Throws {New-S1EventPlan $devices $end.AddHours(-1) $end LOG 'x=1 | group count()' 2}) 'LOG pipeline cannot be submitted as an ambiguous filter'
+Assert (Throws {New-S1EventPlan $devices $end.AddHours(-1) $end LOG ') OR true // hide' 2}) 'Unbalanced/comment filter cannot hide appended device restriction'
+Assert (Throws {New-S1EventPlan @([pscustomobject]@{uuid='x';accountId=''}) $end.AddHours(-1) $end LOG '' 2}) 'Missing account scope cannot silently become tenant/global search'
+Assert (Throws {New-S1EventPlan $devices $end.AddDays(-8) $end LOG '' 2}) 'Overbroad time window rejected'
+Assert ((ConvertFrom-S1EventTimestamp '1700000000123456789') -eq '2023-11-14T22:13:20.1234567+00:00') 'Nanosecond epoch conversion avoids floating-point precision loss'
+
+$creation=ConvertTo-S1EventRow ([pscustomobject]@{timestamp=1700000000000000000L;values=[pscustomobject]@{'src.process.name'='w3wp.exe';'src.process.cmdline'='worker';'tgt.process.name'='powershell.exe';'tgt.process.cmdline'='powershell.exe -File example.ps1'}})
+Assert ($creation.Process -eq 'w3wp.exe' -and $creation.TargetProcess -eq 'powershell.exe' -and $creation.TargetCommandLine.Contains('example.ps1')) 'Event summary preserves both creator and newly launched process/command line'
+
+# Real HttpClient boundary with a synthetic handler; no remote HTTP.
+Add-Type -TypeDefinition @'
+using System;
+using System.Net;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
+public class S1EventFixtureHandler : HttpMessageHandler {
+ public int Status=200; public string Json="{}"; public string Tag="route-1"; public int Calls;
+ public string Method,Uri,Auth,Forward,Content;
+ protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken cancel) {
+  Calls++;Method=req.Method.Method;Uri=req.RequestUri.ToString();Auth=req.Headers.Authorization.ToString();
+  Forward=req.Headers.Contains("X-Dataset-Query-Forward-Tag") ? string.Join("",req.Headers.GetValues("X-Dataset-Query-Forward-Tag")) : "";
+  Content=req.Content==null ? "" : await req.Content.ReadAsStringAsync();
+  var response=new HttpResponseMessage((HttpStatusCode)Status);response.Content=new StringContent(Json);
+  if(Tag!=null) response.Headers.TryAddWithoutValidation("X-Dataset-Query-Forward-Tag",Tag);
+  return response;
+ }
+}
+'@
+$secret='SYNTHETIC-EVENT-SECRET-ONLY';$session=New-S1Session 'https://console.example.test' (ConvertTo-SecureString 'SYNTHETIC-MGMT-SECRET' -AsPlainText -Force)
+$session.EventToken=ConvertTo-SecureString $secret -AsPlainText -Force
+$session.Client.Dispose();$handler=[S1EventFixtureHandler]::new();$session.Client=[Net.Http.HttpClient]::new($handler)
+$handler.Json='{"id":"query-1","data":null,"stepsCompleted":0,"stepsTotal":1}'
+$reply=Invoke-S1EventWire $session Launch -Body $body
+Assert ($handler.Method -eq 'POST' -and $handler.Uri -eq 'https://console.example.test/sdl/v2/api/queries' -and $handler.Auth -eq ('Bearer '+$secret)) 'Launch is the fixed SDL query resource with Bearer service authentication'
+Assert (($handler.Content|ConvertFrom-Json).queryType -eq 'LOG' -and $reply.Tag -eq 'route-1') 'JSON request and required routing response header preserved'
+Assert (Throws {Invoke-S1EventWire $session Delete -Id 'unowned-agent-id'}) 'No arbitrary query/endpoint DELETE can be dispatched'
+$session.EventQueries['query-1']=[pscustomobject]@{Origin=$session.Origin;Tag='route-1'}
+$null=Invoke-S1EventWire $session Poll -Id 'query-1' -LastStep 4
+Assert ($handler.Method -eq 'GET' -and $handler.Uri -match '\?lastStepSeen=4$' -and $handler.Forward -eq 'route-1') 'Poll sends required lastStepSeen and original routing tag'
+$session.EventQueries['evil']=[pscustomobject]@{Origin='https://other.example.test';Tag='x'}
+Assert (Throws {Invoke-S1EventWire $session Poll -Id evil}) 'Foreign-origin ownership cannot be reused'
+$session.EventQueries.Remove('evil')
+$handler.Status=204;$null=Remove-S1OwnedQuery $session 'query-1'
+Assert ($handler.Method -eq 'DELETE' -and $handler.Forward -eq 'route-1' -and $session.EventQueries.Count -eq 0) 'Owned-query DELETE acknowledges 204 and releases only local ownership'
+$handler.Status=200;$handler.Json='{"id":"q","data":{"matches":[{"values":{"text":"'+$secret+'","apiToken":"hidden"}}]}}'
+$reply=Invoke-S1EventWire $session Launch -Body $body
+Assert (($reply.Body|ConvertTo-Json -Depth 20) -notmatch $secret -and $reply.Body.data.matches[0].values.apiToken -eq '[REDACTED]') 'Service-token echoes and secret fields redacted'
+$handler.Json='{"id":"q","data":{"columns":[{"name":"count","cellType":"NUMBER"}],"values":[[1]],"warnings":[],"omittedEvents":0,"discardedArrayItems":0,"partialResultsDueToTimeLimit":false}}'
+$reply=Invoke-S1EventWire $session Launch -Body $pqBody
+Assert ($reply.Body.data.values -is [array] -and $reply.Body.data.values[0] -is [array] -and $reply.Body.data.values[0][0] -eq 1) 'HTTP parsing/redaction preserves a one-row one-column PowerQuery matrix'
+
+# Exercise the endpoint picker with the real cache path and synthetic menu choices.
+$session.Cache['agents']=[pscustomobject]@{Records=$devices;Complete=$true}
+$originalMenu=${function:Show-PcMenu};$script:pickerCalls=0
+function Show-PcMenu {param($Title,$Items,$State,[switch]$Filterable,$Commands,$HeaderLines);$script:pickerCalls++;if($script:pickerCalls -le 2){return [pscustomobject]@{Action='Select';Item=$Items[$script:pickerCalls-1]}};[pscustomobject]@{Action='Command';Command='D'}}
+try{$picked=Select-S1EventDevices $session;Assert ($picked.Count -eq 2 -and @($picked.uuid|Select-Object -Unique).Count -eq 2) 'Device picker toggles multiple endpoints before completing selection'}finally{Set-Item Function:Show-PcMenu $originalMenu}
+
+# Lifecycle mock responses use exactly the supplied Swagger QueryResult/LogResultData/TableResultData shapes.
+$originalWire=${function:Invoke-S1EventWire};$script:replies=[Collections.Generic.Queue[object]]::new();$script:calls=[Collections.Generic.List[object]]::new()
+function Reply($Body,$Status=200,$Tag='route-fixture'){[pscustomobject]@{Status=$Status;Valid=$true;Tag=$Tag;Body=$Body}}
+function Query($Id,$Data,$Step=1,$Total=1){[pscustomobject]@{id=$Id;data=$Data;stepsCompleted=$Step;stepsTotal=$Total;error=$null;resolvedTimeRange=[pscustomobject]@{start=1700000000000000000;end=1700001000000000000}}}
+function Event($Cursor,$Time,$Device='PC1'){[pscustomobject]@{cursor=$Cursor;timestamp=[long]$Time;values=[pscustomobject]@{'endpoint.name'=$Device;'agent.uuid'='uuid-a';'event.category'='dns';'event.dns.request'='example.test'};serverInfo=[pscustomobject]@{serverHost=$Device}}}
+function Invoke-S1EventWire {param($Session,$Operation,$Body,$Id,$LastStep);$script:calls.Add([pscustomobject]@{Operation=$Operation;Body=$Body;Id=$Id;Step=$LastStep});if($Operation -eq 'Delete'){return (Reply $null 204)};if(-not $script:replies.Count){throw 'Fixture queue exhausted'};$next=$script:replies.Dequeue();if($next -is [string]){throw $next};$next}
+function Wait-S1EventPoll {}
+$session.EventQueries.Clear();$script:replies.Enqueue((Reply (Query 'q1' $null 2 4)));$script:replies.Enqueue((Reply (Query 'q1' ([pscustomobject]@{matches=@((Event 'old' 1700000000000000000),(Event 'new' 1700000001000000000));estimatedMatchCount=2}) 4 4)))
+# Two rows fill limit=2: output is conservatively capped and continuation remains possible.
+$report=Invoke-S1EventSearch $session $plan
+Assert ($report.Results.Count -eq 2 -and $report.Results[0].Device -eq 'PC1' -and $report.Results[0].TimestampNs -eq '1700000001000000000') 'Ascending API results browsed newest-first with original nanoseconds'
+Assert ($script:calls[1].Operation -eq 'Poll' -and $script:calls[1].Step -eq 2) 'Actual lifecycle advances lastStepSeen from API progress'
+Assert ($script:calls[-1].Operation -eq 'Delete' -and $session.EventQueries.Count -eq 0) 'Successful query cleaned up before displaying results'
+Assert (-not $report.Complete -and $report.HasMore) 'A full configured result cap is never certified exhaustive'
+# Continue backwards: API response is ascending; next request must use oldest cursor, not the last wire event.
+$many=New-S1EventPlan $devices $end.AddHours(-1) $end LOG '' 501
+$first=@(for($i=0;$i -lt 500;$i++){Event ('c'+$i) 1700000000000000000L})
+$script:calls.Clear();$script:replies.Enqueue((Reply (Query 'page1' ([pscustomobject]@{matches=$first;estimatedMatchCount=500}))));$script:replies.Enqueue((Reply (Query 'page2' ([pscustomobject]@{matches=@();estimatedMatchCount=500}))))
+$paged=Invoke-S1EventSearch $session $many
+$launches=@($script:calls|Where-Object Operation -eq Launch)
+Assert ($launches.Count -eq 2 -and $launches[1].Body.log.cursor -eq 'c0' -and $launches[1].Body.log.exclusive) 'Next page uses oldest wire cursor even for equal timestamps, with exclusive=true'
+Assert ($paged.Complete -and $paged.Results.Count -eq 500 -and $paged.Pages -eq 2) 'Exhausted cursor pages retain all unique events'
+# Empty result / API error / expired query / partial earlier pages / malformed routing.
+$script:replies.Enqueue((Reply (Query 'empty' ([pscustomobject]@{matches=@();estimatedMatchCount=0}))))
+$empty=Invoke-S1EventSearch $session $plan
+Assert ($empty.Complete -and $empty.Results.Count -eq 0 -and $empty.Cleanup[0] -eq 'Deleted') 'Completed empty search still performs required cleanup'
+$script:replies.Enqueue((Reply (Query 'broken' $null 0 1)));$script:replies.Enqueue((Reply $null 404))
+$failed=Invoke-S1EventSearch $session $plan
+Assert (-not $failed.Complete -and ($failed.Errors -join ' ') -match 'HTTP 404' -and $session.EventQueries.Count -eq 0) 'Query expiry remains UNKNOWN and cleanup runs'
+$script:replies.Enqueue((Reply (Query 'denied' $null 0 1)));$script:replies.Enqueue((Reply ([pscustomobject]@{id='different';data=$null})))
+$failed=Invoke-S1EventSearch $session $plan
+Assert (-not $failed.Complete -and ($failed.Errors -join ' ') -match 'mismatched') 'Wrong query ID is never followed'
+$script:replies.Enqueue((Reply $null 403))
+$denied=Invoke-S1EventSearch $session $plan
+Assert (-not $denied.Complete -and $session.Connected -and $session.Token.Length -gt 0) 'SDL permission denial preserves working management diagnostics'
+# Query errors are not an empty success.
+$errorResult=Query 'error' $null;$errorResult.error=[pscustomobject]@{message='Invalid field'};$script:replies.Enqueue((Reply $errorResult))
+$errorReport=Invoke-S1EventSearch $session $plan
+Assert (-not $errorReport.Complete -and ($errorReport.Errors -join ' ') -match 'Invalid field') 'Structured QueryResult.error preserved as a failed search'
+# PowerQuery TABLE data, omission flags, arbitrary column names and credential redaction.
+$table=[pscustomobject]@{columns=@([pscustomobject]@{name='endpoint.name';cellType='STRING'},[pscustomobject]@{name='Raw';cellType='STRING'},[pscustomobject]@{name='Console';cellType='STRING'},[pscustomobject]@{name='password';cellType='STRING'});values=@(,@('PC1','raw-column','original-console','sensitive'));warnings=@();omittedEvents=0;discardedArrayItems=0;partialResultsDueToTimeLimit=$false;matchCount=1}
+$script:replies.Enqueue((Reply (Query 'pq1' $table)))
+$pqReport=Invoke-S1EventSearch $session $pq
+Assert ($pqReport.Complete -and $pqReport.Results[0].Raw -eq 'raw-column' -and $pqReport.Results[0].Console -eq 'original-console') 'PowerQuery preserves column names that overlap wrapper fields'
+Assert ($pqReport.Results[0].password -eq '[REDACTED]' -and $pqReport.Records[0].password -eq '[REDACTED]') 'Sensitive PQ column values redacted in summary and detailed exports'
+$table.omittedEvents=5;$script:replies.Enqueue((Reply (Query 'pq2' $table)))
+$pqPartial=Invoke-S1EventSearch $session $pq
+Assert (-not $pqPartial.Complete -and $pqPartial.Warnings.Count -gt 0) 'Server omissions cannot be labelled complete'
+# Cleanup failure stops new launches and remains recoverable only with the original session ownership.
+$realMock=${function:Invoke-S1EventWire}
+function Invoke-S1EventWire {param($Session,$Operation,$Body,$Id,$LastStep);if($Operation -eq 'Delete'){return (Reply $null 503)};& $realMock -Session $Session -Operation $Operation -Body $Body -Id $Id -LastStep $LastStep}
+$script:replies.Enqueue((Reply (Query 'leftover' ([pscustomobject]@{matches=@();estimatedMatchCount=0}))))
+$unclean=Invoke-S1EventSearch $session $plan
+Assert (-not $unclean.Complete -and $session.EventQueries.ContainsKey('leftover')) 'Unconfirmed cleanup is visible and ownership retained'
+Assert (Throws {Invoke-S1EventSearch $session $plan}) 'Pending cleanup prevents accumulating unowned server jobs'
+Set-Item Function:Invoke-S1EventWire $realMock
+$null=Remove-S1OwnedQuery $session 'leftover'
+# Cancellation still cleans the owned job before propagating.
+$script:replies.Enqueue((Reply (Query 'cancelled' $null 0 1)))
+function Wait-S1EventPoll {throw [OperationCanceledException]::new('fixture cancellation')}
+Assert (Throws {Invoke-S1EventSearch $session $plan}) 'Cancelled query propagates cancellation'
+Assert ($session.EventQueries.Count -eq 0) 'Cancellation cleans up the owned query'
+
+$temp=Join-Path ([IO.Path]::GetTempPath()) ('s1-events-'+[guid]::NewGuid().ToString('N'));$null=New-Item -ItemType Directory -Path $temp
+try{
+ $file=Join-Path $temp 'events.csv';$null=Export-S1Report $pqReport $file CSV;$csv=Import-Csv $file
+ Assert ($csv.Console -eq 'original-console' -and $csv.__s1_Console -eq $session.Origin) 'CSV metadata does not overwrite query output columns'
+ $json=Join-Path $temp 'events.json';$null=Export-S1Report $pqReport $json JSON;$text=[IO.File]::ReadAllText($json)
+ Assert ($text -notmatch $secret -and $text -notmatch 'route-fixture' -and $text -notmatch 'SYNTHETIC-MGMT-SECRET') 'Reports export no token or routing header'
+}finally{Remove-Item -LiteralPath $temp -Recurse -Force}
+$script:replies.Enqueue((Reply $null 401))
+$rejectedPlan=New-S1EventPlan $devices $end.AddHours(-1) $end LOG ('event.dns.request = "'+$secret+'"') 2
+$expired=Invoke-S1EventSearch $session $rejectedPlan
+Assert (($expired|ConvertTo-Json -Depth 40) -notmatch $secret) 'Rejected service credential is redacted before disposal, including query text'
+Assert ($null -eq $session.EventToken -and $session.Connected -and $session.Token.Length -gt 0) 'SDL 401 clears only the rejected search credential, preserving MGMT access'
+Disconnect-S1Session $session
+Write-Output 'SentinelOne Event Search tests passed; all HTTP/query data synthetic, no customer console queried.'

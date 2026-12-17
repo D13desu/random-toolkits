@@ -1,0 +1,190 @@
+# SDL Long Running Query contract from the supplied swagger_2.1.json.
+# POST launches a read query; GET polls it; DELETE only releases this client's owned query job.
+function Protect-S1EventValue($Value,$Session) {
+ $safe=$Value
+ foreach($token in @($Session.Token,$Session.EventToken)){
+  if(-not $token){continue};$pointer=[IntPtr]::Zero;$plain=''
+  try{$pointer=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($token);$plain=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer);$safe=Protect-S1Value -Value $safe -Secret $plain}
+  finally{$plain='';if($pointer -ne [IntPtr]::Zero){[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)}}
+ }
+ $safe
+}
+function New-S1EventPlan {
+ param([object[]]$Devices,[DateTimeOffset]$Start,[DateTimeOffset]$End,[ValidateSet('LOG','PQ')][string]$Mode='LOG',[string]$Expression='',[ValidateRange(1,10000)][int]$Limit=1000)
+ if($Devices.Count -lt 1 -or $Devices.Count -gt 20){throw 'Select 1-20 endpoints.'}
+ if($End -le $Start -or ($End-$Start).TotalDays -gt 7 -or $End -gt [DateTimeOffset]::UtcNow.AddMinutes(1)){throw 'Choose an increasing time window of at most 7 days, ending no later than now.'}
+ if($Expression.Length -gt 16000 -or $Expression -match '[\x00-\x1f\x7f]'){throw 'Use a single-line expression up to 16000 characters without control characters.'}
+ $uuid=@();$accounts=@();$names=@()
+ foreach($device in $Devices){
+  if([string]$device.uuid -notmatch '^[A-Za-z0-9._:-]{1,256}$' -or [string]$device.accountId -notmatch '^\d{1,32}$'){throw 'Each selected endpoint needs its reported UUID and account ID; no name-only or global-scope fallback.'}
+  $uuid+=[string]$device.uuid;$accounts+=[string]$device.accountId;$names+=[string]$device.computerName
+ }
+ $uuid=@($uuid|Select-Object -Unique);$accounts=@($accounts|Select-Object -Unique)
+ $scope='('+((@($uuid|ForEach-Object {'agent.uuid = "'+$_+'"'})) -join ' OR ')+')'
+ # Locate the first real pipeline separator, respecting quotes/escapes. Reject unbalanced filters/comments.
+ $quote=[char]0;$escaped=$false;$depth=0;$split=-1
+ for($i=0;$i -lt $Expression.Length;$i++){
+  $ch=$Expression[$i]
+  if($escaped){$escaped=$false;continue}
+  if($quote -ne [char]0){if($ch -eq '\'){$escaped=$true}elseif($ch -eq $quote){$quote=[char]0};continue}
+  if($ch -in @([char]34,[char]39)){$quote=$ch;continue}
+  if($ch -eq '/' -and $i+1 -lt $Expression.Length -and $Expression[$i+1] -eq '/'){throw 'Single-line query comments are not supported; they can hide the device filter.'}
+  if($ch -eq '('){$depth++};if($ch -eq ')'){$depth--;if($depth -lt 0){throw 'Unbalanced filter parentheses.'}}
+  if($ch -eq '|'){if($depth -ne 0){throw 'Pipeline inside an unclosed filter is not supported.'};$split=$i;break}
+ }
+ if($split -lt 0 -and ($depth -ne 0 -or $quote -ne [char]0 -or $escaped)){throw 'Unterminated filter quote/parentheses.'}
+ if($Mode -eq 'LOG' -and $split -ge 0){throw 'Use PowerQuery mode for expressions containing pipeline commands.'}
+ $leading=if($split -ge 0){$Expression.Substring(0,$split).Trim()}else{$Expression.Trim()}
+ $pipeline=if($split -ge 0){$Expression.Substring($split)}else{''}
+ $filter=if($leading){'('+ $leading +') AND '+$scope}else{$scope}
+ $query=if($Mode -eq 'PQ'){$filter+' '+$pipeline+' | limit '+($Limit+1)}else{$filter}
+ [pscustomobject]@{Mode=$Mode;Query=$query.Trim();StartUtc=$Start.ToUniversalTime().ToString('o');EndUtc=$End.ToUniversalTime().ToString('o');StartMs=$Start.ToUnixTimeMilliseconds().ToString([Globalization.CultureInfo]::InvariantCulture);EndMs=$End.ToUnixTimeMilliseconds().ToString([Globalization.CultureInfo]::InvariantCulture);AccountIds=$accounts;DeviceUuids=$uuid;DeviceNames=$names;Limit=$Limit;Scope=$(if($Mode -eq 'PQ'){'Selected account IDs; device UUID restriction in initial filter only. Advanced joins/unions/subqueries can reference other devices in these authorized accounts.'}else{'Selected account IDs and endpoint UUID filter; token/retention/data-source visibility still applies.'})}
+}
+function New-S1EventBody($Plan,[string]$Cursor='') {
+ $body=[ordered]@{queryType=$Plan.Mode;queryPriority='LOW';tenant=$false;accountIds=@($Plan.AccountIds);startTime=$Plan.StartMs;endTime=$Plan.EndMs}
+ if($Plan.Mode -eq 'LOG'){
+  $body['log']=[ordered]@{filter=$Plan.Query;limit=[math]::Min(500,$Plan.Limit);ascending=$false}
+  if($Cursor){$body['log']['cursor']=$Cursor;$body['log']['exclusive']=$true}
+ }elseif($Plan.Mode -eq 'PQ'){$body['pq']=[ordered]@{query=$Plan.Query;resultType='TABLE';frequency='LOW'}}else{throw 'Unsupported search mode.'}
+ $body
+}
+function New-S1EventUri($Session,[ValidateSet('Launch','Poll','Delete')][string]$Operation,[string]$Id='',[int]$LastStep=0) {
+ if(-not $Session.EventToken -or -not $Session.Client){throw 'Configure an Event Search service token first.'}
+ if($Operation -eq 'Launch'){if(-not $Session.Connected){throw 'Connect to a console first.'};return [uri]($Session.Origin+'/sdl/v2/api/queries')}
+ if(-not $Id -or $Id.Length -gt 4096 -or $Id -notmatch '^[A-Za-z0-9_+=/-]+$' -or -not $Session.EventQueries.ContainsKey($Id)){throw 'Only a query launched and registered by this session can be polled/deleted.'}
+ $owned=$Session.EventQueries[$Id]
+ if($owned.Origin -ne $Session.Origin -or -not $owned.Tag -or $owned.Tag.Length -gt 8192 -or $owned.Tag -match '[\x00-\x1f\x7f]'){throw 'Owned query origin/routing header unavailable; refusing an unverified request.'}
+ $path=$Session.Origin+'/sdl/v2/api/queries/'+[uri]::EscapeDataString($Id)
+ if($Operation -eq 'Poll'){if($LastStep -lt 0){throw 'Invalid lastStepSeen.'};$path+='?lastStepSeen='+$LastStep}
+ [uri]$path
+}
+function Invoke-S1EventWire {
+ param($Session,[ValidateSet('Launch','Poll','Delete')][string]$Operation,$Body=$null,[string]$Id='',[int]$LastStep=0)
+ $uri=New-S1EventUri $Session $Operation $Id $LastStep
+ $method=switch($Operation){'Launch'{'POST'} 'Poll'{'GET'} 'Delete'{'DELETE'}}
+ $request=$null;$response=$null;$pointer=[IntPtr]::Zero;$plain='';$cancel=[Threading.CancellationTokenSource]::new(10000)
+ try{
+  $pointer=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($Session.EventToken);$plain=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
+  if($plain -match '[^\x21-\x7e]'){throw 'Invalid token format.'}
+  $request=[Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::new($method),$uri)
+  $request.Headers.Authorization=[Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer',$plain);$request.Headers.Accept.ParseAdd('application/json')
+  if($Operation -eq 'Launch'){$request.Content=[Net.Http.StringContent]::new(($Body|ConvertTo-Json -Depth 10 -Compress),[Text.Encoding]::UTF8,'application/json')}
+  else{$null=$request.Headers.TryAddWithoutValidation('X-Dataset-Query-Forward-Tag',$Session.EventQueries[$Id].Tag)}
+  $response=$Session.Client.SendAsync($request,$cancel.Token).GetAwaiter().GetResult()
+  $tag='';$values=$null;if($response.Headers.TryGetValues('X-Dataset-Query-Forward-Tag',[ref]$values)){$tag=@($values)[0]}
+  $status=[int]$response.StatusCode;$data=$null;$valid=$true
+  if($status -eq 200){try{$raw=$response.Content.ReadAsStringAsync().GetAwaiter().GetResult();$data=Protect-S1EventValue ($raw|ConvertFrom-Json -Depth 64 -ErrorAction Stop) $Session}catch{$valid=$false}}
+  [pscustomobject]@{Status=$status;Body=$data;Valid=$valid;Tag=$tag}
+ }catch{throw 'Event Search HTTPS request failed (connection/TLS/timeout/response limit/token format). Launch was not automatically retried; server-side query ownership may be unknown.'}
+ finally{if($response){$response.Dispose()};if($request){$request.Headers.Authorization=$null;$request.Dispose()};$cancel.Dispose();$plain='';if($pointer -ne [IntPtr]::Zero){[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)}}
+}
+function Wait-S1EventPoll {Start-Sleep -Seconds 1}
+function Remove-S1OwnedQuery($Session,[string]$Id) {
+ $reply=Invoke-S1EventWire $Session Delete -Id $Id
+ if($reply.Status -in @(204,404)){$Session.EventQueries.Remove($Id);return $(if($reply.Status -eq 204){'Deleted'}else{'Already absent'})}
+ throw ('Query cleanup not confirmed (HTTP '+$reply.Status+'). No arbitrary/endpoint DELETE was attempted.')
+}
+function Read-S1QueryPage {
+ param($Session,$Body,[Diagnostics.Stopwatch]$Watch,[int]$BudgetSeconds)
+ $id='';$result=$null;$errorText='';$cleanup='No registered query';$complete=$false
+ try{
+  $reply=Invoke-S1EventWire $Session Launch -Body $Body
+  if($reply.Status -ne 200){throw ('Event Search launch HTTP '+$reply.Status+'. Check service-token permission/scope, rate limit and API access. No launch retry was made.')}
+  if(-not $reply.Valid -or -not $reply.Body){throw 'Malformed query launch response; query ownership is unknown.'}
+  $result=$reply.Body;$id=[string]$result.id
+  if(-not $id -or $id.Length -gt 4096 -or $id -notmatch '^[A-Za-z0-9_+=/-]+$'){throw 'Launch did not return a usable query ID; query ownership is unknown.'}
+  $Session.EventQueries[$id]=[pscustomobject]@{Origin=$Session.Origin;Tag=[string]$reply.Tag}
+  $null=New-S1EventUri $Session Poll $id 0
+  $step=0
+  while($true){
+   if($result.error){throw ('Query error: '+([string]$result.error.message -replace '[\x00-\x1f\x7f]',' '))}
+   if(-not $result.PSObject.Properties['data']){throw 'Query response omitted data; no empty result assumed.'}
+   if($null -ne $result.data){if($null -ne $result.stepsTotal -and $null -ne $result.stepsCompleted -and [int]$result.stepsCompleted -lt [int]$result.stepsTotal){throw 'Data arrived with incomplete progress counters; refusing to label it final.'};$complete=$true;break}
+   if($Watch.Elapsed.TotalSeconds -ge $BudgetSeconds){throw 'Search time budget reached; completed earlier pages retained.'}
+   if($null -ne $result.stepsCompleted){$n=0;if(-not [int]::TryParse([string]$result.stepsCompleted,[ref]$n) -or $n -lt $step){throw 'Invalid/decreasing query progress.'};$step=$n}
+   Wait-S1EventPoll
+   $reply=Invoke-S1EventWire $Session Poll -Id $id -LastStep $step
+   if($reply.Status -ne 200){throw ('Event Search polling HTTP '+$reply.Status+'. Results are incomplete; query may have expired or access/rate limits changed.')}
+   if(-not $reply.Valid -or -not $reply.Body -or [string]$reply.Body.id -ne $id){throw 'Malformed/mismatched poll response; no other query will be followed.'}
+   $result=$reply.Body
+  }
+ }catch [System.Management.Automation.PipelineStoppedException]{throw}catch [OperationCanceledException]{throw}catch{$errorText=$_.Exception.Message}
+ finally{
+  if($id -and $Session.EventQueries.ContainsKey($id)){
+   try{$cleanup=Remove-S1OwnedQuery $Session $id}catch{$cleanup='UNKNOWN';$errorText+=' '+$_.Exception.Message}
+  }
+ }
+ [pscustomobject]@{Complete=$complete;Cleanup=$cleanup;Error=$errorText.Trim();Result=$result}
+}
+function ConvertFrom-S1EventTimestamp($Value) {
+ try{[decimal]$ns=[decimal]::Parse([string]$Value,[Globalization.CultureInfo]::InvariantCulture);$ticks=[long][decimal]::Truncate($ns/100);[DateTimeOffset]::UnixEpoch.AddTicks($ticks).ToString('o')}catch{'UNKNOWN'}
+}
+function Get-S1EventField($Event,[string]$Name) {
+ foreach($container in @($Event.values,$Event.serverInfo)){
+  if(-not $container){continue}
+  if($container.PSObject.Properties[$Name]){return $container.$Name}
+  $node=$container;foreach($part in $Name.Split('.')){if($null -eq $node){break};$node=$node.$part};if($null -ne $node){return $node}
+ }
+ $null
+}
+function ConvertTo-S1EventRow($Event) {
+ $device=Get-S1EventField $Event 'endpoint.name';if(-not $device){$identity=Get-S1EventField $Event 'agent.uuid';if($identity){$device='UUID: '+$identity}else{$sourceHost=Get-S1EventField $Event 'serverHost';$device=$(if($sourceHost){'serverHost: '+$sourceHost}else{'UNKNOWN'})}}
+ [pscustomobject]@{TimeUtc=(ConvertFrom-S1EventTimestamp $Event.timestamp);TimestampNs=[string]$Event.timestamp;Device=[string]$device;AgentUuid=[string](Get-S1EventField $Event 'agent.uuid');Category=[string](Get-S1EventField $Event 'event.category');Process=[string](Get-S1EventField $Event 'src.process.name');CommandLine=[string](Get-S1EventField $Event 'src.process.cmdline');TargetProcess=[string](Get-S1EventField $Event 'tgt.process.name');TargetCommandLine=[string](Get-S1EventField $Event 'tgt.process.cmdline');User=[string](Get-S1EventField $Event 'src.process.user');DNS=[string](Get-S1EventField $Event 'event.dns.request');DestinationIP=[string](Get-S1EventField $Event 'dst.ip.address');Raw=$Event}
+}
+function Invoke-S1EventSearch {
+ param($Session,$Plan,[ValidateRange(1,600)][int]$BudgetSeconds=120)
+ $watch=[Diagnostics.Stopwatch]::StartNew();$start=[datetime]::UtcNow.ToString('o');$rows=[Collections.Generic.List[object]]::new();$raw=[Collections.Generic.List[object]]::new();$errors=[Collections.Generic.List[string]]::new();$warnings=[Collections.Generic.List[string]]::new();$cursors=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+ $cursor='';$pages=0;$complete=$false;$more=$false;$estimated=$null;$resolved=$null;$cleanups=@();$columnDefs=@();$diagnostics=@()
+ if($Session.EventQueries.Count){throw 'An earlier query cleanup is unconfirmed. Disconnect/reconnect or resolve that query before starting another.'}
+ while($pages -lt 50 -and $watch.Elapsed.TotalSeconds -lt $BudgetSeconds){
+  $page=Read-S1QueryPage $Session (New-S1EventBody $Plan $cursor) $watch $BudgetSeconds;$pages++;$cleanups+=@($page.Cleanup)
+  if($page.Error){$errors.Add($page.Error)}
+  $result=$page.Result;if($result){$resolved=$result.resolvedTimeRange;$diagnostics+=@($result|Select-Object stepsCompleted,stepsTotal,cpuUsage,resolvedTimeRange,error)}
+  if(-not $page.Complete -or -not $result -or $null -eq $result.data){break}
+  $data=$result.data
+  try{
+   if($Plan.Mode -eq 'LOG'){
+    if($data.matches -isnot [array]){throw 'LOG response omitted its matches array; raw shape not treated as an empty search.'}
+    if($null -eq $estimated){$estimated=$data.estimatedMatchCount}
+    # API matches always arrive ascending, even for newest-first pagination. The oldest cursor continues backwards.
+    $events=@($data.matches);[array]::Reverse($events)
+    foreach($event in $events){
+     $eventCursor=[string]$event.cursor
+     if(-not $eventCursor -or $eventCursor.Length -gt 8192 -or $eventCursor -match '[\x00-\x1f\x7f]'){throw 'An event cursor is missing/invalid; paging cannot safely continue.'}
+     if(-not $cursors.Add($eventCursor)){if(-not $warnings.Contains('Repeated event cursor skipped; dataset changed or exclusive paging was not honored.')){$warnings.Add('Repeated event cursor skipped; dataset changed or exclusive paging was not honored.')};continue}
+     if($rows.Count -ge $Plan.Limit){$more=$true;continue}
+     $raw.Add($event);$rows.Add((ConvertTo-S1EventRow $event))
+    }
+    if($events.Count -lt [math]::Min(500,$Plan.Limit)){$complete=-not $more;if($null -ne $estimated -and [double]$estimated -gt $rows.Count){$warnings.Add('Estimated matches exceed loaded events; estimates are not exact and completeness is uncertain.')};break}
+    $next=if($events.Count){[string]$events[-1].cursor}else{''}
+    if(-not $next -or $next -eq $cursor){throw 'Event paging made no progress.'}
+    $cursor=$next;$more=$true
+    if($rows.Count -ge $Plan.Limit){break}
+    $more=$false
+   }else{
+    if($data.columns -isnot [array] -or $data.values -isnot [array]){throw 'PowerQuery TABLE response omitted columns/values arrays.'}
+    $columns=@($data.columns);$columnDefs=$columns;$names=@($columns|ForEach-Object {[string]$_.name})
+    if(@($names|Where-Object {-not $_}).Count -or @($names|ForEach-Object {$_.ToLowerInvariant()}|Select-Object -Unique).Count -ne $names.Count){throw 'PowerQuery column names are empty/duplicated; inspect raw results instead of mislabelling cells.'}
+    foreach($cells in $data.values){
+     if(@($cells).Count -ne $columns.Count){throw 'PowerQuery row/column length mismatch.'}
+     if($rows.Count -ge $Plan.Limit){$more=$true;break}
+     $row=[ordered]@{};for($i=0;$i -lt $columns.Count;$i++){$row[$names[$i]]=$cells[$i]};$record=[pscustomobject]$row;$rows.Add($record);$raw.Add($record)
+    }
+    foreach($requiredSignal in @('warnings','omittedEvents','discardedArrayItems','partialResultsDueToTimeLimit')){if(-not $data.PSObject.Properties[$requiredSignal]){$warnings.Add('API omitted completeness signal: '+$requiredSignal)}}
+    foreach($warning in @($data.warnings)) {if($warning){$warnings.Add([string]$warning)}}
+    if($data.partialResultsDueToTimeLimit -eq $true -or [double]$data.omittedEvents -gt 0 -or [long]$data.discardedArrayItems -gt 0){$warnings.Add('API reports partial results, omitted events or discarded array items.')}
+    $estimated=$data.matchCount;$complete=-not $more -and $warnings.Count -eq 0;break
+   }
+  }catch{$errors.Add($_.Exception.Message);break}
+  if($page.Cleanup -notin @('Deleted','Already absent')){break}
+  Wait-S1EventPoll
+ }
+ if(-not $complete -and -not $errors.Count -and -not $warnings.Count){$warnings.Add('Result/page/time cap reached; more matching data may exist.')}
+ $rejectedCredential=($errors -join ' ') -match 'HTTP 401'
+ if($rejectedCredential){$errors.Add('SDL credential rejected and cleared; working MGMT connection was retained. Any unconfirmed job cleanup requires server expiry/console review.')}
+ $safePlan=Protect-S1EventValue $Plan $Session
+ $report=[pscustomobject]@{SchemaVersion=1;ToolkitVersion=$script:S1ToolkitVersion;Type='SentinelOneEventSearch';View='EventSearch';Console=$Session.Origin;StartedUtc=$start;FinishedUtc=[datetime]::UtcNow.ToString('o');Query=$safePlan;Complete=($complete -and $errors.Count -eq 0 -and $warnings.Count -eq 0);HasMore=$more;Pages=$pages;EstimatedMatchCount=$estimated;ResolvedTimeRange=$resolved;Cleanup=$cleanups;QueryDiagnostics=$diagnostics;Columns=$columnDefs;Scope=$Plan.Scope;Errors=$errors.ToArray();Warnings=$warnings.ToArray();Results=$(if($Plan.Mode -eq 'LOG'){@($rows.ToArray()|Select-Object * -ExcludeProperty Raw)}else{@($rows.ToArray())});Records=$raw.ToArray();Notes=@('LOG matches are browsed newest first; raw epoch nanoseconds are retained. UTC display has 100ns precision.','Counts may be estimates. Empty results do not prove absence; token scope, retention, data source, query and partial limits apply.','PowerQuery rows are query output, not necessarily individual events; advanced joins/unions can read other devices in selected authorized accounts.','Only owned search jobs are deleted. No endpoint configuration, mitigation, scan or saved-search actions are performed.')}
+ $safeReport=Protect-S1EventValue $report $Session
+ if($rejectedCredential){if($Session.EventToken){$Session.EventToken.Dispose();$Session.EventToken=$null};$Session.EventQueries.Clear()}
+ $safeReport
+}

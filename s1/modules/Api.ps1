@@ -9,10 +9,12 @@ function New-S1Session([string]$ConsoleUrl,[Security.SecureString]$Token) {
  if(-not $Token -or $Token.Length -lt 1 -or $Token.Length -gt 8192){throw 'Enter a nonempty API token up to 8192 characters.'}
  $handler=[Net.Http.HttpClientHandler]::new();$handler.AllowAutoRedirect=$false;$handler.UseCookies=$false
  $client=[Net.Http.HttpClient]::new($handler);$client.Timeout=[timespan]::FromSeconds(30);$client.MaxResponseContentBufferSize=8MB
- [pscustomobject]@{Origin=$origin;Token=$Token.Copy();Client=$client;Connected=$true;Verification='Not yet verified';MaxItems=10000;Cache=@{}}
+ [pscustomobject]@{Origin=$origin;Token=$Token.Copy();Client=$client;Connected=$true;Verification='Not yet verified';MaxItems=10000;Cache=@{};EventToken=$null;EventQueries=@{}}
 }
 function Disconnect-S1Session($Session) {
  if(-not $Session){return}
+ if($Session.EventQueries -and $Session.EventQueries.Count){foreach($id in @($Session.EventQueries.Keys)){try{$null=Remove-S1OwnedQuery $Session $id}catch{Write-Warning 'Owned Event Search query cleanup was not confirmed; server TTL may expire the job.'}}}
+ if($Session.EventToken){$Session.EventToken.Dispose();$Session.EventToken=$null};if($Session.EventQueries){$Session.EventQueries.Clear()}
  $Session.Connected=$false;$Session.Cache.Clear()
  if($Session.Token){$Session.Token.Dispose();$Session.Token=$null}
  if($Session.Client){$Session.Client.Dispose();$Session.Client=$null}
