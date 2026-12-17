@@ -169,17 +169,9 @@ Reference: [Microsoft pktmon commands](https://learn.microsoft.com/en-us/windows
 - Readiness summary plus Schannel, CAPI2, and certificate-lifecycle diagnostics.
 - Diagnostics do not export private keys, change bindings, enable event channels, or alter Schannel configuration.
 
-### 17. SQL Server Snippets
+### SQL queries in the browser
 
-- A browsable library of copy-only T-SQL queries for troubleshooting SQL Server client environments, grouped into Users & Security, Database Health, Performance, Maintenance, Connections & Sessions, and Troubleshooting.
-- Each snippet shows its type, scope, required permissions, supported SQL Server range, estimated cost, parameters, and generated query; modification queries carry a warning.
-- Queries are generated, displayed, and copied to the clipboard; the toolkit never connects to a server, executes SQL, or requests SQL Server credentials.
-- Parameters substitute safely: identifiers are bracket-escaped, string literals are N-quoted and escaped, and numeric or enumerated values are validated before SQL is generated.
-- v0.28.0 adds blocking-chain diagnostics (including sleeping blockers), net tempdb usage, database and volume free space, long-running transaction context, and configurable backup-threshold checks.
-- **Connections & Sessions > Oldest active transaction inspector**: selects a database and result-row limit; includes idle sessions, internal/sessionless transactions, log allocation, wait context and the last submitted command.
-- **Connections & Sessions > Session input buffer inspector**: selects one numeric session ID; shows its last submitted command separately from the active statement. Session absence/metadata visibility is explained; IDs may be reused and command text can contain sensitive literals.
-- **Database Health > Transaction log reuse diagnostics**: correlates the reuse wait with log usage, VLF/log-backup evidence, oldest transactions and availability-replica queues, with investigation hints. Requires SQL Server 2016 SP2+ for `sys.dm_db_log_stats`; required DMV permissions are shown. It does not shrink logs, execute backups or change recovery models.
-- See [win/sql/README.md](sql/README.md) for how to add a snippet.
+The SQL Server snippet library has moved to the [browser query builder](../sql-query/README.md) at `https://tools.d0xd.com/sql-query/`. It retains all 35 templates, parameters, operational notes and modification warnings, with a live preview and copy controls. The Windows CLI no longer embeds or displays this copy-only library.
 
 ### 99. Toolkit cleanup
 
@@ -219,7 +211,7 @@ Release assets verified against published SHA-256: pause `6dfe36e0e6ee17f15029b9
 
 Category menus fit their options below the full system summary. Use arrows and Enter to select, PgUp/PgDn to change pages, Home/End to jump, or a number and Enter to open any option, including one on another page. Same-page movement repaints only the selection.
 
-### 18. File and content search
+### 17. File and content search
 
 Choose **PowerShell** (built in, no download) or **ripgrep**. Both offer recursive file-name wildcard search and line-oriented content search, literal or regex, ignore-case by default, file filters, hidden/system inclusion (default yes), optional binary-as-text, full paths and line numbers. Reparse-point roots and descendant links/junctions are skipped. The result browser has filtering, details, coverage/errors and JSON/CSV export. Exports never overwrite existing files; CSV prefixes formula-like cells, while JSON retains original values and coverage metadata. Searches do not alter source files.
 
@@ -233,7 +225,7 @@ Cache: `%LOCALAPPDATA%\Random-Toolkits\win\cache\ripgrep\14.1.1\<architecture>\r
 
 PowerShell searches print each filename or matching line immediately as it is found, with a running match number and full path/line number. Terminal control characters are stripped for display; retained/exported search text is unchanged. The final summary waits before opening the normal browsable/exportable result list, leaving live output visible until you continue. Programmatic calls are quiet unless `-Live` is specified and still return one structured snapshot.
 
-### 19. File lock finder
+### 18. File lock finder
 
 Dedicated structured view of Sysinternals Handle matches: process, PID, handle value, type and matched path. Administrator terminal required; no automatic elevation. Enter a case-insensitive name/path **fragment**, not a wildcard. An open handle does not necessarily block deletion/replacement, and a process can exit or reuse a PID/handle immediately. No results is not proof that a file is unlocked. No close-handle flags, process termination or other remediation are exposed. The existing basic Sysinternals Live Handle wrapper remains available separately.
 
@@ -243,7 +235,7 @@ Cache: `%LOCALAPPDATA%\Random-Toolkits\win\cache\handle\5.0\handle[64|64a].exe`.
 
 Output is bounded to 120 seconds (including a native EULA prompt), 5,001 lines and 2 Mi characters. Cancellation cleans up the inspection child process. Unknown/malformed output, access errors, nonzero exits and truncation remain diagnostics, not clean empty results. JSON export includes raw output and coverage diagnostics; CSV contains result rows only. Source-file contents are not read by this wrapper.
 
-### 20. Recent changes timeline
+### 19. Recent changes timeline
 
 Choose 24 hours, 7 days or 1–2,160 custom lookback hours. Read selected retained events from MSI Installer, Windows Update, Service Control Manager (service installation/start-type), Kernel-PnP Configuration and UserPnp driver installation. The timeline is sorted by UTC event time, with original log/provider, event/record IDs, computer, formatted message and XML preview retained. Filter via the common arrow browser, inspect details, export JSON/CSV or refresh the same window. No event logs are enabled, cleared or reconfigured.
 

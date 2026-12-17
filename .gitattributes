@@ -1,2 +1,5 @@
 # SentinelOne payload/launcher checksums must be stable across Windows and Unix checkouts.
 /s1/** text eol=lf
+
+# Keep canonical SQL sources and generated browser catalog stable across checkouts.
+/sql-query/** text eol=lf

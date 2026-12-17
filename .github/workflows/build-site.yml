@@ -152,9 +152,8 @@ jobs:
         shell: pwsh
         run: ./tests/Test-SysinternalsLauncher.ps1
 
-      - name: Test SQL Server snippets
-        shell: pwsh
-        run: ./tests/Test-SqlSnippets.ps1
+      - name: Test browser SQL query builder
+        run: node --test tests/Test-SqlQueryBuilder.mjs
 
       - name: Test certificate and TLS diagnostics
         shell: pwsh
