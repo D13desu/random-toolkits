@@ -1,6 +1,6 @@
 import {catalog, defaults, buildQuery} from './engine.mjs';
 const $ = id => document.getElementById(id);
-const parameterHints = {Domain: 'example.com', IP: '192.0.2.10', Hash: 'MD5, SHA-1 or SHA-256', Process: 'powershell.exe or an image path', Text: 'Literal command-line text', User: 'DOMAIN\\alice', Path: 'C:\\Temp\\', Parent: 'w3wp.exe', Child: 'powershell.exe', IncidentUtc: '2026-01-02T10:00:00Z', Minutes: 'Minutes before and after'};
+const parameterHints = {Domain: 'example.com', IP: '192.0.2.10', Hash: 'MD5, SHA-1 or SHA-256', Process: 'powershell.exe or an image path', Text: 'Literal command-line text', User: 'DOMAIN\\alice', Path: 'C:\\Temp\\', Parent: 'w3wp.exe', Child: 'powershell.exe', IncidentUtc: '2026-01-02T10:00:00Z', Minutes: 'Minutes before and after', Storyline: 'Exact recorded storyline ID', DestinationIP: 'Optional destination IPv4/IPv6', Port: 'Optional destination TCP port', FailureStatus: 'Optional exact failure status from your console', SourceIP: 'Optional login-source IPv4/IPv6', File: 'setup.exe or a full image-path fragment', WithinMinutes: 'Maximum minutes after download'};
 let snippet, inputs = new Map(), currentQuery = '';
 for (const category of new Set(catalog.map(q => q.Category))) $('category').add(new Option(category, category));
 function renderTemplates() {
@@ -10,15 +10,19 @@ function renderTemplates() {
 }
 function renderParameters() {
   snippet = catalog.find(q => q.Id === $('preset').value);
+  $('view').options[1].disabled=!!snippet.PowerQueryOnly;
+  $('view').options[0].textContent=snippet.PowerQueryOnly?'PowerQuery correlation':'PowerQuery summary';
+  if(snippet.PowerQueryOnly) $('view').value='summary';
   inputs = new Map(); $('parameters').replaceChildren();
   const values = defaults(snippet.Id);
   for (const p of snippet.Parameters) {
     const label = document.createElement('label'); label.htmlFor = `parameter-${p.Name}`;
-    label.textContent = p.Name === 'IncidentUtc' ? 'Incident UTC timestamp' : p.Name === 'Minutes' ? 'Minutes on each side' : p.Name;
+    const labels={IncidentUtc:'Incident UTC timestamp',Minutes:'Minutes on each side',Storyline:'Storyline ID',DestinationIP:'Destination IP',Port:'Destination port',FailureStatus:'Exact failure status',SourceIP:'Login source IP',LogonMode:'Logon types',File:'File/path fragment',WithinMinutes:'Maximum minutes after download'};
+    label.textContent=(labels[p.Name]||p.Name)+(p.Optional?' (optional)':'');
     const input = document.createElement(p.Kind === 'Enum' ? 'select' : 'input');
     input.id = label.htmlFor;
     if (p.Kind === 'Enum') for (const value of p.AllowedValues) input.add(new Option(value, value));
-    else { input.type = p.Kind === 'Minutes' ? 'number' : 'text'; input.placeholder = parameterHints[p.Name] || ''; input.autocomplete = 'off'; input.spellcheck = false; input.maxLength = 4096; if(p.Kind === 'Minutes') { input.min = 1; input.max = 1440; } }
+    else { input.type = ['Minutes','Port'].includes(p.Kind) ? 'number' : 'text'; input.placeholder = parameterHints[p.Name] || ''; input.autocomplete = 'off'; input.spellcheck = false; input.maxLength = 4096; if(['Minutes','Port'].includes(p.Kind)) { input.min = 1; input.max = p.Kind==='Port'?65535:1440; } }
     input.value = values[p.Name]; input.addEventListener('input', update); input.addEventListener('change', update);
     inputs.set(p.Name, input); $('parameters').append(label, input);
   }
@@ -29,8 +33,9 @@ function update() {
   currentQuery = ''; $('copy').disabled = true; $('status').textContent = ''; $('query').value = '';
   $('query-title').textContent = snippet.Title; $('description').textContent = snippet.Description;
   $('reference').textContent = snippet.Docs;
-  $('query-kind').textContent = $('view').value === 'summary' ? 'POWERQUERY SUMMARY' : 'S1QL 2.0 EVENTS FILTER';
+  $('query-kind').textContent = $('view').value === 'summary' ? (snippet.PowerQueryOnly?'POWERQUERY CORRELATION':'POWERQUERY SUMMARY') : 'S1QL 2.0 EVENTS FILTER';
   $('summary-note').hidden = $('view').value !== 'summary';
+  $('summary-note').textContent=snippet.OutputNote||'Summary counts matching telemetry and shows first/last recorded event.time values. EDR examples use epoch milliseconds; no timestamp unit conversion is applied.';
   $('device-input').hidden = $('scope').value === 'none';
   $('devices').placeholder = $('scope').value === 'uuids' ? 'agent-uuid-1\nagent-uuid-2' : 'PC-01\nPC-02';
   $('error').hidden = true; $('error').textContent = '';

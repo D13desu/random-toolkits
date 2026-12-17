@@ -476,5 +476,289 @@ export const catalog = [
         "Default": "15"
       }
     ]
+  },
+  {
+    "Id": "storyline",
+    "Title": "Process storyline activity",
+    "Category": "Troubleshooting and investigations",
+    "Filter": "src.process.storyline.id = {{Storyline}} OR tgt.process.storyline.id = {{Storyline}} OR src.process.parent.storyline.id = {{Storyline}}",
+    "SummaryBy": [
+      "endpoint.name",
+      "agent.uuid",
+      "event.category",
+      "event.type",
+      "src.process.name",
+      "tgt.process.name"
+    ],
+    "Fields": [
+      "endpoint.name",
+      "agent.uuid",
+      "event.time",
+      "event.type",
+      "src.process.storyline.id",
+      "tgt.process.storyline.id",
+      "src.process.parent.storyline.id"
+    ],
+    "Description": "Exact recorded storyline ID across source, target and source-parent fields, including related process/file/DNS/network telemetry when available. Not a reconstructed process tree or proof of complete descendant coverage.",
+    "Docs": "process-event-types.html#process-creation",
+    "Parameters": [
+      {
+        "Name": "Storyline",
+        "Kind": "Text",
+        "Default": ""
+      }
+    ]
+  },
+  {
+    "Id": "dns-failures",
+    "Title": "DNS request failures",
+    "Category": "Troubleshooting and investigations",
+    "Filter": "event.type = \"DNS Unresolved\"",
+    "SummaryBy": [
+      "endpoint.name",
+      "agent.uuid",
+      "event.dns.request",
+      "src.process.name",
+      "event.dns.responseCode"
+    ],
+    "Fields": [
+      "endpoint.name",
+      "agent.uuid",
+      "event.time",
+      "event.type",
+      "event.dns.request",
+      "event.dns.responseCode",
+      "src.process.name"
+    ],
+    "Description": "Explicit DNS Unresolved events, with optional domain/process substrings. Does not guess failure from a missing response code, distinguish every DNS failure cause or prove a device-wide DNS outage.",
+    "Docs": "dns.html",
+    "Parameters": [
+      {
+        "Name": "Domain",
+        "Kind": "Text",
+        "Default": "",
+        "Optional": true
+      },
+      {
+        "Name": "Process",
+        "Kind": "Text",
+        "Default": "",
+        "Optional": true
+      }
+    ]
+  },
+  {
+    "Id": "connection-failures",
+    "Title": "Connection failures / non-success statuses",
+    "Category": "Troubleshooting and investigations",
+    "Filter": "event.type = \"IP Connect\" AND event.network.connectionStatus = * AND event.network.connectionStatus != \"SUCCESS\"",
+    "SummaryBy": [
+      "endpoint.name",
+      "agent.uuid",
+      "src.process.name",
+      "dst.ip.address",
+      "dst.port.number",
+      "event.network.connectionStatus"
+    ],
+    "Fields": [
+      "endpoint.name",
+      "agent.uuid",
+      "event.time",
+      "event.type",
+      "event.network.connectionStatus",
+      "src.process.name",
+      "dst.ip.address",
+      "dst.port.number"
+    ],
+    "Description": "Recorded IP Connect statuses other than the documented SUCCESS value. Unknown/pending statuses may also match; optionally enter a verified failure status from your console. These are connection observations, not proof of firewall blocking or network-wide failure.",
+    "Docs": "network-actions.html",
+    "Parameters": [
+      {
+        "Name": "DestinationIP",
+        "Kind": "IP",
+        "Default": "",
+        "Optional": true
+      },
+      {
+        "Name": "Port",
+        "Kind": "Port",
+        "Default": "",
+        "Optional": true
+      },
+      {
+        "Name": "Process",
+        "Kind": "Text",
+        "Default": "",
+        "Optional": true
+      },
+      {
+        "Name": "FailureStatus",
+        "Kind": "Text",
+        "Default": "",
+        "Optional": true
+      }
+    ]
+  },
+  {
+    "Id": "remote-logins",
+    "Title": "Remote logins",
+    "Category": "Troubleshooting and investigations",
+    "Filter": "event.category = \"logins\" AND {{RemoteTypes}}",
+    "SummaryBy": [
+      "endpoint.name",
+      "agent.uuid",
+      "event.login.userName",
+      "src.endpoint.ip.address",
+      "event.login.type",
+      "event.login.loginIsSuccessful"
+    ],
+    "Fields": [
+      "endpoint.name",
+      "agent.uuid",
+      "event.time",
+      "event.type",
+      "event.login.userName",
+      "event.login.tgt.user.name",
+      "src.endpoint.ip.address",
+      "event.login.type",
+      "event.login.loginIsSuccessful",
+      "event.login.failureReason"
+    ],
+    "Description": "RDP/cached remote interactive logins by default; optionally include network logon types. Shows recorded success/failure, including unknown outcomes. Network authentication is not proof of an interactive session; OS/policy coverage varies.",
+    "Docs": "logins.html",
+    "Parameters": [
+      {
+        "Name": "User",
+        "Kind": "Text",
+        "Default": "",
+        "Optional": true
+      },
+      {
+        "Name": "SourceIP",
+        "Kind": "IP",
+        "Default": "",
+        "Optional": true
+      },
+      {
+        "Name": "LogonMode",
+        "Kind": "Enum",
+        "Default": "RDP",
+        "AllowedValues": [
+          "RDP",
+          "Network and RDP"
+        ]
+      }
+    ]
+  },
+  {
+    "Id": "service-installation",
+    "Title": "Service creation / remote administration commands",
+    "Category": "Troubleshooting and investigations",
+    "Filter": "event.type = \"Process Creation\" AND ((tgt.process.name = \"sc.exe\" AND tgt.process.cmdline contains \" create \") OR (tgt.process.name in:anycase (\"powershell.exe\", \"pwsh.exe\") AND tgt.process.cmdline contains \"New-Service\") OR tgt.process.name in:anycase (\"psexec.exe\", \"psexec64.exe\", \"paexec.exe\"))",
+    "SummaryBy": [
+      "endpoint.name",
+      "agent.uuid",
+      "src.process.user",
+      "src.process.name",
+      "tgt.process.name",
+      "tgt.process.cmdline"
+    ],
+    "Fields": [
+      "endpoint.name",
+      "agent.uuid",
+      "event.time",
+      "event.type",
+      "src.process.user",
+      "tgt.process.user",
+      "src.process.name",
+      "tgt.process.name",
+      "tgt.process.cmdline"
+    ],
+    "Description": "Service-creation command candidates and PsExec/PAExec launches. Remote tools may create a helper service, but a launch does not prove installation or successful execution. Legitimate administration matches; renamed tools, encoded commands, APIs and spacing variants can be missed.",
+    "Docs": "process-event-types.html#process-creation",
+    "Parameters": [
+      {
+        "Name": "User",
+        "Kind": "Text",
+        "Default": "",
+        "Optional": true
+      }
+    ]
+  },
+  {
+    "Id": "security-tampering",
+    "Title": "Security / logging tampering command candidates",
+    "Category": "Troubleshooting and investigations",
+    "Filter": "event.type = \"Process Creation\" AND ((tgt.process.name = \"wevtutil.exe\" AND tgt.process.cmdline contains (\" cl \", \" clear-log \", \"/e:false\")) OR (tgt.process.name = \"auditpol.exe\" AND tgt.process.cmdline contains (\"/success:disable\", \"/failure:disable\")) OR (tgt.process.name in:anycase (\"powershell.exe\", \"pwsh.exe\") AND tgt.process.cmdline contains (\"Set-MpPreference\", \"Add-MpPreference\", \"Clear-EventLog\")) OR (tgt.process.name in:anycase (\"sc.exe\", \"net.exe\", \"powershell.exe\", \"pwsh.exe\") AND tgt.process.cmdline contains (\" stop \", \" config \", \"Stop-Service\", \"Set-Service\") AND tgt.process.cmdline contains (\"WinDefend\", \"Sense\", \"SentinelAgent\", \"EventLog\")))",
+    "SummaryBy": [
+      "endpoint.name",
+      "agent.uuid",
+      "src.process.user",
+      "tgt.process.name",
+      "tgt.process.cmdline"
+    ],
+    "Fields": [
+      "endpoint.name",
+      "agent.uuid",
+      "event.time",
+      "event.type",
+      "src.process.user",
+      "tgt.process.user",
+      "src.process.name",
+      "tgt.process.name",
+      "tgt.process.cmdline"
+    ],
+    "Description": "Command-line candidates affecting logging/security configuration or named services. No argument evaluation, decoding or success verification; legitimate configuration also matches and commands can fail. This is not a tampering verdict or coverage of every security product.",
+    "Docs": "process-event-types.html#process-creation",
+    "Parameters": [
+      {
+        "Name": "Process",
+        "Kind": "Text",
+        "Default": "",
+        "Optional": true
+      },
+      {
+        "Name": "User",
+        "Kind": "Text",
+        "Default": "",
+        "Optional": true
+      }
+    ]
+  },
+  {
+    "Id": "download-execution",
+    "Title": "Downloaded files followed by execution (candidates)",
+    "Category": "Troubleshooting and investigations",
+    "Filter": "event.type = \"File Creation\" AND agent.uuid = * AND agent.uuid != \"\" AND tgt.file.path = * AND tgt.file.path != \"\" AND event.time = * AND tgt.file.path contains {{File}} AND tgt.file.origin.locationPath matches \"^https?://\"",
+    "SummaryBy": [],
+    "Fields": [
+      "endpoint.name",
+      "agent.uuid",
+      "event.time",
+      "event.type",
+      "event.id",
+      "tgt.file.path",
+      "tgt.file.origin.locationPath",
+      "src.process.name",
+      "tgt.process.image.path",
+      "tgt.process.name",
+      "tgt.process.cmdline"
+    ],
+    "Description": "Correlates HTTP(S)-origin file creation and a later process creation on the same agent UUID and exact recorded path within the chosen minutes. A path match does not prove file-content identity; changed/renamed paths, scripts launched through interpreters, absent origin fields and case differences can be missed. Review both event IDs.",
+    "Docs": "files.html; powerqueries-join-command.html",
+    "Parameters": [
+      {
+        "Name": "File",
+        "Kind": "Text",
+        "Default": ""
+      },
+      {
+        "Name": "WithinMinutes",
+        "Kind": "Minutes",
+        "Default": "15"
+      }
+    ],
+    "PowerQueryOnly": true,
+    "OutputNote": "PowerQuery correlation output contains matching download/execution pairs, not event counts. Downloaded/executed times use EDR epoch milliseconds; no hash/content identity is inferred. Multiple downloads or launches can yield multiple pairs."
   }
 ];
