@@ -1,6 +1,6 @@
 # Random Toolkits
 
-The [tools.d0xd.com homepage](https://tools.d0xd.com/) includes local file investigation, formatting, comparison, encoding, hashing and network utilities. They process data locally without uploads, third-party scripts or input persistence. Existing `/win`, `/lin`, `/m365` and `/dfir-win` script endpoints remain available. See [browser tools maintenance](browser/README.md).
+The [tools.d0xd.com homepage](https://tools.d0xd.com/) includes local file investigation, formatting, comparison, encoding, hashing and network utilities. They process data locally without uploads, third-party scripts or input persistence. Existing `/win`, `/lin`, `/m365`, `/s1` and `/dfir-win` script endpoints remain available. See [browser tools maintenance](browser/README.md).
 
 The [local text editor](https://tools.d0xd.com/editor/) adds tabs, syntax highlighting, regex find/replace and local file open/save. Draft recovery is opt-in. See [editor help and build instructions](editor/README.md).
 
@@ -22,6 +22,7 @@ Planned toolkit candidates and priorities are tracked in the [toolkit backlog](B
 | --- | --- | --- |
 | [Windows Toolkit](win/README.md) | Windows diagnostics, inventory, troubleshooting, and confirmed repairs | Windows PowerShell 5.0+; 5.1 or 7 recommended |
 | [M365 Toolkit](m365/README.md) | Read-only Microsoft 365 investigation and reporting | PowerShell 7.4+ and the relevant Microsoft 365 permissions |
+| [SentinelOne Toolkit](s1/README.md) | Read-only endpoint inventory, agent health, threat and isolation diagnostics via MGMT API | PowerShell 7.4+ and a scoped console API token |
 | [Windows DFIR](dfir-win/README.md) | IIS / ASP.NET triage, logon/RDP and PowerShell history, persistence and local evidence bundles | Windows PowerShell 5.1+; 64-bit shell on 64-bit Windows |
 | [Linux Toolkit](lin/README.md) | Linux diagnostics, inventory, and explicitly confirmed maintenance | Bash 4+ and standard distribution utilities |
 
@@ -56,3 +57,11 @@ irm https://tools.d0xd.com/dfir-win/ | iex
 ```
 
 See the [Windows DFIR guide](dfir-win/README.md) for collection limits, interpretation and local report export.
+
+## SentinelOne Toolkit
+
+```powershell
+pwsh -NoExit -Command "irm https://tools.d0xd.com/s1/ | iex"
+```
+
+The launcher verifies the downloaded code before the masked API-token prompt. See [SentinelOne scope, authentication and limits](s1/README.md).
