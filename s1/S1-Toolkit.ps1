@@ -769,16 +769,13 @@ function Select-S1EventDevices($Session) {
   if($choice.Command -eq 'D' -and $picked.Count){return ,@($picked.Values)}
  }
 }
-function Read-S1EventPlan($Devices,$Preset=$null) {
- if($Preset){$mode=$Preset.Mode;$expression=$Preset.Expression}else{
+function Read-S1EventPlan($Devices) {
  $kind=(Read-Host '1: raw events / S1QL filter [default] | 2: PowerQuery TABLE | B: back').Trim()
  if($kind -match '^(?i:b|q)$'){return $null};if(-not $kind){$kind='1'};if($kind -notin @('1','2')){throw 'Choose 1 or 2.'}
  $mode=if($kind -eq '2'){'PQ'}else{'LOG'}
  Write-Host 'Enter the same filter/query text used in Event Search. Selected device UUIDs and account IDs will be added to the initial filter.'
  if($mode -eq 'PQ'){Write-Warning 'Advanced joins/unions/subqueries can reference other devices in the selected authorized accounts. A final output-row limit is appended.'}
  $expression=Read-Host $(if($mode -eq 'LOG'){'Optional S1QL filter (blank: all events for selected devices)'}else{'PowerQuery (for example: event.category = "dns" | group count() by endpoint.name)'})
- }
- if($Preset -and $null -ne $Preset.Start -and $null -ne $Preset.End){$start=$Preset.Start;$end=$Preset.End}else{
  $window=(Read-Host 'Time range: 1=15m | 2=1h | 3=4h [default] | 4=24h | 5=custom UTC | B back').Trim()
  if($window -match '^(?i:b|q)$'){return $null};if(-not $window){$window='3'}
  $end=[DateTimeOffset]::UtcNow
@@ -787,11 +784,8 @@ function Read-S1EventPlan($Devices,$Preset=$null) {
   if($startText -notmatch 'Z$' -or $endText -notmatch 'Z$'){throw 'Custom timestamps must explicitly end with Z (UTC).'}
   $start=[DateTimeOffset]::Parse($startText,[Globalization.CultureInfo]::InvariantCulture);$end=[DateTimeOffset]::Parse($endText,[Globalization.CultureInfo]::InvariantCulture)
  }else{$minutes=switch($window){'1'{15} '2'{60} '3'{240} '4'{1440} default{throw 'Choose a listed time range.'}};$start=$end.AddMinutes(-$minutes)}
- }
  $text=(Read-Host 'Maximum result rows, 1-10000 [1000]').Trim();$limit=1000;if($text -and (-not [int]::TryParse($text,[ref]$limit) -or $limit -lt 1 -or $limit -gt 10000)){throw 'Choose 1-10000.'}
- $plan=New-S1EventPlan -Devices $Devices -Start $start -End $end -Mode $mode -Expression $expression -Limit $limit
- if($Preset){$plan|Add-Member -NotePropertyName Preset -NotePropertyValue ($Preset|Select-Object Id,Title,View,Fields,Description,Docs)}
- $plan
+ New-S1EventPlan -Devices $Devices -Start $start -End $end -Mode $mode -Expression $expression -Limit $limit
 }
 function Show-S1EventResults($Report) {
  $state=@{}
@@ -810,10 +804,10 @@ function Show-S1EventResults($Report) {
   try{if($choice.Command -eq 'E'){Show-S1Export $Report}else{$Report|Select-Object Console,StartedUtc,FinishedUtc,Query,Scope,Complete,HasMore,Pages,EstimatedMatchCount,ResolvedTimeRange,Cleanup,Errors,Warnings,Columns,QueryDiagnostics,Notes|ConvertTo-Json -Depth 20|Out-Host};Wait-S1MenuReturn}catch [OperationCanceledException]{throw}catch{Write-Warning $_.Exception.Message;Wait-S1MenuReturn}
  }
 }
-function Start-S1EventSearch($Session,$Preset=$null) {
+function Start-S1EventSearch($Session) {
  Write-Host 'Event Search uses SDL Long Running Query, Bearer service-token auth and SDL Query API View permission. Existing inventory permissions do not prove search access.'
  $devices=Select-S1EventDevices $Session;if(-not $devices.Count){return}
- $plan=Read-S1EventPlan $devices $Preset;if(-not $plan){return}
+ $plan=Read-S1EventPlan $devices;if(-not $plan){return}
  if(-not $Session.EventToken -and -not (Set-S1EventCredential $Session)){return}
  (Protect-S1EventValue $plan $Session)|ConvertTo-Json -Depth 10|Out-Host
  Write-Host 'POST launches the read query; GET polls; DELETE cleans up only this session query job. No endpoint actions or saved-search changes. Runtime/data-source limits and query costs still apply.'
@@ -821,113 +815,6 @@ function Start-S1EventSearch($Session,$Preset=$null) {
  Write-Host 'Searching (120s collection budget, plus an in-flight request/cleanup; Ctrl+C cancels)...' -ForegroundColor Cyan
  $report=Invoke-S1EventSearch $Session $plan
  Show-S1EventResults $report
-}
-# Generated from s1/queries/catalog.json by tests/Sync-S1.ps1. Do not edit.
-function Get-S1QueryCatalog {
- @'
-[{"Id":"activity","Title":"Event count by device and category","Category":"Everyday summaries","Filter":"event.category = *","SummaryBy":["endpoint.name","event.category"],"Fields":["endpoint.name","event.time","event.category","event.type"],"Description":"Counts visible telemetry, not a certificate of endpoint coverage. Missing categories may reflect agent policy, retention or ingestion.","Docs":"powerqueries-group-command.html","Parameters":[]},{"Id":"dns","Title":"Most frequent DNS requests","Category":"Everyday summaries","Filter":"event.category = \"dns\" AND event.dns.request = *","SummaryBy":["endpoint.name","event.dns.request"],"Fields":["endpoint.name","event.time","event.category","event.type","event.dns.request","src.process.name"],"Description":"DNS requests observed by the agent, including unresolved requests; not proof of a successful connection.","Docs":"dns.html","Parameters":[]},{"Id":"outbound","Title":"Outbound connections by process and destination","Category":"Everyday summaries","Filter":"event.type = \"IP Connect\" AND event.network.direction = \"OUTGOING\"","SummaryBy":["endpoint.name","src.process.name","dst.ip.address","dst.port.number"],"Fields":["endpoint.name","event.time","event.category","event.type","event.network.direction","event.network.connectionStatus","src.process.name","dst.ip.address","dst.port.number"],"Description":"Recorded outgoing connection attempts; status matters. Does not cover every protocol or prove successful data transfer.","Docs":"network-actions.html","Parameters":[]},{"Id":"failed-logins","Title":"Failed logins by user and device","Category":"Everyday summaries","Filter":"event.category = \"logins\" AND event.login.loginIsSuccessful = false","SummaryBy":["endpoint.name","event.login.userName","event.login.failureReason"],"Fields":["endpoint.name","event.time","event.category","event.type","event.login.userName","event.login.loginIsSuccessful","event.login.failureReason"],"Description":"Only explicit failed login events. Login telemetry and available fields vary by OS and collection policy.","Docs":"logins.html","Parameters":[]},{"Id":"scripts","Title":"PowerShell and script interpreter executions","Category":"Everyday summaries","Filter":"event.type = \"Process Creation\" AND tgt.process.name in:anycase (\"powershell.exe\", \"pwsh.exe\", \"cmd.exe\", \"wscript.exe\", \"cscript.exe\", \"mshta.exe\", \"bash\", \"sh\", \"python\", \"python3\")","SummaryBy":["endpoint.name","tgt.process.name","tgt.process.cmdline"],"Fields":["endpoint.name","event.time","event.category","event.type","src.process.name","tgt.process.name","tgt.process.cmdline"],"Description":"New process executions, grouped by the launched interpreter and command line. Legitimate administrative activity also matches.","Docs":"process-event-types.html#process-creation","Parameters":[]},{"Id":"temp-execution","Title":"Executions from temporary/download folders","Category":"Everyday summaries","Filter":"event.type = \"Process Creation\" AND tgt.process.image.path contains (\"\\\\Temp\\\\\", \"\\\\Downloads\\\\\", \"/tmp/\", \"/var/tmp/\")","SummaryBy":["endpoint.name","tgt.process.image.path","tgt.process.cmdline"],"Fields":["endpoint.name","event.time","event.category","event.type","tgt.process.image.path","tgt.process.cmdline"],"Description":"Common path fragments only; renamed/localised/custom folders can be missed. Location alone does not establish maliciousness.","Docs":"process-event-types.html#process-creation","Parameters":[]},{"Id":"services-tasks","Title":"Service and scheduled-task activity candidates","Category":"Everyday summaries","Filter":"event.category = \"scheduled_task\" OR (event.type = \"Process Creation\" AND tgt.process.name in:anycase (\"sc.exe\", \"schtasks.exe\")) OR registry.keyPath contains \"\\\\SYSTEM\\\\CurrentControlSet\\\\Services\\\\\"","SummaryBy":["endpoint.name","event.type","src.process.name"],"Fields":["endpoint.name","event.time","event.category","event.type","task.name","registry.keyPath","src.process.name","tgt.process.name"],"Description":"Task events, service-registry activity and service/task command executions. Not a complete audit of service changes; commands may be read-only and attempted changes may fail.","Docs":"scheduled-tasks-event-types.html#task-register","Parameters":[]},{"Id":"iis-children","Title":"IIS worker process child executions","Category":"Everyday summaries","Filter":"event.type = \"Process Creation\" AND src.process.name = \"w3wp.exe\"","SummaryBy":["endpoint.name","tgt.process.name","tgt.process.cmdline"],"Fields":["endpoint.name","event.time","event.category","event.type","src.process.name","tgt.process.name","tgt.process.cmdline"],"Description":"Direct process creations attributed to w3wp.exe. Review all children; neither a match nor an empty result proves compromise or safety.","Docs":"process-event-types.html#process-creation","Parameters":[]},{"Id":"domain","Title":"Domain / DNS investigation","Category":"Investigation templates","Filter":"event.category = \"dns\" AND event.dns.request {{DomainMatch}} {{Domain}}","SummaryBy":["endpoint.name","event.dns.request","src.process.name"],"Fields":["endpoint.name","event.time","event.category","event.type","event.dns.request","src.process.name"],"Description":"DNS telemetry only, not URL/proxy history. Contains mode is a substring search and may also match unrelated names.","Docs":"dns.html","Parameters":[{"Name":"Domain","Kind":"Text","Default":""},{"Name":"Match","Kind":"Enum","Default":"Exact","AllowedValues":["Exact","Contains"]}]},{"Id":"ip","Title":"IP address investigation","Category":"Investigation templates","Filter":"{{IpFilter}}","SummaryBy":["endpoint.name","src.process.name","src.ip.address","dst.ip.address","event.network.direction"],"Fields":["endpoint.name","event.time","event.category","event.type","src.ip.address","dst.ip.address","src.process.name","event.network.direction"],"Description":"Exact recorded IP address match. IPv6 text representation can differ; DNS answers and URLs are not searched.","Docs":"network-actions.html","Parameters":[{"Name":"IP","Kind":"IP","Default":""},{"Name":"Direction","Kind":"Enum","Default":"Both","AllowedValues":["Both","Source","Destination"]}]},{"Id":"hash","Title":"File hash investigation","Category":"Investigation templates","Filter":"{{HashFilter}}","SummaryBy":["endpoint.name","event.type","src.process.name","tgt.file.path"],"Fields":["endpoint.name","event.time","event.category","event.type","src.process.image.sha256","tgt.process.image.sha256","tgt.file.sha256"],"Description":"MD5/SHA-1/SHA-256 is selected by validated hexadecimal length. Searches source/target process images and target files; missing hashes are not non-matches proving absence.","Docs":"process-event-types.html#process-creation","Parameters":[{"Name":"Hash","Kind":"Hash","Default":""}]},{"Id":"process","Title":"Process name or path investigation","Category":"Investigation templates","Filter":"src.process.name contains {{Process}} OR src.process.image.path contains {{Process}} OR tgt.process.name contains {{Process}} OR tgt.process.image.path contains {{Process}}","SummaryBy":["endpoint.name","event.type","src.process.name","tgt.process.name"],"Fields":["endpoint.name","event.time","event.category","event.type","src.process.name","src.process.image.path","tgt.process.name","tgt.process.image.path","src.process.parent.name"],"Description":"Substring match across source/target names and image paths, including associated telemetry. Raw details retain available ancestry; this is not a reconstructed process tree.","Docs":"process-event-types.html#process-creation","Parameters":[{"Name":"Process","Kind":"Text","Default":""}]},{"Id":"command","Title":"Command-line search","Category":"Investigation templates","Filter":"src.process.cmdline contains {{Text}} OR tgt.process.cmdline contains {{Text}}","SummaryBy":["endpoint.name","event.type","src.process.name","tgt.process.name"],"Fields":["endpoint.name","event.time","event.category","event.type","src.process.cmdline","tgt.process.cmdline"],"Description":"Literal substring search in recorded source/target command lines. Encoded content is not decoded and truncated/missing command lines can hide activity.","Docs":"process-event-types.html#process-creation","Parameters":[{"Name":"Text","Kind":"Text","Default":""}]},{"Id":"user","Title":"User activity investigation","Category":"Investigation templates","Filter":"event.login.userName = {{User}} OR event.login.tgt.user.name = {{User}} OR src.process.user = {{User}} OR tgt.process.user = {{User}}","SummaryBy":["endpoint.name","event.type","src.process.user","event.login.userName"],"Fields":["endpoint.name","event.time","event.category","event.type","event.login.userName","event.login.tgt.user.name","src.process.user","tgt.process.user"],"Description":"Exact recorded identity string. DOMAIN\\user, UPN and bare usernames are not automatically treated as the same identity; rerun for alternate forms.","Docs":"logins.html","Parameters":[{"Name":"User","Kind":"Text","Default":""}]},{"Id":"path","Title":"File/path activity investigation","Category":"Investigation templates","Filter":"tgt.file.path contains {{Path}} OR src.process.image.path contains {{Path}} OR tgt.process.image.path contains {{Path}}","SummaryBy":["endpoint.name","event.type","tgt.file.path"],"Fields":["endpoint.name","event.time","event.category","event.type","tgt.file.path","src.process.image.path","tgt.process.image.path"],"Description":"Substring search of file events and process image paths, including creation/modification/execution when collected. Paths in arbitrary command-line arguments are not included.","Docs":"files-event-types.html#file-creation","Parameters":[{"Name":"Path","Kind":"Text","Default":""}]},{"Id":"parent-child","Title":"Parent to child process investigation","Category":"Investigation templates","Filter":"event.type = \"Process Creation\" AND src.process.name = {{Parent}} AND tgt.process.name = {{Child}}","SummaryBy":["endpoint.name","src.process.name","tgt.process.name","tgt.process.cmdline"],"Fields":["endpoint.name","event.time","event.category","event.type","src.process.name","tgt.process.name","tgt.process.cmdline"],"Description":"Exact creator and newly launched executable names, e.g. w3wp.exe and powershell.exe. Not a search for arbitrary distant ancestors.","Docs":"process-event-types.html#process-creation","Parameters":[{"Name":"Parent","Kind":"Text","Default":""},{"Name":"Child","Kind":"Text","Default":""}]},{"Id":"incident","Title":"Activity around an incident","Category":"Investigation templates","Filter":"event.category = *","SummaryBy":["endpoint.name","event.category","event.type"],"Fields":["endpoint.name","event.time","event.category","event.type"],"Description":"Uses the supplied UTC timestamp plus/minus the selected minutes as an anchored window. All visible activity for selected devices; correlate records rather than assuming causation.","Docs":"powerqueries-cheat-sheet.html","Parameters":[{"Name":"IncidentUtc","Kind":"Utc","Default":""},{"Name":"Minutes","Kind":"Minutes","Default":"15"}]}]
-'@ | ConvertFrom-Json -Depth 20
-}
-# Curated read-query templates. Catalog is embedded by Sync-S1; parameter text is
-# encoded as a string literal, never evaluated as query syntax or PowerShell.
-function ConvertTo-S1QueryLiteral([string]$Value) {
- if([string]::IsNullOrWhiteSpace($Value) -or $Value.Length -gt 4096 -or $Value -match '[\x00-\x1f\x7f]'){throw 'Enter 1-4096 characters without control characters.'}
- ConvertTo-Json -InputObject $Value -Compress
-}
-function ConvertTo-S1QueryParameter($Parameter,[string]$Value) {
- switch($Parameter.Kind){
-  'Enum'{$match=@($Parameter.AllowedValues|Where-Object {$_ -eq $Value});if($match.Count -ne 1){throw ($Parameter.Name+': choose '+($Parameter.AllowedValues -join ', '))};return [string]$match[0]}
-  'IP'{$ip=$null;if(-not [Net.IPAddress]::TryParse($Value,[ref]$ip) -or $Value -match '[%/\s]' -or ($ip.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork -and $Value -notmatch '^\d{1,3}(\.\d{1,3}){3}$')){throw 'Enter a single IPv4/IPv6 address, without scope or prefix.'};return $ip.ToString()}
-  'Hash'{if($Value -notmatch '^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$'){throw 'Enter an MD5, SHA-1 or SHA-256 hexadecimal hash.'};return $Value.ToLowerInvariant()}
-  'Utc'{$time=[DateTimeOffset]::MinValue;if($Value -notmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?Z$' -or -not [DateTimeOffset]::TryParse($Value,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::None,[ref]$time)){throw 'Use an explicit UTC timestamp such as 2026-01-02T10:00:00Z.'};return $time.ToUniversalTime().ToString('o')}
-  'Minutes'{$n=0;if($Value -notmatch '^\d+$' -or -not [int]::TryParse($Value,[ref]$n) -or $n -lt 1 -or $n -gt 1440){throw 'Choose 1-1440 minutes on each side.'};return $n.ToString([Globalization.CultureInfo]::InvariantCulture)}
-  default{$null=ConvertTo-S1QueryLiteral $Value;return $Value}
- }
-}
-function New-S1QueryPreset {
- param($Snippet,[hashtable]$Values=@{},[ValidateSet('Events','Summary')][string]$View='Summary')
- $checked=@{};$replace=@{}
- foreach($parameter in @($Snippet.Parameters)){
-  $name=[string]$parameter.Name;$value=if($Values.ContainsKey($name)){[string]$Values[$name]}else{[string]$parameter.Default}
-  $checked[$name]=ConvertTo-S1QueryParameter $parameter $value
-  $replace[$name]=ConvertTo-S1QueryLiteral $checked[$name]
- }
- if($Snippet.Id -eq 'domain'){$replace.DomainMatch=if($checked.Match -eq 'Exact'){'='}else{'contains'}}
- if($Snippet.Id -eq 'ip'){
-  $ip=ConvertTo-S1QueryLiteral $checked.IP
-  $replace.IpFilter=switch($checked.Direction){'Source'{"src.ip.address = $ip"} 'Destination'{"dst.ip.address = $ip"} default{"(src.ip.address = $ip OR dst.ip.address = $ip)"}}
- }
- $fields=@($Snippet.Fields)
- if($Snippet.Id -eq 'hash'){
-  $algorithm=switch($checked.Hash.Length){32{'md5'} 40{'sha1'} 64{'sha256'}};$hash=ConvertTo-S1QueryLiteral $checked.Hash
-  $hashFields=@('src.process.image.'+$algorithm;'tgt.process.image.'+$algorithm;'tgt.file.'+$algorithm)
-  $replace.HashFilter='('+(@($hashFields|ForEach-Object {$_+' = '+$hash}) -join ' OR ')+')'
-  $fields=@($fields|Where-Object {$_ -notmatch '\.sha256$'})+$hashFields
- }
- # Single-pass replacement prevents a value such as {{Child}} from becoming another parameter.
- $filter=[regex]::Replace([string]$Snippet.Filter,'\{\{([A-Za-z][A-Za-z0-9]*)\}\}',[Text.RegularExpressions.MatchEvaluator]{param($m) $name=$m.Groups[1].Value;if(-not $replace.ContainsKey($name)){throw ('Unknown catalog placeholder '+$name)};[string]$replace[$name]})
- $expression=$filter
- if($View -eq 'Summary'){$expression+=' | group events=count(), firstSeen=min(event.time), lastSeen=max(event.time) by '+($Snippet.SummaryBy -join ', ')+' | sort -events'}
- $preset=[pscustomobject]@{Id=$Snippet.Id;Title=$Snippet.Title;Mode=$(if($View -eq 'Summary'){'PQ'}else{'LOG'});Expression=$expression;View=$View;Fields=$fields;Description=$Snippet.Description;Docs=$Snippet.Docs;Start=$null;End=$null}
- if($Snippet.Id -eq 'incident'){$center=[DateTimeOffset]::Parse($checked.IncidentUtc,[Globalization.CultureInfo]::InvariantCulture);$preset.Start=$center.AddMinutes(-[int]$checked.Minutes);$preset.End=$center.AddMinutes([int]$checked.Minutes);if($preset.End -gt [DateTimeOffset]::UtcNow.AddMinutes(1)){throw 'Incident window ends in the future; choose an earlier incident or a smaller window.'}}
- $preset
-}
-function Read-S1QueryParameters($Snippet,[hashtable]$Values) {
- $updated=@{};foreach($key in $Values.Keys){$updated[$key]=$Values[$key]}
- foreach($parameter in @($Snippet.Parameters)){
-  $name=[string]$parameter.Name;$current=if($updated.ContainsKey($name)){[string]$updated[$name]}else{[string]$parameter.Default}
-  while($true){
-   $hint=if($parameter.Kind -eq 'Enum'){' | '+($parameter.AllowedValues -join '/') }else{''}
-   $answer=Read-Host ($name+' ['+$current+']'+$hint+' (Enter keeps value; B cancels)')
-   if($null -eq $answer -or $answer -match '^(?i:b|q)$'){return $null}
-   $candidate=if($answer -eq ''){$current}else{$answer}
-   try{$updated[$name]=ConvertTo-S1QueryParameter $parameter $candidate;break}catch{Write-Warning $_.Exception.Message}
-  }
- }
- $updated
-}
-function Show-S1QuerySnippet($Snippet,[ref]$SessionRef) {
- $values=@{};$view=if(@($Snippet.Parameters).Count){'Events'}else{'Summary'}
- if(@($Snippet.Parameters).Count){$values=Read-S1QueryParameters $Snippet $values;if($null -eq $values){return}}
- while($true){
-  Clear-PcMenuScreen
-  Write-Host (Get-PcMenuHeading ('Query library > '+$Snippet.Title)) -ForegroundColor Cyan
-  Write-Host $Snippet.Description
-  Write-Host ('Documentation: '+$Snippet.Docs+' (supplied Operations Center help)') -ForegroundColor DarkGray
-  Write-Host 'A match is evidence to review, not a malicious verdict. Empty results do not prove absence.'
-  $preset=$null
-  try{$preset=New-S1QueryPreset $Snippet $values $view;Write-Host ('View: '+$view+' | '+$preset.Mode);if($preset.Start){Write-Host ('UTC window: '+$preset.Start.ToString('o')+' to '+$preset.End.ToString('o'))};Write-Host '';Write-Host ('Telemetry fields for this query: '+($preset.Fields -join ', ')) -ForegroundColor DarkGray;Write-Host (Protect-S1EventValue $preset.Expression $SessionRef.Value) -ForegroundColor Cyan}catch{Write-Warning $_.Exception.Message}
-  Write-Host ''
-  Write-Host 'Query above is unscoped for copying to the console. Run adds selected UUIDs/accounts, fixed UTC range and row cap, then asks for confirmation.'
-  $choice=Read-Host 'C: copy | P: edit parameters | V: Events/Summary | R: run with Event Search | B: back'
-  if($null -eq $choice -or $choice -match '^(?i:b|q|0)$' -or $choice -in @([string][char]27,[string][char]8)){return}
-  try{
-   switch($choice.Trim().ToUpperInvariant()){
-    'P'{if(@($Snippet.Parameters).Count){$edited=Read-S1QueryParameters $Snippet $values;if($null -ne $edited){$values=$edited}}else{Write-Host 'This query needs no additional parameters.';Wait-S1MenuReturn}}
-    'V'{$view=if($view -eq 'Events'){'Summary'}else{'Events'}}
-    'C'{if(-not $preset){throw 'Correct the parameters before copying.'};$copy=Protect-S1EventValue $preset.Expression $SessionRef.Value;Set-Clipboard -Value $copy;Write-Host 'Unscoped query copied; select accounts/devices and time in the console.';Wait-S1MenuReturn}
-    'R'{if(-not $preset){throw 'Correct the parameters before running.'};if(-not $SessionRef.Value -or -not $SessionRef.Value.Connected){$SessionRef.Value=Connect-S1Console};if($SessionRef.Value -and $SessionRef.Value.Connected){Start-S1EventSearch -Session $SessionRef.Value -Preset $preset}}
-    default{Write-Warning 'Choose C, P, V, R or B.';Wait-S1MenuReturn}
-   }
-  }catch [OperationCanceledException]{throw}catch{Write-Warning $_.Exception.Message;Wait-S1MenuReturn}
- }
-}
-function Start-S1QueryLibrary([ref]$SessionRef) {
- $state=@{};$catalog=@(Get-S1QueryCatalog)
- while($true){
-  $categories=@($catalog.Category|Select-Object -Unique)
-  $items=@(foreach($category in $categories){[pscustomobject]@{Id=$category;Label=$category;Detail=('Queries: '+@($catalog|Where-Object Category -eq $category).Count)}})
-  $choice=Show-PcMenu -Title 'Query library' -Items $items -State $state -HeaderLines @('Browse/copy offline. Run uses the same scoped, confirmed Event Search workflow.','Everyday summaries need no query parameters; investigation templates prompt for validated values.')
-  if($choice.Action -eq 'Back'){return}
-  if($choice.Action -ne 'Select'){continue}
-  $category=$choice.Item.Id;$categoryState=@{}
-  while($true){
-   $entries=@(foreach($snippet in @($catalog|Where-Object Category -eq $category)){[pscustomobject]@{Id=$snippet.Id;Label=$snippet.Title;Detail=$snippet.Description;Record=$snippet}})
-   $picked=Show-PcMenu -Title ('Query library > '+$category) -Items $entries -State $categoryState -Filterable -HeaderLines @('Select: preview/copy/edit/run | Events and Summary views available for every query.')
-   if($picked.Action -eq 'Back'){break}
-   if($picked.Action -eq 'Select'){Show-S1QuerySnippet $picked.Item.Record $SessionRef}
-  }
- }
 }
 # Shared menu renderer is embedded at build time; adapt its heading without changing Windows/M365.
 function Get-PcMenuHeading {
@@ -1017,7 +904,7 @@ function Start-S1Toolkit {
   while($true){
    $connected=$session -and $session.Connected
    $items=@(
-    [pscustomobject]@{Id='Inventory';Label='Endpoint inventory'},[pscustomobject]@{Id='Offline';Label='Offline and outdated agents'},[pscustomobject]@{Id='Threats';Label='Active threat incidents and details'},[pscustomobject]@{Id='Health';Label='Agent health signals'},[pscustomobject]@{Id='Isolation';Label='Network isolation status'},[pscustomobject]@{Id='EventSearch';Label='Event Search across devices'},[pscustomobject]@{Id='QueryLibrary';Label='Query library (summaries and investigation templates)'})
+    [pscustomobject]@{Id='Inventory';Label='Endpoint inventory'},[pscustomobject]@{Id='Offline';Label='Offline and outdated agents'},[pscustomobject]@{Id='Threats';Label='Active threat incidents and details'},[pscustomobject]@{Id='Health';Label='Agent health signals'},[pscustomobject]@{Id='Isolation';Label='Network isolation status'},[pscustomobject]@{Id='EventSearch';Label='Event Search across devices'})
    $connection=if($connected){$session.Origin+' | '+$session.Verification}else{'Not connected | token held only in memory'}
    $choice=Show-PcMenu -Title 'Main menu | READ ONLY' -Items $items -State $state -Commands @{C='Connect';D='Disconnect';L='Record limit';S='Event Search token'} -HeaderLines @($connection,'C: connect/change console | D: disconnect | L: record limit | S: Event Search token','No actions/remediation. Back keys stay here; Ctrl+C quits and clears the session.')
    if($choice.Action -eq 'Back'){continue}
@@ -1031,7 +918,6 @@ function Start-S1Toolkit {
      };continue
     }
     if($choice.Action -eq 'Select'){
-     if($choice.Item.Id -eq 'QueryLibrary'){Start-S1QueryLibrary ([ref]$session);continue}
      if(-not $connected){$session=Connect-S1Console}
      if($session -and $session.Connected){if($choice.Item.Id -eq 'EventSearch'){Start-S1EventSearch $session}else{Show-S1Diagnostic $session $choice.Item.Id}}
     }

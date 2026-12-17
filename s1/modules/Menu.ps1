@@ -86,7 +86,7 @@ function Start-S1Toolkit {
   while($true){
    $connected=$session -and $session.Connected
    $items=@(
-    [pscustomobject]@{Id='Inventory';Label='Endpoint inventory'},[pscustomobject]@{Id='Offline';Label='Offline and outdated agents'},[pscustomobject]@{Id='Threats';Label='Active threat incidents and details'},[pscustomobject]@{Id='Health';Label='Agent health signals'},[pscustomobject]@{Id='Isolation';Label='Network isolation status'},[pscustomobject]@{Id='EventSearch';Label='Event Search across devices'},[pscustomobject]@{Id='QueryLibrary';Label='Query library (summaries and investigation templates)'})
+    [pscustomobject]@{Id='Inventory';Label='Endpoint inventory'},[pscustomobject]@{Id='Offline';Label='Offline and outdated agents'},[pscustomobject]@{Id='Threats';Label='Active threat incidents and details'},[pscustomobject]@{Id='Health';Label='Agent health signals'},[pscustomobject]@{Id='Isolation';Label='Network isolation status'},[pscustomobject]@{Id='EventSearch';Label='Event Search across devices'})
    $connection=if($connected){$session.Origin+' | '+$session.Verification}else{'Not connected | token held only in memory'}
    $choice=Show-PcMenu -Title 'Main menu | READ ONLY' -Items $items -State $state -Commands @{C='Connect';D='Disconnect';L='Record limit';S='Event Search token'} -HeaderLines @($connection,'C: connect/change console | D: disconnect | L: record limit | S: Event Search token','No actions/remediation. Back keys stay here; Ctrl+C quits and clears the session.')
    if($choice.Action -eq 'Back'){continue}
@@ -100,7 +100,6 @@ function Start-S1Toolkit {
      };continue
     }
     if($choice.Action -eq 'Select'){
-     if($choice.Item.Id -eq 'QueryLibrary'){Start-S1QueryLibrary ([ref]$session);continue}
      if(-not $connected){$session=Connect-S1Console}
      if($session -and $session.Connected){if($choice.Item.Id -eq 'EventSearch'){Start-S1EventSearch $session}else{Show-S1Diagnostic $session $choice.Item.Id}}
     }

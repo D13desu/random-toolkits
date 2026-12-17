@@ -134,6 +134,6 @@ Assert ((Get-PcMenuHeading 'Main menu') -like 'SENTINELONE TOOLKIT*') 'Shared me
 $root=Join-Path $PSScriptRoot '../s1';$source=[IO.File]::ReadAllText((Join-Path $root 'S1-Toolkit.ps1'));$launcher=[IO.File]::ReadAllText((Join-Path $root 'Launch-S1.ps1'))
 Assert ((Get-FileHash (Join-Path $root 'Launch-S1.ps1')).Hash -eq (Get-FileHash (Join-Path $root 'index.html')).Hash) 'Published launcher matches source'
 Assert ($launcher.Contains((Get-FileHash (Join-Path $root 'S1-Toolkit.ps1')).Hash)) 'Launcher pins exact toolkit SHA-256'
-foreach($module in @('Api','Views','Events','EventMenu','QueryCatalog','QueryLibrary','Menu')){Assert ($source.Contains(([IO.File]::ReadAllText((Join-Path $root ('modules/'+$module+'.ps1')))).TrimEnd())) ('Assembled toolkit embeds '+$module+' source')}
+foreach($module in @('Api','Views','Events','EventMenu','Menu')){Assert ($source.Contains(([IO.File]::ReadAllText((Join-Path $root ('modules/'+$module+'.ps1')))).TrimEnd())) ('Assembled toolkit embeds '+$module+' source')}
 Assert ($source -notmatch 'Install-Module|Set-ExecutionPolicy|SkipCertificateCheck|Method\]::Post') 'Toolkit installs no dependencies or TLS bypass; endpoint actions remain unavailable'
 Write-Output 'All SentinelOne tests passed; HTTP uses synthetic handlers/responses, no live console contacted.'

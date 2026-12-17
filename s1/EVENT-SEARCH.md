@@ -29,9 +29,9 @@ event.category = "dns" | group count() by endpoint.name
 
 The builder preserves quoted pipe characters and scopes the leading filter with endpoint UUIDs. It rejects unbalanced leading-filter parentheses/quotes and line comments that could hide the appended scope. Custom pipeline syntax is validated by SentinelOne, not by executing it locally.
 
-## Reusable query library
+## Browser query builder
 
-Main-menu **7** provides curated everyday summaries and investigation templates. It previews/copies offline and passes the chosen expression/view into this same device selection, time range, row cap, authentication, confirmation and export workflow. Incident templates supply their fixed UTC window instead of prompting for another range. JSON reports preserve preset ID/title, view, expected fields, purpose/limitations and documentation reference under `Query.Preset`. See [Query library](QUERY-LIBRARY.md).
+Reusable presets live in the [browser PowerQuery builder](../s1-query/README.md), at `/s1-query/`. Build/copy queries there, then paste them into SentinelOne or into option 6 here. Use PQ mode for summaries and LOG mode for the optional Events filter. The CLI continues to apply selected account IDs/UUIDs, an anchored time range, output limit and final confirmation, and retains JSON/CSV exports. Browser device filters intersect with CLI device filters. Incident queries also constrain `event.time`; choose a CLI/console time window covering the incident because both windows apply.
 
 ## API contract and authentication
 

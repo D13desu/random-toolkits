@@ -1,4 +1,5 @@
-[
+// Curated read-query templates; no credentials or runtime API access.
+export const catalog = [
   {
     "Id": "activity",
     "Title": "Event count by device and category",
@@ -476,4 +477,4 @@
       }
     ]
   }
-]
+];

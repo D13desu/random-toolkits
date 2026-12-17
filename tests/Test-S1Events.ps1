@@ -19,6 +19,9 @@ Assert (Throws {New-S1EventPlan @([pscustomobject]@{uuid='x';accountId=''}) $end
 Assert (Throws {New-S1EventPlan $devices $end.AddDays(-8) $end LOG '' 2}) 'Overbroad time window rejected'
 Assert ((ConvertFrom-S1EventTimestamp '1700000000123456789') -eq '2023-11-14T22:13:20.1234567+00:00') 'Nanosecond epoch conversion avoids floating-point precision loss'
 
+$creation=ConvertTo-S1EventRow ([pscustomobject]@{timestamp=1700000000000000000L;values=[pscustomobject]@{'src.process.name'='w3wp.exe';'src.process.cmdline'='worker';'tgt.process.name'='powershell.exe';'tgt.process.cmdline'='powershell.exe -File example.ps1'}})
+Assert ($creation.Process -eq 'w3wp.exe' -and $creation.TargetProcess -eq 'powershell.exe' -and $creation.TargetCommandLine.Contains('example.ps1')) 'Event summary preserves both creator and newly launched process/command line'
+
 # Real HttpClient boundary with a synthetic handler; no remote HTTP.
 Add-Type -TypeDefinition @'
 using System;

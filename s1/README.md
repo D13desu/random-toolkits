@@ -31,18 +31,15 @@ All views use the toolkit's shared arrow/Enter menu, search, pagination and row-
 | Active threat incidents | Requests `incidentStatuses=unresolved,in_progress`. Resolved incidents are excluded locally; unknown statuses stay visible for review. Shows endpoint, workflow/mitigation status, verdict, classification, timestamps, hashes/path and complete redacted details. An unresolved incident can be mitigated already; it does not prove currently running malware. |
 | Agent health signals | Reported activity, infection, active-threat count, operational state, scan state and user actions needed. These are reported signals, not an independently verified endpoint-health certificate. |
 | Event Search across devices | Select 1–20 endpoint UUIDs/accounts, a fixed time range and a LOG or PowerQuery TABLE query. Browse/export results with explicit limits, polling and owned-job cleanup. See [Event Search](EVENT-SEARCH.md). |
-| Query library | Offline preview/copy and parameter editing for 17 read-only templates; scoped execution reuses Event Search. See [query library](QUERY-LIBRARY.md). |
 | Network isolation status | `networkQuarantineEnabled` and `networkStatus` shown separately, alongside management activity. A disconnected network/isolation signal is distinct from an inactive management connection; flags do not independently prove network enforcement. Transitions/unknown values remain visible in raw details. |
 
 Canonical boolean values (including literal true/false strings seen in some responses) are interpreted explicitly. Missing/unrecognized values are UNKNOWN. Unknown retirement state does not become an affirmative “not retired.” Unknown response fields are retained in redacted details instead of guessed.
 
 Select a record for details. **R** refreshes its underlying API collection; otherwise agent views share the same in-memory snapshot to avoid duplicate calls. Threats use a separate snapshot. Source console and collection UTC time are always visible. **E** exports the diagnostic dataset, **including rows hidden by the screen text filter**.
 
-## Query library
+## Browser query builder
 
-Main-menu **7 — Query library** follows the Windows SQL Server snippet pattern: category → query → preview, edit parameters and copy. Browse/copy without connecting; **R** connects if needed and runs through the existing Event Search device picker, fixed UTC window, row cap, service-token prompt and final confirmation. The connection is shared with the main menu.
-
-There are **8 everyday summaries** and **9 investigation templates**. **V** switches between raw **Events (LOG)** and grouped **Summary (PQ)**. **P** edits validated parameters; **C** copies the unscoped query for the console, where you must choose the accounts/devices and time range. No library query runs just because you select or copy it. See the [catalog and workflow](QUERY-LIBRARY.md) for all presets, field requirements and limitations.
+The [SentinelOne PowerQuery builder](../s1-query/README.md) at `https://tools.d0xd.com/s1-query/` provides the reusable query library, parameter inputs and copy controls locally in the browser, without tokens or API calls. Paste a generated query into SentinelOne Event Search, or into CLI option **6** using PowerQuery TABLE mode (Events filters use LOG mode). The CLI keeps live Event Search, scoped device/time selection, details and JSON/CSV exports; it has no separate library submenu.
 
 ## Coverage and API failures
 

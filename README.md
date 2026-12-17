@@ -58,6 +58,10 @@ irm https://tools.d0xd.com/dfir-win/ | iex
 
 See the [Windows DFIR guide](dfir-win/README.md) for collection limits, interpretation and local report export.
 
+## SentinelOne PowerQuery builder
+
+Use the [browser query builder](s1-query/README.md) to prepare reusable SentinelOne searches with custom parameters, optional device filters and a live preview. Queries are built locally and copied into SentinelOne; no credentials or API calls are needed. The CLI below retains live Event Search and JSON/CSV exports.
+
 ## SentinelOne Toolkit
 
 ```powershell
