@@ -7,7 +7,7 @@ $end=[DateTimeOffset]::UtcNow;$devices=@([pscustomobject]@{computerName='PC1';uu
 $script:plan=New-S1BulkPlan $devices $end.AddHours(-400) $end
 Assert (([long]$plan.EndMs-[long]$plan.StartMs) -eq 400L*3600000 -and $plan.Query.Contains('agent.uuid = "fa80aac6bf4d42919cd42f5e861f6937"')) '400-hour export anchors exact device/account/time scope'
 $body=New-S1EventBody $plan
-Assert (-not $body.Contains('scheme') -and $body.log.limit -eq 200) 'AllData omits schema restriction and page size is independent of total record count'
+Assert (-not $body.Contains('scheme') -and $body.log.limit -eq 500) 'AllData omits schema restriction and page size is independent of total record count'
 $edr=New-S1BulkPlan $devices $end.AddHours(-400) $end '' EDR 50
 Assert ((New-S1EventBody $edr).scheme -eq 'edr' -and -not $edr.Query.Contains('i.scheme') -and $edr.Query -eq $plan.Query) 'EDR validates fields without injecting undocumented data-source predicates'
 Assert (Throws {New-S1BulkPlan $devices $end.AddHours(-1) $end 'x=1 | group count()'}) 'Bulk export never substitutes aggregated PowerQuery for raw records'
@@ -76,6 +76,11 @@ try{
  $mixed=Page @((Event 'mixed1' 1797000000000000001L),(Event 'mixed3' 1797000000000000003L),(Event 'mixed2' 1797000000000000002L)) 3
  $script:pages.Enqueue($mixed);$mixedResult=Export-S1RawEvents $session $plan (Join-Path $temp 'mixed.json')
  Assert (-not $mixedResult.Complete -and $mixedResult.Events -eq 0 -and $mixedResult.Error -match 'mixed timestamp order') 'Mixed wire order stops without guessing a continuation cursor or streaming an unsafe page'
+ # Page-wide serialization must preserve strings that contain JSON syntax and Unicode.
+ $special=Event 'escaped';$special.values|Add-Member escaped "comma, bracket ], quote `" backslash \ newline`n雪"
+ $script:pages.Enqueue((Page @($special) 1));$script:pages.Enqueue((Page @() 1))
+ $escaped=Export-S1RawEvents $session $plan (Join-Path $temp 'escaped.json');$escapedRows=@(Get-Content $escaped.Path -Raw|ConvertFrom-Json)
+ Assert ($escaped.Complete -and $escapedRows.Count -eq 1 -and $escapedRows[0].values.escaped -ceq $special.values.escaped) 'Page JSON serialization preserves delimiters, escaping, Unicode and single-event arrays'
  # Exceed BOTH interactive caps: 10200 events / 51 nonempty pages plus explicit exhaustion.
  for($p=0;$p -lt 51;$p++){$batch=@(for($i=0;$i -lt 200;$i++){[pscustomobject]@{cursor=('p'+$p+'c'+$i);timestamp=1797000000000000000L;values=[pscustomobject]@{value=$i}}});$script:pages.Enqueue((Page $batch 10200))}
  $script:pages.Enqueue((Page @() 10200));$many=Export-S1RawEvents $session $plan (Join-Path $temp 'many.json')

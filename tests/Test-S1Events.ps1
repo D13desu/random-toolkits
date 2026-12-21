@@ -22,6 +22,15 @@ Assert ((ConvertFrom-S1EventTimestamp '1700000000123456789') -eq '2023-11-14T22:
 $creation=ConvertTo-S1EventRow ([pscustomobject]@{timestamp=1700000000000000000L;values=[pscustomobject]@{'src.process.name'='w3wp.exe';'src.process.cmdline'='worker';'tgt.process.name'='powershell.exe';'tgt.process.cmdline'='powershell.exe -File example.ps1'}})
 Assert ($creation.Process -eq 'w3wp.exe' -and $creation.TargetProcess -eq 'powershell.exe' -and $creation.TargetCommandLine.Contains('example.ps1')) 'Event summary preserves both creator and newly launched process/command line'
 
+# Redact both credentials in one tree traversal, including keys and nested arrays.
+$dual=New-S1Session 'https://console.example.test' (ConvertTo-SecureString 'fixture-one' -AsPlainText -Force)
+$dual.EventToken=ConvertTo-SecureString 'fixture-two' -AsPlainText -Force
+try{
+ $value=[pscustomobject]@{'fixture-one.key'=@([pscustomobject]@{message='fixture-one / fixture-two';password='never-export';count=42});text='nonsecret';flag=$true}
+ $safe=Protect-S1EventValue $value $dual;$text=$safe|ConvertTo-Json -Depth 20
+ Assert ($text -notmatch 'fixture-one|fixture-two|never-export' -and $safe.'[REDACTED].key'[0].message -eq '[REDACTED] / [REDACTED]' -and $safe.'[REDACTED].key'[0].count -eq 42 -and $safe.flag) 'Single-traversal redaction removes both credentials and secret fields while preserving keys, arrays and scalar data'
+}finally{Disconnect-S1Session $dual}
+
 # Real HttpClient boundary with a synthetic handler; no remote HTTP.
 Add-Type -TypeDefinition @'
 using System;

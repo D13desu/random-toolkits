@@ -1,13 +1,17 @@
 # SDL Long Running Query contract from the supplied swagger_2.1.json.
 # POST launches a read query; GET polls it; DELETE only releases this client's owned query job.
 function Protect-S1EventValue($Value,$Session) {
- $safe=$Value
- foreach($token in @($Session.Token,$Session.EventToken)){
-  if(-not $token){continue};$pointer=[IntPtr]::Zero;$plain=''
-  try{$pointer=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($token);$plain=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer);$safe=Protect-S1Value -Value $safe -Secret $plain}
-  finally{$plain='';if($pointer -ne [IntPtr]::Zero){[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)}}
+ $pointers=[Collections.Generic.List[IntPtr]]::new();$secrets=[Collections.Generic.List[string]]::new()
+ try{
+  foreach($token in @($Session.Token,$Session.EventToken)){
+   if(-not $token){continue}
+   $pointer=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($token);$pointers.Add($pointer)
+   $secrets.Add([Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer))
+  }
+  # Apply both credentials in a single traversal; plaintext remains call-local.
+  Protect-S1Value -Value $Value -Secrets $secrets.ToArray()
  }
- $safe
+ finally{foreach($pointer in $pointers){[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)};$secrets.Clear();$pointers.Clear()}
 }
 function New-S1EventPlan {
  param([object[]]$Devices,[DateTimeOffset]$Start,[DateTimeOffset]$End,[ValidateSet('LOG','PQ')][string]$Mode='LOG',[string]$Expression='',[ValidateRange(1,10000)][int]$Limit=1000,[switch]$Bulk)
