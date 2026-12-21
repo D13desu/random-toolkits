@@ -74,7 +74,9 @@ function Export-S1RawEvents {
    if(-not $manifest.PSObject.Properties['LastPageRange']){$manifest|Add-Member LastPageRange $rangeEvidence}else{$manifest.LastPageRange=$rangeEvidence}
    if($rangeMode -eq 'Rejected'){$lastRangeVerified=$false;throw 'Server resolved a different time range unrelated to the requested bounds or cursor; refusing to certify full requested coverage.'}
    if($null -eq $manifest.EstimatedMatchCount -and $null -ne $batch.estimatedMatchCount){$estimate=0.0;if(-not [double]::TryParse([string]$batch.estimatedMatchCount,[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$estimate) -or [double]::IsNaN($estimate) -or [double]::IsInfinity($estimate) -or $estimate -lt 0){throw 'Malformed estimated match count.'};$manifest.EstimatedMatchCount=$estimate}
-   $batch=Protect-S1EventValue $batch $Session
+   # The live reader propagates only the HTTP boundary's own redaction marker. API data
+   # cannot set it. Custom/unmarked page providers retain the defensive redaction pass.
+   if($page.RedactedByClient -isnot [bool] -or -not $page.RedactedByClient){$batch=Protect-S1EventValue $batch $Session}
    $ordered=ConvertTo-S1LogPage $batch.matches $equalOrder;$equalOrder=$ordered.TieOrder;$events=$ordered.Events
    $ordering=$ordered|Select-Object WireOrder,TieOrder,Count,OldestTimestampNs,NewestTimestampNs
    if(-not $manifest.PSObject.Properties['FirstPageOrdering']){$manifest|Add-Member FirstPageOrdering $ordering}

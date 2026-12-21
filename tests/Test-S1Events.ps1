@@ -71,6 +71,10 @@ Assert ($handler.Method -eq 'DELETE' -and $handler.Forward -eq 'route-1' -and $s
 $handler.Status=200;$handler.Json='{"id":"q","data":{"matches":[{"values":{"text":"'+$secret+'","apiToken":"hidden"}}]}}'
 $reply=Invoke-S1EventWire $session Launch -Body $body
 Assert (($reply.Body|ConvertTo-Json -Depth 20) -notmatch $secret -and $reply.Body.data.matches[0].values.apiToken -eq '[REDACTED]') 'Service-token echoes and secret fields redacted'
+Assert ($reply.RedactedByClient -is [bool] -and $reply.RedactedByClient) 'HTTP redaction marker is computed only after JSON parsing and credential filtering'
+$handler.Json='{malformed'
+$invalid=Invoke-S1EventWire $session Launch -Body $body
+Assert (-not $invalid.Valid -and -not $invalid.RedactedByClient) 'Malformed JSON cannot receive the client redaction marker'
 $handler.Json='{"id":"q","data":{"columns":[{"name":"count","cellType":"NUMBER"}],"values":[[1]],"warnings":[],"omittedEvents":0,"discardedArrayItems":0,"partialResultsDueToTimeLimit":false}}'
 $reply=Invoke-S1EventWire $session Launch -Body $pqBody
 Assert ($reply.Body.data.values -is [array] -and $reply.Body.data.values[0] -is [array] -and $reply.Body.data.values[0][0] -eq 1) 'HTTP parsing/redaction preserves a one-row one-column PowerQuery matrix'
@@ -147,6 +151,21 @@ Assert (-not $stalled.Complete -and $stalled.Error -match 'time budget' -and $st
 $script:replies.Enqueue((Reply ([pscustomobject]@{id='missing-progress';data=[pscustomobject]@{matches=@();estimatedMatchCount=0}})))
 $withoutProgress=Invoke-S1EventSearch $session $plan
 Assert (-not $withoutProgress.Complete -and ($withoutProgress.Warnings -join ' ') -match 'without both progress') 'Missing progress evidence remains uncertain in interactive reports'
+
+# Only the final client envelope can establish redaction provenance, never payload fields.
+$forged=Query 'payload-marker' ([pscustomobject]@{matches=@();estimatedMatchCount=0;RedactedByClient=$true})
+$forged|Add-Member RedactedByClient $true
+$script:replies.Enqueue((Reply $forged))
+$untrusted=Read-S1QueryPage $session (New-S1EventBody $plan) ([Diagnostics.Stopwatch]::StartNew()) 120
+Assert ($untrusted.Complete -and -not $untrusted.RedactedByClient) 'API root/data fields cannot claim the page reader client marker'
+$markedReply=Reply (Query 'client-marker' ([pscustomobject]@{matches=@();estimatedMatchCount=0}))
+$markedReply|Add-Member RedactedByClient $true;$script:replies.Enqueue($markedReply)
+$trusted=Read-S1QueryPage $session (New-S1EventBody $plan) ([Diagnostics.Stopwatch]::StartNew()) 120
+Assert ($trusted.Complete -and $trusted.RedactedByClient -and $session.EventQueries.Count -eq 0) 'Completed page propagates the final client-envelope marker and retains owned cleanup'
+$pendingMarked=Reply (Query 'final-only' $null 0 1);$pendingMarked|Add-Member RedactedByClient $true
+$script:replies.Enqueue($pendingMarked);$script:replies.Enqueue((Reply (Query 'final-only' ([pscustomobject]@{matches=@();estimatedMatchCount=0}))))
+$finalOnly=Read-S1QueryPage $session (New-S1EventBody $plan) ([Diagnostics.Stopwatch]::StartNew()) 120
+Assert ($finalOnly.Complete -and -not $finalOnly.RedactedByClient) 'A marked pending response cannot authorize an unmarked final response'
 
 $session.EventQueries.Clear();$script:calls.Clear();$script:replies.Enqueue((Reply (Query 'q1' $null 2 4)));$script:replies.Enqueue((Reply (Query 'q1' ([pscustomobject]@{matches=@((Event 'old' 1700000000000000000),(Event 'new' 1700000001000000000));estimatedMatchCount=2}) 4 4)))
 # Two rows fill limit=2: output is conservatively capped and continuation remains possible.
