@@ -1,8 +1,8 @@
 #requires -Version 7.4
-# SentinelOne Toolkit 0.3.5 - read-only management API diagnostics.
+# SentinelOne Toolkit 0.3.6 - read-only management API diagnostics.
 [CmdletBinding()]
 param([switch]$NoMenu)
-$script:S1ToolkitVersion='0.3.5'
+$script:S1ToolkitVersion='0.3.6'
 $script:PcToolkitVersion=$script:S1ToolkitVersion
 $ErrorActionPreference='Stop'
 # BEGIN S1 MENU ENGINE
@@ -944,8 +944,10 @@ function Export-S1RawEvents {
  if(-not $Session.EventToken){throw 'Configure the Event Search service token first.'}
  $full=[IO.Path]::GetFullPath($Path);$manifestPath=$full+'.manifest.json'
  $data=$null;$meta=$null;$writer=$null;$first=$true;$closed=$false;$cursor='';$previous=@();$boundaries=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
- $watch=[Diagnostics.Stopwatch]::StartNew();$lastRangeVerified=$true;$equalOrder='Ascending'
+ $watch=[Diagnostics.Stopwatch]::StartNew();$lastRangeVerified=$true;$equalOrder='Ascending';$cursorTime=$null
+ $requestedStart=[decimal]$Plan.StartMs*1000000;$requestedEnd=[decimal]$Plan.EndMs*1000000
  $manifest=[pscustomobject]@{SchemaVersion=1;ToolkitVersion=$script:S1ToolkitVersion;Type='SentinelOneRawEventExport';State='IN_PROGRESS';Complete=$false;CursorExhausted=$false;JsonClosed=$false;StartedUtc=[datetime]::UtcNow.ToString('o');FinishedUtc=$null;Console=$Session.Origin;Query=$Plan;ExportedEvents=0L;Pages=0L;EstimatedMatchCount=$null;ResolvedTimeRange=$null;RangeVerified=$true;Error='';Warnings=@();Notes=@('Raw API LogEvent objects; credential/secret-field redaction and existing nesting limits apply. Not a byte-for-byte forensic image.','Newest-first, fixed anchored time range. No interactive 10000-row or 50-page cap.','Cursor exhaustion concerns only token-visible retained telemetry in selected accounts/devices. Not an atomic snapshot or proof of all historical activity.','EDR means field-name validation only, not product/data-source selection. No metadata-derived source filter is injected. AllData omits schema validation.','Files are never overwritten. Partial data is retained. No automatic resume or ambiguous-launch retry. Runtime/disk/API/permission limits can stop collection.')}
+ $manifest|Add-Member CursorRangePages 0L
  try{
   # Reserve both paths before any query; never overwrite existing files.
   $meta=New-S1ExportFile $manifestPath
@@ -966,8 +968,22 @@ function Export-S1RawEvents {
    $result=$page.Result;$batch=$result.data
    if($null -eq $batch -or $batch.matches -isnot [array]){throw 'Missing/malformed LOG matches array; no empty success assumed.'}
    $range=$result.resolvedTimeRange;$manifest.ResolvedTimeRange=$range
+   $rangeMode='Missing';$rangeStart=$null;$rangeEnd=$null
    if($null -eq $range -or $null -eq $range.start -or $null -eq $range.end){$lastRangeVerified=$false}
-   elseif([decimal]$range.start -ne ([decimal]$Plan.StartMs*1000000) -or [decimal]$range.end -ne ([decimal]$Plan.EndMs*1000000)){throw 'Server resolved a different time range; refusing to certify full requested coverage.'}
+   else{
+    try{$rangeStart=[decimal]$range.start;$rangeEnd=[decimal]$range.end}catch{$lastRangeVerified=$false;throw 'Invalid resolved time range.'}
+    $rangeMode='Rejected'
+    if($rangeStart -eq $requestedStart -and $rangeEnd -eq $requestedEnd){$rangeMode='Anchored'}
+    elseif($cursor -and $null -ne $cursorTime -and $rangeStart -eq $requestedStart -and $rangeEnd -ge $requestedStart -and $rangeEnd -le $requestedEnd -and ($rangeEnd -eq $cursorTime -or $rangeEnd -eq ($cursorTime+1))){
+     # Newest-first cursor queries may resolve the effective upper bound to the previous
+     # oldest event (or its +1 ns half-open boundary). The requested plan stays anchored.
+     $rangeMode='CursorBoundary';$manifest.CursorRangePages++
+    }
+   }
+   $rangeEvidence=[pscustomobject]@{Mode=$rangeMode;ResolvedStartNs=$rangeStart;ResolvedEndNs=$rangeEnd;PreviousOldestTimestampNs=$cursorTime}
+   if(-not $manifest.PSObject.Properties['FirstPageRange']){$manifest|Add-Member FirstPageRange $rangeEvidence}
+   if(-not $manifest.PSObject.Properties['LastPageRange']){$manifest|Add-Member LastPageRange $rangeEvidence}else{$manifest.LastPageRange=$rangeEvidence}
+   if($rangeMode -eq 'Rejected'){$lastRangeVerified=$false;throw 'Server resolved a different time range unrelated to the requested bounds or cursor; refusing to certify full requested coverage.'}
    if($null -eq $manifest.EstimatedMatchCount -and $null -ne $batch.estimatedMatchCount){$estimate=0.0;if(-not [double]::TryParse([string]$batch.estimatedMatchCount,[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$estimate) -or [double]::IsNaN($estimate) -or [double]::IsInfinity($estimate) -or $estimate -lt 0){throw 'Malformed estimated match count.'};$manifest.EstimatedMatchCount=$estimate}
    $batch=Protect-S1EventValue $batch $Session
    $ordered=ConvertTo-S1LogPage $batch.matches $equalOrder;$equalOrder=$ordered.TieOrder;$events=$ordered.Events
@@ -975,6 +991,7 @@ function Export-S1RawEvents {
    if(-not $manifest.PSObject.Properties['FirstPageOrdering']){$manifest|Add-Member FirstPageOrdering $ordering}
    if(-not $manifest.PSObject.Properties['LastPageOrdering']){$manifest|Add-Member LastPageOrdering $ordering}else{$manifest.LastPageOrdering=$ordering}
    if(-not $events.Count){$manifest.CursorExhausted=$true;break}
+   if($ordered.OldestTimestampNs -lt $requestedStart -or $ordered.NewestTimestampNs -gt $requestedEnd -or ($null -ne $cursorTime -and $ordered.NewestTimestampNs -gt $cursorTime)){$lastRangeVerified=$false;throw 'LOG page timestamps fall outside the anchored range or move forward past the continuation boundary.'}
    $current=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
    foreach($event in $events){
     $key=[string]$event.cursor
@@ -990,7 +1007,7 @@ function Export-S1RawEvents {
    $next=[string]$events[-1].cursor
    $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($next)))
    if($next -eq $cursor -or -not $boundaries.Add($hash)){throw 'Cursor paging made no progress or cycled.'}
-   $cursor=$next;$previous=$current
+   $cursor=$next;$previous=$current;$cursorTime=$ordered.OldestTimestampNs
    # Always request the next cursor, including after a short page. Only an empty page exhausts it.
    $manifest.RangeVerified=$lastRangeVerified;Write-S1BulkManifest $meta $manifest $Session
    Write-Host ('Exported '+$manifest.ExportedEvents+' events | pages '+$manifest.Pages+' | '+[math]::Round($watch.Elapsed.TotalMinutes,1)+' min') -ForegroundColor Cyan
@@ -1004,7 +1021,7 @@ function Export-S1RawEvents {
   if($writer){try{$writer.WriteLine();$writer.WriteLine(']');$writer.Flush();$data.Flush($true);$closed=$true}catch{$manifest.Error+=' JSON close/flush failed.'};$writer.Dispose()}
   if($data){$data.Dispose()}
   $manifest.JsonClosed=$closed;$manifest.RangeVerified=$lastRangeVerified;$manifest.FinishedUtc=[datetime]::UtcNow.ToString('o')
-  if(-not $lastRangeVerified){$manifest.Warnings+=@('API omitted resolved-range evidence; completeness is UNKNOWN.')}
+  if(-not $lastRangeVerified){$manifest.Warnings+=@('Resolved-range or event-boundary evidence is missing/invalid; completeness is UNKNOWN.')}
   if($manifest.State -eq 'FINISHED' -and $manifest.ExportedEvents -eq 0){$manifest.Warnings+=@('API returned zero events. Verify the same exact UTC range, account scope and UUID in the console, and confirm service-token Event Search visibility/retention. This does not establish that the device had no activity.')}
   if($null -ne $manifest.EstimatedMatchCount -and [double]$manifest.EstimatedMatchCount -ne $manifest.ExportedEvents){$manifest.Warnings+=@('Estimated matches differ from exported events; completeness is uncertain.')}
   $manifest.Complete=($manifest.State -eq 'FINISHED' -and $manifest.CursorExhausted -and $closed -and $lastRangeVerified -and -not $manifest.Warnings.Count)

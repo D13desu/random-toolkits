@@ -1,4 +1,4 @@
-# SentinelOne Toolkit v0.3.5
+# SentinelOne Toolkit v0.3.6
 
 Read-only SentinelOne **MGMT API v2.1** diagnostics in PowerShell 7.4+, using your console URL and API token. No SDK, browser login, backend proxy or dependency installation is required. **Option 6 adds [Event Search across devices](EVENT-SEARCH.md)** using the SDL Long Running Query API.
 
