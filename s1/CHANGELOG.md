@@ -1,5 +1,11 @@
 # SentinelOne Toolkit changes
 
+## 0.3.10
+
+- Finalize engine pipeline stops as CANCELLED even when PowerShell bypasses the cancellation catch. Record an explicit interrupted event count and make a best-effort direct-host summary when normal pipeline output is discarded.
+- Checkpoint complete flushed pages with their file length and count. On cancellation/error, discard an uncommitted separator/page prefix, close the JSON array and retain the committed count. Never mark interrupted output complete or cursor-exhausted.
+- Add actual PowerShell engine-stop and mid-stream partial-write cancellation tests in addition to the prior synthetic exception test. Abrupt process termination/power loss still cannot guarantee finalization.
+
 ## 0.3.9
 
 - Reuse the already-redacted final page from the live HTTP reader instead of traversing every native record again in bulk export. Compute a boolean marker in the client response envelope only after successful JSON parsing/filtering, and propagate it only from the accepted final response.
