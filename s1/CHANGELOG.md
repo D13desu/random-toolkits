@@ -1,5 +1,11 @@
 # SentinelOne Toolkit changes
 
+## 0.3.9
+
+- Reuse the already-redacted final page from the live HTTP reader instead of traversing every native record again in bulk export. Compute a boolean marker in the client response envelope only after successful JSON parsing/filtering, and propagate it only from the accepted final response.
+- Keep defensive filtering for custom/unmarked providers, non-boolean markers and API payload flags. Preserve metadata/error redaction, both credential literals, named secret fields, nesting limits and all range/cursor/cleanup checks.
+- Add malformed-response, forged payload marker, pending/final provenance and export traversal/redaction regressions. Live speedup remains to be measured with the existing phase timings.
+
 ## 0.3.8
 
 - Raise bulk page size to a default of 1,000 (API-documented default) with a client maximum of 5,000; remove the shared body's 500 clamp only for raw bulk plans. Keep interactive pages capped at 500, the 8 MiB response limit and manual smaller-page selection.

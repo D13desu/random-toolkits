@@ -1,8 +1,8 @@
 #requires -Version 7.4
-# SentinelOne Toolkit 0.3.8 - read-only management API diagnostics.
+# SentinelOne Toolkit 0.3.9 - read-only management API diagnostics.
 [CmdletBinding()]
 param([switch]$NoMenu)
-$script:S1ToolkitVersion='0.3.8'
+$script:S1ToolkitVersion='0.3.9'
 $script:PcToolkitVersion=$script:S1ToolkitVersion
 $ErrorActionPreference='Stop'
 # BEGIN S1 MENU ENGINE
@@ -710,7 +710,8 @@ function Invoke-S1EventWire {
   if($status -eq 200){try{$data=Protect-S1EventValue ($raw|ConvertFrom-Json -Depth 64 -ErrorAction Stop) $Session}catch{$valid=$false}}
   elseif($status -ge 400){try{$errorBody=Protect-S1EventValue ($raw|ConvertFrom-Json -Depth 64 -ErrorAction Stop) $Session;$reason=Get-S1QueryErrorText $errorBody}catch{$reason=''}}
   $decodeWatch.Stop()
-  [pscustomobject]@{Status=$status;Body=$data;Valid=$valid;Tag=$tag;Reason=$reason;HttpMilliseconds=$httpWatch.Elapsed.TotalMilliseconds;DecodeMilliseconds=$decodeWatch.Elapsed.TotalMilliseconds}
+  # This is client envelope metadata, never a flag read from the API payload.
+  [pscustomobject]@{Status=$status;Body=$data;Valid=$valid;Tag=$tag;Reason=$reason;RedactedByClient=($valid -and $status -eq 200);HttpMilliseconds=$httpWatch.Elapsed.TotalMilliseconds;DecodeMilliseconds=$decodeWatch.Elapsed.TotalMilliseconds}
  }catch{throw 'Event Search HTTPS request failed (connection/TLS/timeout/response limit/token format). Launch was not automatically retried; server-side query ownership may be unknown.'}
  finally{if($response){$response.Dispose()};if($request){$request.Headers.Authorization=$null;$request.Dispose()};$cancel.Dispose();$plain='';if($pointer -ne [IntPtr]::Zero){[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)}}
 }
@@ -727,7 +728,7 @@ function Remove-S1OwnedQuery($Session,[string]$Id) {
 }
 function Read-S1QueryPage {
  param($Session,$Body,[Diagnostics.Stopwatch]$Watch,[int]$BudgetSeconds)
- $id='';$result=$null;$errorText='';$cleanup='No registered query';$complete=$false
+ $id='';$result=$null;$errorText='';$cleanup='No registered query';$complete=$false;$redacted=$false
  $timing=[pscustomobject]@{HttpMilliseconds=0.0;DecodeMilliseconds=0.0;PollWaitMilliseconds=0.0;CleanupMilliseconds=0.0;TimedResponses=0}
  $diagnostics=[pscustomobject]@{Polls=0;Initial=$null;Latest=$null;Readiness='Pending';Timing=$timing}
  try{
@@ -754,7 +755,7 @@ function Read-S1QueryPage {
    # Non-null data can contradict counters that still show work remaining.
    # Wait for the same owned query rather than failing it or certifying the placeholder empty.
    $unfinished=($null -ne $done -and $null -ne $total -and $done -lt $total)
-   if($null -ne $result.data -and -not $unfinished){$complete=$true;$diagnostics.Readiness=$(if($null -ne $done -and $null -ne $total){'DataWithFinishedProgress'}else{'DataWithoutProgress'});break}
+   if($null -ne $result.data -and -not $unfinished){$complete=$true;$redacted=($reply.RedactedByClient -is [bool] -and $reply.RedactedByClient);$diagnostics.Readiness=$(if($null -ne $done -and $null -ne $total){'DataWithFinishedProgress'}else{'DataWithoutProgress'});break}
    if($Watch.Elapsed.TotalSeconds -ge $BudgetSeconds){throw 'Search time budget reached; completed earlier pages retained.'}
    $pause=[Diagnostics.Stopwatch]::StartNew();try{Wait-S1EventPoll}finally{$timing.PollWaitMilliseconds+=$pause.Elapsed.TotalMilliseconds}
    # Request results from step zero each time. Advancing lastStepSeen could omit earlier
@@ -775,7 +776,7 @@ function Read-S1QueryPage {
    try{$cleanup=Remove-S1OwnedQuery $Session $id}catch{$cleanup='UNKNOWN';$errorText+=' '+$_.Exception.Message}finally{$timing.CleanupMilliseconds=$cleanupWatch.Elapsed.TotalMilliseconds}
   }
  }
- [pscustomobject]@{Complete=$complete;Cleanup=$cleanup;Error=$errorText.Trim();Result=$result;Diagnostics=$diagnostics}
+ [pscustomobject]@{Complete=$complete;Cleanup=$cleanup;Error=$errorText.Trim();Result=$result;Diagnostics=$diagnostics;RedactedByClient=$redacted}
 }
 function ConvertFrom-S1EventTimestamp($Value) {
  try{[decimal]$ns=[decimal]::Parse([string]$Value,[Globalization.CultureInfo]::InvariantCulture);$ticks=[long][decimal]::Truncate($ns/100);[DateTimeOffset]::UnixEpoch.AddTicks($ticks).ToString('o')}catch{'UNKNOWN'}
@@ -1013,7 +1014,9 @@ function Export-S1RawEvents {
    if(-not $manifest.PSObject.Properties['LastPageRange']){$manifest|Add-Member LastPageRange $rangeEvidence}else{$manifest.LastPageRange=$rangeEvidence}
    if($rangeMode -eq 'Rejected'){$lastRangeVerified=$false;throw 'Server resolved a different time range unrelated to the requested bounds or cursor; refusing to certify full requested coverage.'}
    if($null -eq $manifest.EstimatedMatchCount -and $null -ne $batch.estimatedMatchCount){$estimate=0.0;if(-not [double]::TryParse([string]$batch.estimatedMatchCount,[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$estimate) -or [double]::IsNaN($estimate) -or [double]::IsInfinity($estimate) -or $estimate -lt 0){throw 'Malformed estimated match count.'};$manifest.EstimatedMatchCount=$estimate}
-   $batch=Protect-S1EventValue $batch $Session
+   # The live reader propagates only the HTTP boundary's own redaction marker. API data
+   # cannot set it. Custom/unmarked page providers retain the defensive redaction pass.
+   if($page.RedactedByClient -isnot [bool] -or -not $page.RedactedByClient){$batch=Protect-S1EventValue $batch $Session}
    $ordered=ConvertTo-S1LogPage $batch.matches $equalOrder;$equalOrder=$ordered.TieOrder;$events=$ordered.Events
    $ordering=$ordered|Select-Object WireOrder,TieOrder,Count,OldestTimestampNs,NewestTimestampNs
    if(-not $manifest.PSObject.Properties['FirstPageOrdering']){$manifest|Add-Member FirstPageOrdering $ordering}

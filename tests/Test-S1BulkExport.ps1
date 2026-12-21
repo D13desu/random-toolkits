@@ -90,6 +90,21 @@ try{
  $script:pages.Enqueue((Page $wide 1000));$script:pages.Enqueue((Page @() 1000));$script:requests.Clear()
  $wideExport=Export-S1RawEvents $session $plan (Join-Path $temp 'wide.json')
  Assert ($wideExport.Complete -and $wideExport.Events -eq 1000 -and $script:requests[0].log.limit -eq 1000 -and @(Get-Content $wideExport.Path -Raw|ConvertFrom-Json).Count -eq 1000) 'A 1000-record bulk response writes every event and continues to explicit cursor exhaustion'
+ # Reuse only pages marked by the client reader after HTTP-boundary filtering.
+ $safePage=Page @((Event 'already-safe')) 1;$safePage.Result=Protect-S1EventValue $safePage.Result $session;$safePage|Add-Member RedactedByClient $true
+ $safeEmpty=Page @() 1;$safeEmpty|Add-Member RedactedByClient $true
+ $savedProtect=${function:Protect-S1EventValue};$script:batchRedactions=0
+ function Protect-S1EventValue($Value,$Session){if($Value -and $Value.PSObject.Properties['matches']){$script:batchRedactions++};& $savedProtect $Value $Session}
+ try{
+  $script:pages.Enqueue($safePage);$script:pages.Enqueue($safeEmpty)
+  $reused=Export-S1RawEvents $session $plan (Join-Path $temp 'reused.json')
+  $reusedText=Get-Content $reused.Path -Raw
+  Assert ($reused.Complete -and $script:batchRedactions -eq 0 -and $reusedText -notmatch 'fixture-event-secret|never-export' -and ($reusedText|ConvertFrom-Json)[0].values.password -eq '[REDACTED]') 'Already filtered native records export without a second batch traversal and retain secret redaction'
+  $fake=Page @((Event 'payload-only')) 1;$fake.Result|Add-Member RedactedByClient $true;$fake.Result.data|Add-Member RedactedByClient $true;$fake|Add-Member RedactedByClient 'true'
+  $script:pages.Enqueue($fake);$script:pages.Enqueue((Page @() 1))
+  $fallback=Export-S1RawEvents $session $plan (Join-Path $temp 'fallback.json')
+  Assert ($fallback.Complete -and $script:batchRedactions -eq 2 -and (Get-Content $fallback.Path -Raw) -notmatch 'fixture-event-secret|never-export') 'Payload flags and string markers do not suppress fallback filtering for custom/unmarked providers'
+ }finally{Set-Item Function:Protect-S1EventValue $savedProtect}
  # Exceed BOTH interactive caps: 10200 events / 51 nonempty pages plus explicit exhaustion.
  for($p=0;$p -lt 51;$p++){$batch=@(for($i=0;$i -lt 200;$i++){[pscustomobject]@{cursor=('p'+$p+'c'+$i);timestamp=1797000000000000000L;values=[pscustomobject]@{value=$i}}});$script:pages.Enqueue((Page $batch 10200))}
  $script:pages.Enqueue((Page @() 10200));$many=Export-S1RawEvents $session $plan (Join-Path $temp 'many.json')
