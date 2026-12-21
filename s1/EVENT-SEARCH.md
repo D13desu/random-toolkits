@@ -40,12 +40,18 @@ Implemented against the user-provided **`swagger_2.1.json` Body Schema**, not it
 - **POST `/sdl/v2/api/queries`**: `queryType` LOG/PQ, `queryPriority=LOW`, `tenant=false`, selected `accountIds`, fixed `startTime`/`endTime`, and exactly one of `log` or `pq`.
 - LOG uses `filter`, `limit`, `ascending=false`; subsequent pages use the oldest wire-event `cursor` with **`exclusive=true`**. The API always returns each page in ascending timestamp order even for newest-first selection. The client reverses that order for browsing and preserves equal-timestamp cursor ordering instead of guessing it from timestamps. Duplicate cursors are skipped and flagged.
 - PQ uses `query`, `resultType=TABLE`, `frequency=LOW`. Plots/facets/distributions and saved-search changes are not exposed.
-- **GET `/sdl/v2/api/queries/{id}?lastStepSeen=<stepsCompleted>`**: polls about once per second using the original **`X-Dataset-Query-Forward-Tag`** header. Response IDs must match the launched query. `data=null` is pending, not an empty success; `error` is a query failure.
+- **GET `/sdl/v2/api/queries/{id}?lastStepSeen=<stepsCompleted>`**: polls about once per second using the original **`X-Dataset-Query-Forward-Tag`** header. Response IDs must match the launched query. `data=null` or omitted data is pending, not an empty success; `error` is a query failure.
 - **DELETE `/sdl/v2/api/queries/{id}`**: required cleanup of that session's own launched job with the same routing header. It never targets agents, threats, saved searches or arbitrary IDs. 204 confirms deletion; 404 means the job is already absent. Cleanup failure remains UNKNOWN and prevents further launches from accumulating jobs until disconnect/reconnect/cleanup review. Cancellation attempts cleanup too; disconnect retries known pending cleanup before disposing credentials. An unknown launch outcome cannot be safely deleted without its ID/routing header.
 
 SDL uses **Bearer service-token authentication**, separately from MGMT's ApiToken header. The supplied help specifies **SDL Query API → View**, with Global/Account access; actual licensing and token/account/site permissions are enforced by the console. Agent inventory access is also needed for the picker. Working options 1–5 do not establish SDL query permission. No role, token, license or console configuration is created or modified.
 
 This extends the read-only diagnostics boundary with an owned **query-job lifecycle**: POST allocates a read query and DELETE releases that job. It adds no endpoint remediation, process action, scan, isolation change, ingestion or GraphQL mutation. The deprecated Deep Visibility endpoints are not used.
+
+## Response compatibility
+
+Launch/poll accept a root QueryResult or one `data` envelope containing it. Pending serializers may omit the null data member; polling continues until actual non-null results, error or timeout. HTTP-200 error envelopes do not become successful empty queries. If both root and nested query IDs are present, ownership is ambiguous and the client stops.
+
+Query IDs are opaque and are not decoded. Dots within IDs are permitted, while dot traversal segments, controls, unsupported characters and excessive lengths are rejected. Only the exact returned launch ID may be polled/deleted with its original routing header at the connected origin. A response with no supported ID reports field names/types (not ID values or raw bodies), without guessing aliases such as queryId or retrying the launch. The production missing-ID report does not by itself establish which compatibility difference occurred; live retry is still needed.
 
 ## Scope and completeness
 

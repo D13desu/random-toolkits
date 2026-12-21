@@ -1,5 +1,12 @@
 # SentinelOne Toolkit changes
 
+## 0.3.2
+
+- Accept the documented root QueryResult or a single data-wrapped QueryResult on launch and poll. Treat omitted/null pending data as pending, never successful empty output.
+- Accept opaque dotted query IDs while rejecting traversal segments/control characters and requiring the exact owned launch ID on polls. No ID decoding, guessing or arbitrary cleanup.
+- Diagnose unsupported responses with bounded field names/types and ID length, never ID values; reject ambiguous/error envelopes. Preserve schema/error handling and export limits.
+- Add synthetic wrapped-response, pending-null omission, dotted-ID, mismatch, traversal, error-envelope and safe-shape regression tests. Production response shape still requires live retry validation.
+
 ## 0.3.1
 
 - Stop adding the unverified i.scheme predicate to EDR bulk exports; label scheme=edr correctly as field validation rather than product/data-source selection.

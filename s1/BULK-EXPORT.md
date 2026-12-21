@@ -43,3 +43,7 @@ Files use CreateNew, never overwrite, and receive owner-only read/write mode on 
 ### HTTP 400 diagnostics
 
 HTTP 400 means the server rejected the request/query, not that zero events matched. The toolkit displays bounded, sanitised code/message/validation details from structured error responses and includes them in partial-export errors. It never dumps full error bodies, request headers/input objects, non-JSON HTML or credentials. HTTP 401/403/429 are labelled separately. There is no automatic retry with filters removed or a broader schema mode. For v0.3.0 EDR-mode failures, retry All Data with a new filename; prior files are retained and never overwritten.
+
+### Launch response compatibility
+
+Version 0.3.2 accepts root or single-data-wrapped query results, permits safe dotted opaque IDs, and polls pending results even when a null data member is omitted. Unsupported shapes show field names/types rather than raw values; ambiguous/error envelopes stop without ID guessing or launch retry. Relaunch the toolkit and use a new filename after an earlier partial attempt. A query may still require server TTL expiry when ownership could not be established.
