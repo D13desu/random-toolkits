@@ -1,5 +1,12 @@
 # SentinelOne Toolkit changes
 
+## 0.3.6
+
+- Accept resolved upper time bounds that exactly follow the previous oldest cursor timestamp (or +1 ns) during newest-first bulk paging, while keeping all request time ranges anchored. The supplied live manifest demonstrates that boundary convention after 5,500 events.
+- Keep exact first-page/start checks and reject unexplained gaps, changed starts, expansions or events outside the original range/forward of the continuation boundary. Invalid range evidence now sets RangeVerified=false instead of retaining a misleading true flag.
+- Record bounded first/last page range validation and a cursor-bound page count; retain raw server resolved range and existing approximate-count warnings. No row cap, silent range changes or resume behavior added.
+- Add synthetic 6,000-event/13-page cursor-bound tests, fixed request-range assertions and rejected-gap/start/expansion/forward-event cases. Live end-to-end cursor exhaustion remains to be verified.
+
 ## 0.3.5
 
 - Inspect LOG page timestamp order instead of always reversing according to the schema. Preserve descending wire pages, reverse ascending pages and continue from the oldest event in both the raw exporter and interactive Event Search.

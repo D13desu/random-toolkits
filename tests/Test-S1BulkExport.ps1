@@ -81,6 +81,34 @@ try{
  $script:pages.Enqueue((Page @() 10200));$many=Export-S1RawEvents $session $plan (Join-Path $temp 'many.json')
  $manyMeta=Get-Content $many.Manifest -Raw|ConvertFrom-Json
  Assert ($many.Complete -and $many.Events -eq 10200 -and $manyMeta.Pages -eq 52 -and (Get-Content $many.Path -Raw|ConvertFrom-Json).Count -eq 10200) 'Streaming export has no interactive 10000-row or 50-page cutoff'
+ # Reproduce cursor-resolved upper bounds across 12 x 500 rows, including the reported +1 ns boundary.
+ $script:requests.Clear();$base=1797000000000000000L
+ for($p=0;$p -lt 12;$p++){
+  $highest=6000-$p*500;$batch=@(for($i=$highest;$i -gt $highest-500;$i--){Event ('range'+$i) ($base+$i)})
+  $rangePage=Page $batch 6000
+  if($p -gt 0){$rangePage.Result.resolvedTimeRange.end=[decimal]$base+$highest+1+($p%2)}
+  $script:pages.Enqueue($rangePage)
+ }
+ $rangeEmpty=Page @() 6000;$rangeEmpty.Result.resolvedTimeRange.end=[decimal]$base+1;$script:pages.Enqueue($rangeEmpty)
+ $cursorRange=Export-S1RawEvents $session $plan (Join-Path $temp 'cursor-range.json');$cursorRangeMeta=Get-Content $cursorRange.Manifest -Raw|ConvertFrom-Json
+ Assert ($cursorRange.Complete -and $cursorRange.Events -eq 6000 -and $cursorRangeMeta.Pages -eq 13 -and $cursorRangeMeta.CursorRangePages -eq 12 -and $cursorRangeMeta.LastPageRange.Mode -eq 'CursorBoundary') 'Cursor upper bounds at previous oldest or +1 ns continue beyond 5500 events until explicit empty-page exhaustion'
+ Assert (@($script:requests|Where-Object {$_.startTime -ne $plan.StartMs -or $_.endTime -ne $plan.EndMs}).Count -eq 0 -and @(Get-Content $cursorRange.Path -Raw|ConvertFrom-Json).Count -eq 6000) 'All requests retain the original fixed range while validated server cursor bounds produce complete JSON'
+ foreach($badRange in @('Gap','Start','Expansion')){
+  $script:pages.Enqueue((Page @((Event ('boundary'+$badRange) $base)) 2))
+  $badPage=Page @((Event ('bad'+$badRange) ($base-1))) 2
+  $badPage.Result.resolvedTimeRange.end=[decimal]$base+1
+  if($badRange -eq 'Gap'){$badPage.Result.resolvedTimeRange.end=[decimal]$base-1}
+  if($badRange -eq 'Start'){$badPage.Result.resolvedTimeRange.start++}
+  if($badRange -eq 'Expansion'){$badPage.Result.resolvedTimeRange.end=[decimal]$plan.EndMs*1000000+1}
+  $script:pages.Enqueue($badPage)
+  $rejectedRange=Export-S1RawEvents $session $plan (Join-Path $temp ('bad-range-'+$badRange+'.json'))
+  $rejectedMeta=Get-Content $rejectedRange.Manifest -Raw|ConvertFrom-Json
+  Assert (-not $rejectedRange.Complete -and $rejectedRange.Events -eq 1 -and -not $rejectedMeta.RangeVerified -and $rejectedMeta.LastPageRange.Mode -eq 'Rejected') ('Unrelated cursor range '+$badRange+' remains partial, retains earlier rows and marks range evidence invalid')
+ }
+ $script:pages.Enqueue((Page @((Event 'forward-boundary' $base)) 2))
+ $forward=Page @((Event 'forward' ($base+1))) 2;$forward.Result.resolvedTimeRange.end=[decimal]$base+1;$script:pages.Enqueue($forward)
+ $forwardResult=Export-S1RawEvents $session $plan (Join-Path $temp 'forward.json')
+ Assert (-not $forwardResult.Complete -and $forwardResult.Events -eq 1 -and $forwardResult.Error -match 'move forward') 'Cursor-bound range cannot certify events newer than its prior oldest boundary'
  # Failure keeps valid earlier JSON records and a partial manifest.
  $script:pages.Enqueue((Page @((Event 'partial'))));$script:pages.Enqueue('Fixture HTTP 429')
  $partial=Export-S1RawEvents $session $plan (Join-Path $temp 'partial.json');$partialMeta=Get-Content $partial.Manifest -Raw|ConvertFrom-Json
@@ -90,7 +118,7 @@ try{
  Assert (-not $dup.Complete -and $dup.Events -eq 1 -and $dup.Error -match 'Repeated event cursor') 'Overlap rejects the entire unsafe page before streaming new records and never becomes a successful full export'
  $wrong=Page @((Event 'wrong'));$wrong.Result.resolvedTimeRange.end--;$script:pages.Enqueue($wrong)
  $bad=Export-S1RawEvents $session $plan (Join-Path $temp 'range.json')
- Assert (-not $bad.Complete -and $bad.Error -match 'different time range') 'Server range narrowing is not silently accepted as complete'
+ Assert (-not $bad.Complete -and $bad.Error -match 'different time range' -and -not (Get-Content $bad.Manifest -Raw|ConvertFrom-Json).RangeVerified) 'Server range narrowing is not silently accepted as complete'
  $missing=Page @();$missing.Result.resolvedTimeRange=$null;$script:pages.Enqueue($missing)
  $unknown=Export-S1RawEvents $session $plan (Join-Path $temp 'unknown.json')
  Assert (-not $unknown.Complete -and (Get-Content $unknown.Manifest -Raw|ConvertFrom-Json).CursorExhausted) 'Cursor exhaustion without resolved-range evidence stays UNKNOWN'
