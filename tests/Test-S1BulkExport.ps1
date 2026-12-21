@@ -162,6 +162,60 @@ try{
  $cancel=Get-Content ($cancelPath+'.manifest.json') -Raw|ConvertFrom-Json
  Assert ($cancel.State -eq 'CANCELLED' -and -not $cancel.Complete -and $cancel.JsonClosed) 'Cancellation retains JSON records and cancelled manifest'
  Set-Item Function:Wait-S1EventPoll $savedWait
+ # An actual engine stop can bypass catch, unlike the exception fixture above.
+ $stopPath=Join-Path $temp 'engine-stop.json';$readyPath=Join-Path $temp 'engine-stop.ready'
+ $child=[powershell]::Create()
+ try{
+  $source=@'
+param($Toolkit,$Path,$Ready)
+$ErrorActionPreference='Stop'
+. $Toolkit -NoMenu
+$s=New-S1Session 'https://console.example.test' (ConvertTo-SecureString 'fixture-secret' -AsPlainText -Force)
+$s.EventToken=ConvertTo-SecureString 'fixture-event' -AsPlainText -Force
+$end=[DateTimeOffset]::UtcNow
+$p=New-S1BulkPlan @([pscustomobject]@{computerName='PC1';uuid='fixture';accountId='123'}) $end.AddHours(-400) $end
+function Read-S1QueryPage {
+ param($Session,$Body,$Watch,$BudgetSeconds)
+ [pscustomobject]@{Complete=$true;Cleanup='Deleted';Error='';Result=[pscustomobject]@{data=[pscustomobject]@{matches=@([pscustomobject]@{cursor='committed';timestamp=1797000000000000000L;values=@{message='synthetic'}});estimatedMatchCount=1};resolvedTimeRange=[pscustomobject]@{start=([decimal]$p.StartMs*1000000);end=([decimal]$p.EndMs*1000000)}}}
+}
+function Wait-S1EventPoll {[IO.File]::WriteAllText($Ready,'ready');Start-Sleep -Seconds 30}
+try{Export-S1RawEvents $s $p $Path|Out-Null}finally{Disconnect-S1Session $s}
+'@
+  $null=$child.AddScript($source).AddArgument((Join-Path $PSScriptRoot '../s1/S1-Toolkit.ps1')).AddArgument($stopPath).AddArgument($readyPath)
+  $async=$child.BeginInvoke();$timer=[Diagnostics.Stopwatch]::StartNew()
+  while(-not [IO.File]::Exists($readyPath) -and $timer.Elapsed.TotalSeconds -lt 15 -and -not $async.IsCompleted){Start-Sleep -Milliseconds 25}
+  Assert ([IO.File]::Exists($readyPath)) 'Engine-stop fixture reaches a completed page checkpoint without any live requests'
+  $child.Stop();try{$null=$child.EndInvoke($async)}catch{}
+  $stopped=Get-Content ($stopPath+'.manifest.json') -Raw|ConvertFrom-Json
+  $stoppedRows=@(Get-Content $stopPath -Raw|ConvertFrom-Json -ErrorAction Stop)
+  Assert ($stopped.State -eq 'CANCELLED' -and -not $stopped.Complete -and -not $stopped.CursorExhausted -and $stopped.JsonClosed -and $stopped.ExportedEvents -eq 1 -and $stoppedRows.Count -eq 1 -and $stopped.Error -match 'Interrupted after 1 events') 'Actual pipeline stop writes valid partial JSON and a cancelled count instead of leaving IN_PROGRESS'
+ }finally{if($child.InvocationStateInfo.State -eq 'Running'){$child.Stop()};$child.Dispose()}
+ # Interrupt a real stream after writing a separator/record prefix, before its page checkpoint.
+ if(-not ('S1PartialWriteFixture' -as [type])){
+  Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+public class S1PartialWriteFixture : FileStream {
+ public bool Armed; public bool Fired;
+ public S1PartialWriteFixture(string path) : base(path,FileMode.CreateNew,FileAccess.Write) {}
+ public override void Write(byte[] buffer,int offset,int count) { WriteCore(buffer,offset,count); }
+ public override void Write(ReadOnlySpan<byte> buffer) { var copy=buffer.ToArray(); WriteCore(copy,0,copy.Length); }
+ private void WriteCore(byte[] buffer,int offset,int count) {
+  if(Armed && !Fired && count>0) { Fired=true; base.Write(buffer,offset,Math.Min(8,count)); throw new OperationCanceledException("Fixture mid-page interruption"); }
+  base.Write(buffer,offset,count);
+ }
+}
+'@
+ }
+ $faultPath=Join-Path $temp 'mid-page.json';$savedNewFile=${function:New-S1ExportFile};$savedPause=${function:Wait-S1EventPoll};$script:faultStream=$null
+ function New-S1ExportFile([string]$Path){if($Path -eq $faultPath){$script:faultStream=[S1PartialWriteFixture]::new($Path);return $script:faultStream};& $savedNewFile $Path}
+ function Wait-S1EventPoll {$script:faultStream.Armed=$true}
+ try{
+  $script:pages.Enqueue((Page @((Event 'saved-page')) 2));$script:pages.Enqueue((Page @((Event 'unfinished-page')) 2))
+  Assert (Throws {Export-S1RawEvents $session $plan $faultPath}) 'Mid-page cancellation propagates after a real partial stream write'
+  $fault=Get-Content ($faultPath+'.manifest.json') -Raw|ConvertFrom-Json;$faultRows=@(Get-Content $faultPath -Raw|ConvertFrom-Json -ErrorAction Stop)
+  Assert ($script:faultStream.Fired -and $fault.State -eq 'CANCELLED' -and $fault.JsonClosed -and -not $fault.Complete -and $fault.ExportedEvents -eq 1 -and $faultRows.Count -eq 1 -and $faultRows[0].cursor -eq 'saved-page') 'Rollback removes the unfinished page and its comma, preserving exactly the committed records as valid JSON'
+ }finally{Set-Item Function:New-S1ExportFile $savedNewFile;Set-Item Function:Wait-S1EventPoll $savedPause}
  # Declined UI confirmation must not reserve files or submit a search.
  $originalHost=${function:Read-Host};$originalSelect=${function:Select-S1EventDevices}
  $script:answers=[Collections.Generic.Queue[string]]::new()

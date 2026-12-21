@@ -30,14 +30,15 @@ function Export-S1RawEvents {
  $manifest|Add-Member CursorRangePages 0L
  $performance=[pscustomobject]@{QueryReadSeconds=0.0;HttpSeconds=0.0;DecodeRedactSeconds=0.0;PollWaitSeconds=0.0;CleanupSeconds=0.0;LocalSeconds=0.0;PacingSeconds=0.0;ElapsedSeconds=0.0;EventsPerSecond=0.0;TimedResponses=0}
  $manifest|Add-Member Performance $performance
- $localWatch=$null
+ $localWatch=$null;$checkpoint=$null
  try{
   # Reserve both paths before any query; never overwrite existing files.
   $meta=New-S1ExportFile $manifestPath
   try{$data=New-S1ExportFile $full}catch{$meta.Dispose();$meta=$null;[IO.File]::Delete($manifestPath);throw}
   $writer=[IO.StreamWriter]::new($data,[Text.UTF8Encoding]::new($false),65536,$true)
-  Write-S1BulkManifest $meta $manifest $Session
   $writer.WriteLine('[');$writer.Flush()
+  $checkpoint=[pscustomobject]@{Length=$data.Position;Events=0L}
+  Write-S1BulkManifest $meta $manifest $Session
   while($true){
    if($watch.Elapsed.TotalHours -ge $MaxHours){throw 'Export runtime limit reached; partial output retained.'}
    # Per-page poll budget, rather than the interactive global collection budget.
@@ -94,7 +95,10 @@ function Export-S1RawEvents {
    $pageJson=ConvertTo-Json -InputObject @($events) -Depth 64 -Compress -WarningAction Stop
    if(-not $first){$writer.WriteLine(',')};$writer.Write($pageJson.Substring(1,$pageJson.Length-2));$first=$false
    $writer.Flush()
-   $manifest.ExportedEvents+=$events.Count
+   # Publish length/count together only after the whole page is flushed. Cancellation
+   # before publication discards that page, including any separator or partial writes.
+   $checkpoint=[pscustomobject]@{Length=$data.Position;Events=($checkpoint.Events+$events.Count)}
+   $manifest.ExportedEvents=$checkpoint.Events
    $next=[string]$events[-1].cursor
    $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($next)))
    if($next -eq $cursor -or -not $boundaries.Add($hash)){throw 'Cursor paging made no progress or cycled.'}
@@ -112,8 +116,20 @@ function Export-S1RawEvents {
  catch [OperationCanceledException]{$manifest.State='CANCELLED';$manifest.Error='Cancelled; partial output retained.';throw}
  catch{$manifest.State='PARTIAL';$manifest.Error=$_.Exception.Message}
  finally{
+  # Engine pipeline stops can bypass catch while still entering finally.
+  if($manifest.State -eq 'IN_PROGRESS'){$manifest.State='CANCELLED'}
+  if($manifest.State -eq 'CANCELLED'){$manifest.Error='Interrupted after '+$(if($checkpoint){$checkpoint.Events}else{0})+' events; partial output retained.'}
   if($localWatch -and $localWatch.IsRunning){$localWatch.Stop();$performance.LocalSeconds+=$localWatch.Elapsed.TotalSeconds}
-  if($writer){try{$writer.WriteLine();$writer.WriteLine(']');$writer.Flush();$data.Flush($true);$closed=$true}catch{$manifest.Error+=' JSON close/flush failed.'};$writer.Dispose()}
+  if($writer){
+   try{
+    if($manifest.State -ne 'FINISHED' -and $checkpoint){
+     $writer.Flush();$data.SetLength($checkpoint.Length);$data.Position=$checkpoint.Length
+     $manifest.ExportedEvents=$checkpoint.Events
+    }
+    $writer.WriteLine();$writer.WriteLine(']');$writer.Flush();$data.Flush($true);$closed=($null -ne $checkpoint)
+   }catch{$manifest.Error+=' JSON close/flush failed.'}
+   $writer.Dispose()
+  }
   if($data){$data.Dispose()}
   $performance.ElapsedSeconds=$watch.Elapsed.TotalSeconds;$performance.EventsPerSecond=$manifest.ExportedEvents/[math]::Max(0.001,$performance.ElapsedSeconds)
   $manifest.JsonClosed=$closed;$manifest.RangeVerified=$lastRangeVerified;$manifest.FinishedUtc=[datetime]::UtcNow.ToString('o')
@@ -122,6 +138,10 @@ function Export-S1RawEvents {
   if($null -ne $manifest.EstimatedMatchCount -and [double]$manifest.EstimatedMatchCount -ne $manifest.ExportedEvents){$manifest.Warnings+=@('Estimated matches differ from exported events; completeness is uncertain.')}
   $manifest.Complete=($manifest.State -eq 'FINISHED' -and $manifest.CursorExhausted -and $closed -and $lastRangeVerified -and -not $manifest.Warnings.Count)
   if($meta){try{Write-S1BulkManifest $meta $manifest $Session}finally{$meta.Dispose()}}
+  if($manifest.State -eq 'CANCELLED'){
+   # Pipeline output is discarded on Ctrl+C; direct host output is best effort.
+   try{$Host.UI.WriteLine(('Export interrupted after '+$manifest.ExportedEvents+' events. Complete: False. JSON closed: '+$closed+'.'));$Host.UI.WriteLine(('Partial output: '+$full+' | Manifest: '+$manifestPath))}catch{}
+  }
   $summary=[pscustomobject]@{Path=$full;Manifest=$manifestPath;Events=$manifest.ExportedEvents;Complete=$manifest.Complete;State=$manifest.State;Warnings=@($manifest.Warnings);Error=(Protect-S1EventValue $manifest.Error $Session)}
   if($manifest.Error -match 'HTTP 401'){if($Session.EventToken){$Session.EventToken.Dispose();$Session.EventToken=$null};$Session.EventQueries.Clear()}
  }
