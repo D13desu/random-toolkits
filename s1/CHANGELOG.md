@@ -1,5 +1,11 @@
 # SentinelOne Toolkit changes
 
+## 0.3.1
+
+- Stop adding the unverified i.scheme predicate to EDR bulk exports; label scheme=edr correctly as field validation rather than product/data-source selection.
+- Surface bounded, redacted structured SDL HTTP error reasons and validation fields in search/export errors, with accurate 400/401/403/429 categories. Never dump raw bodies, headers/input objects or non-JSON responses; no automatic widening/retry.
+- Add synthetic error-envelope, redaction, control-character, truncation, lifecycle and schema-only regression tests. The reported customer HTTP 400 cause still requires its server reason for confirmation.
+
 ## 0.3.0
 
 - Add main-menu raw-query JSON export with a default 400-hour lookback, custom UTC bounds, All Data/explicit EDR filtering, configurable page size and final plan confirmation.

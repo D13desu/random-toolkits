@@ -1,4 +1,4 @@
-# SentinelOne Toolkit v0.3.0
+# SentinelOne Toolkit v0.3.1
 
 Read-only SentinelOne **MGMT API v2.1** diagnostics in PowerShell 7.4+, using your console URL and API token. No SDK, browser login, backend proxy or dependency installation is required. **Option 6 adds [Event Search across devices](EVENT-SEARCH.md)** using the SDL Long Running Query API.
 
@@ -18,7 +18,7 @@ The supplied Operations Center help archive confirms that service-user tokens ar
 
 Tokens are entered with `Read-Host -AsSecureString` and retained only in the current session. A transient plaintext representation is necessary to construct each HTTPS Authorization header; managed-runtime memory is not guaranteed to be securely wiped. Tokens are never placed in URLs, default client headers, logs, exports or credential files. Disconnect, console replacement and quit dispose the token/client and clear caches; HTTP 401 does likewise. HTTP 403 is resource/scope denial, not proof that all resources are inaccessible. A permission-denied agents connection probe is labelled unverified/limited and still allows trying Threats.
 
-HTTPS uses system certificate validation. Redirects and cookies are disabled: if your console redirects, reconnect with its canonical origin. There is no certificate-validation bypass. HTTP errors expose status/category only, not request headers or echoed response bodies.
+HTTPS uses system certificate validation. Redirects and cookies are disabled: if your console redirects, reconnect with its canonical origin. There is no certificate-validation bypass. SDL HTTP errors expose status/category and bounded, sanitised structured reason strings; request headers and full response bodies are not printed.
 
 ## Diagnostics and controls
 
@@ -44,7 +44,7 @@ The [SentinelOne PowerQuery builder](../s1-query/README.md) at `https://tools.d0
 
 ## Full raw-query JSON export
 
-Main-menu **7 — Export raw event query to JSON** streams all cursor pages to a standard JSON array, rather than exporting only loaded menu rows. Default lookback is **400 hours**; custom UTC bounds and 1–8,760 hour lookbacks are supported. Select the device(s), leave the additional filter blank for all their events or paste an additional raw S1QL filter, then choose All Data or EDR and confirm the exact plan/output path.
+Main-menu **7 — Export raw event query to JSON** streams all cursor pages to a standard JSON array, rather than exporting only loaded menu rows. Default lookback is **400 hours**; custom UTC bounds and 1–8,760 hour lookbacks are supported. Select the device(s), leave the additional filter blank for all their events or paste an additional raw S1QL filter, then choose All Data or optional EDR field validation (not a product filter) and confirm the exact plan/output path.
 
 This mode has no interactive 10,000-row/50-page/global two-minute cap. It uses a 24-hour overall runtime bound, 120-second per-page polling budget, up to 500 records per API page (default 200), existing request/response limits and owned-job cleanup. It streams one page at a time; large exports need disk space and may encounter server limits. A companion `.manifest.json` tracks counts, fixed query/scope, status, range evidence and uncertainty. Existing files are not overwritten. See [bulk export workflow and limits](BULK-EXPORT.md).
 

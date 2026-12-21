@@ -2,7 +2,6 @@
 function New-S1BulkPlan {
  param($Devices,[DateTimeOffset]$Start,[DateTimeOffset]$End,[string]$Expression='',[ValidateSet('AllData','EDR')][string]$Schema='AllData',[ValidateRange(1,500)][int]$PageSize=200)
  $plan=New-S1EventPlan $Devices $Start $End LOG $Expression $PageSize -Bulk
- if($Schema -eq 'EDR'){$plan.Query='('+$plan.Query+') AND i.scheme = "edr"'}
  $plan|Add-Member Schema $Schema
  $plan|Add-Member ExportKind 'StreamingRawJSON'
  $plan
@@ -26,7 +25,7 @@ function Export-S1RawEvents {
  $full=[IO.Path]::GetFullPath($Path);$manifestPath=$full+'.manifest.json'
  $data=$null;$meta=$null;$writer=$null;$first=$true;$closed=$false;$cursor='';$previous=@();$boundaries=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
  $watch=[Diagnostics.Stopwatch]::StartNew();$lastRangeVerified=$true
- $manifest=[pscustomobject]@{SchemaVersion=1;ToolkitVersion=$script:S1ToolkitVersion;Type='SentinelOneRawEventExport';State='IN_PROGRESS';Complete=$false;CursorExhausted=$false;JsonClosed=$false;StartedUtc=[datetime]::UtcNow.ToString('o');FinishedUtc=$null;Console=$Session.Origin;Query=$Plan;ExportedEvents=0L;Pages=0L;EstimatedMatchCount=$null;ResolvedTimeRange=$null;RangeVerified=$true;Error='';Warnings=@();Notes=@('Raw API LogEvent objects; credential/secret-field redaction and existing nesting limits apply. Not a byte-for-byte forensic image.','Newest-first, fixed anchored time range. No interactive 10000-row or 50-page cap.','Cursor exhaustion concerns only token-visible retained telemetry in selected accounts/devices. Not an atomic snapshot or proof of all historical activity.','EDR mode applies i.scheme=edr plus EDR field validation; scheme alone is NOT a data-source filter. AllData omits both restrictions.','Files are never overwritten. Partial data is retained. No automatic resume or ambiguous-launch retry. Runtime/disk/API/permission limits can stop collection.')}
+ $manifest=[pscustomobject]@{SchemaVersion=1;ToolkitVersion=$script:S1ToolkitVersion;Type='SentinelOneRawEventExport';State='IN_PROGRESS';Complete=$false;CursorExhausted=$false;JsonClosed=$false;StartedUtc=[datetime]::UtcNow.ToString('o');FinishedUtc=$null;Console=$Session.Origin;Query=$Plan;ExportedEvents=0L;Pages=0L;EstimatedMatchCount=$null;ResolvedTimeRange=$null;RangeVerified=$true;Error='';Warnings=@();Notes=@('Raw API LogEvent objects; credential/secret-field redaction and existing nesting limits apply. Not a byte-for-byte forensic image.','Newest-first, fixed anchored time range. No interactive 10000-row or 50-page cap.','Cursor exhaustion concerns only token-visible retained telemetry in selected accounts/devices. Not an atomic snapshot or proof of all historical activity.','EDR means field-name validation only, not product/data-source selection. No metadata-derived source filter is injected. AllData omits schema validation.','Files are never overwritten. Partial data is retained. No automatic resume or ambiguous-launch retry. Runtime/disk/API/permission limits can stop collection.')}
  try{
   # Reserve both paths before any query; never overwrite existing files.
   $meta=New-S1ExportFile $manifestPath
@@ -98,7 +97,7 @@ function Start-S1BulkExport($Session) {
   if($a -notmatch 'Z$' -or $b -notmatch 'Z$'){throw 'Use explicit UTC timestamps ending Z.'}
   $start=[DateTimeOffset]::Parse($a,[Globalization.CultureInfo]::InvariantCulture);$end=[DateTimeOffset]::Parse($b,[Globalization.CultureInfo]::InvariantCulture)
  }else{$hours=400;if($hoursText -and (-not [int]::TryParse($hoursText,[ref]$hours) -or $hours -lt 1 -or $hours -gt 8760)){throw 'Choose 1-8760 hours.'};$start=$end.AddHours(-$hours)}
- $mode=(Read-Host '1: All Data [default] | 2: EDR (i.scheme=edr plus schema validation) | B back').Trim()
+ $mode=(Read-Host '1: All Data [default] | 2: EDR field validation only (not a product filter) | B back').Trim()
  if($mode -match '^(?i:b|q)$'){return};if($mode -notin @('','1','2')){throw 'Choose 1 or 2.'}
  $schema=if($mode -eq '2'){'EDR'}else{'AllData'}
  $sizeText=(Read-Host 'Events per API page, 1-500 [200]; smaller pages help with very large events').Trim();$size=200

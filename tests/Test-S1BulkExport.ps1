@@ -9,7 +9,7 @@ Assert (([long]$plan.EndMs-[long]$plan.StartMs) -eq 400L*3600000 -and $plan.Quer
 $body=New-S1EventBody $plan
 Assert (-not $body.Contains('scheme') -and $body.log.limit -eq 200) 'AllData omits schema restriction and page size is independent of total record count'
 $edr=New-S1BulkPlan $devices $end.AddHours(-400) $end '' EDR 50
-Assert ((New-S1EventBody $edr).scheme -eq 'edr' -and $edr.Query.Contains('i.scheme = "edr"')) 'EDR explicitly filters records as well as enabling schema validation'
+Assert ((New-S1EventBody $edr).scheme -eq 'edr' -and -not $edr.Query.Contains('i.scheme') -and $edr.Query -eq $plan.Query) 'EDR validates fields without injecting undocumented data-source predicates'
 Assert (Throws {New-S1BulkPlan $devices $end.AddHours(-1) $end 'x=1 | group count()'}) 'Bulk export never substitutes aggregated PowerQuery for raw records'
 Assert (Throws {New-S1BulkPlan $devices $end.AddDays(-366) $end}) 'Bulk range bounded independently of normal menu range'
 $session=New-S1Session 'https://console.example.test' (ConvertTo-SecureString 'fixture-mgmt-secret' -AsPlainText -Force)
