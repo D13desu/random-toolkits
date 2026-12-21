@@ -16,7 +16,7 @@ $session=New-S1Session 'https://console.example.test' (ConvertTo-SecureString 'f
 $session.EventToken=ConvertTo-SecureString 'fixture-event-secret' -AsPlainText -Force
 $originalRead=${function:Read-S1QueryPage};$script:pages=[Collections.Generic.Queue[object]]::new();$script:requests=[Collections.Generic.List[object]]::new()
 function Page($Matches,$Estimated=$null){[pscustomobject]@{Complete=$true;Cleanup='Deleted';Error='';Result=[pscustomobject]@{data=[pscustomobject]@{matches=@($Matches);estimatedMatchCount=$Estimated};resolvedTimeRange=[pscustomobject]@{start=([decimal]$script:plan.StartMs*1000000);end=([decimal]$script:plan.EndMs*1000000)}}}}
-function Event($Cursor){[pscustomobject]@{cursor=$Cursor;timestamp=1797000000000000000L;values=[pscustomobject]@{'agent.uuid'=$devices[0].uuid;'src.process.cmdline'='fixture-event-secret';password='never-export';customField='complete-native-value'};serverInfo=[pscustomobject]@{extra='kept'}}}
+function Event($Cursor,$Time=1797000000000000000L){[pscustomobject]@{cursor=$Cursor;timestamp=$Time;values=[pscustomobject]@{'agent.uuid'=$devices[0].uuid;'src.process.cmdline'='fixture-event-secret';password='never-export';customField='complete-native-value'};serverInfo=[pscustomobject]@{extra='kept'}}}
 function Read-S1QueryPage {param($Session,$Body,$Watch,$BudgetSeconds);$script:requests.Add($Body);if(-not $script:pages.Count){throw 'Fixture queue empty'};$next=$script:pages.Dequeue();if($next -is [string]){throw $next};$next}
 function Wait-S1EventPoll {}
 $temp=Join-Path ([IO.Path]::GetTempPath()) ('s1-bulk-'+[guid]::NewGuid().ToString('N'));$null=[IO.Directory]::CreateDirectory($temp)
@@ -64,6 +64,18 @@ try{
  Assert ($text -notmatch 'fixture-event-secret|never-export' -and $events[0].values.password -eq '[REDACTED]') 'Existing secret/token redaction remains effective in raw export'
  $before=[IO.File]::ReadAllText($path);$count=$script:requests.Count;$collision=Export-S1RawEvents $session $plan $path
  Assert (-not $collision.Complete -and [IO.File]::ReadAllText($path) -ceq $before -and $script:requests.Count -eq $count) 'Existing export/manifest files never overwritten and no query submitted on collision'
+ # Descending wire responses must continue from the oldest, never the first/newest cursor.
+ $script:requests.Clear()
+ $descFirst=@(for($i=401;$i -ge 202;$i--){Event ('desc'+$i) (1797000000000000000L+$i)})
+ $descSecond=@(for($i=201;$i -ge 2;$i--){Event ('desc'+$i) (1797000000000000000L+$i)})
+ $script:pages.Enqueue((Page $descFirst 401));$script:pages.Enqueue((Page $descSecond 401));$script:pages.Enqueue((Page @((Event 'desc1' 1797000000000000001L)) 401));$script:pages.Enqueue((Page @() 401))
+ $descending=Export-S1RawEvents $session $plan (Join-Path $temp 'descending.json')
+ $descendingRows=@(Get-Content $descending.Path -Raw|ConvertFrom-Json);$descendingMeta=Get-Content $descending.Manifest -Raw|ConvertFrom-Json
+ Assert ($descending.Complete -and $descending.Events -eq 401 -and $script:requests[1].log.cursor -eq 'desc202' -and $script:requests[2].log.cursor -eq 'desc2') 'Descending 200-row pages continue from their oldest cursor and export beyond the first page'
+ Assert ($descendingRows[0].cursor -eq 'desc401' -and $descendingRows[-1].cursor -eq 'desc1' -and $descendingMeta.FirstPageOrdering.WireOrder -eq 'Descending') 'Newest-first output and safe manifest evidence reflect actual descending wire timestamps, including one-nanosecond differences'
+ $mixed=Page @((Event 'mixed1' 1797000000000000001L),(Event 'mixed3' 1797000000000000003L),(Event 'mixed2' 1797000000000000002L)) 3
+ $script:pages.Enqueue($mixed);$mixedResult=Export-S1RawEvents $session $plan (Join-Path $temp 'mixed.json')
+ Assert (-not $mixedResult.Complete -and $mixedResult.Events -eq 0 -and $mixedResult.Error -match 'mixed timestamp order') 'Mixed wire order stops without guessing a continuation cursor or streaming an unsafe page'
  # Exceed BOTH interactive caps: 10200 events / 51 nonempty pages plus explicit exhaustion.
  for($p=0;$p -lt 51;$p++){$batch=@(for($i=0;$i -lt 200;$i++){[pscustomobject]@{cursor=('p'+$p+'c'+$i);timestamp=1797000000000000000L;values=[pscustomobject]@{value=$i}}});$script:pages.Enqueue((Page $batch 10200))}
  $script:pages.Enqueue((Page @() 10200));$many=Export-S1RawEvents $session $plan (Join-Path $temp 'many.json')
@@ -73,9 +85,9 @@ try{
  $script:pages.Enqueue((Page @((Event 'partial'))));$script:pages.Enqueue('Fixture HTTP 429')
  $partial=Export-S1RawEvents $session $plan (Join-Path $temp 'partial.json');$partialMeta=Get-Content $partial.Manifest -Raw|ConvertFrom-Json
  Assert (-not $partial.Complete -and $partialMeta.State -eq 'PARTIAL' -and $partialMeta.JsonClosed -and (Get-Content $partial.Path -Raw|ConvertFrom-Json).Count -eq 1) 'API/rate failures retain earlier raw records with explicit partial coverage'
- $script:pages.Enqueue((Page @((Event 'dup'))));$script:pages.Enqueue((Page @((Event 'dup'))))
+ $script:pages.Enqueue((Page @((Event 'dup'))));$script:pages.Enqueue((Page @((Event 'dup'),(Event 'new-on-bad-page'))))
  $dup=Export-S1RawEvents $session $plan (Join-Path $temp 'duplicate.json')
- Assert (-not $dup.Complete -and $dup.Error -match 'Repeated event cursor') 'Exclusive paging violations never become a successful full export'
+ Assert (-not $dup.Complete -and $dup.Events -eq 1 -and $dup.Error -match 'Repeated event cursor') 'Overlap rejects the entire unsafe page before streaming new records and never becomes a successful full export'
  $wrong=Page @((Event 'wrong'));$wrong.Result.resolvedTimeRange.end--;$script:pages.Enqueue($wrong)
  $bad=Export-S1RawEvents $session $plan (Join-Path $temp 'range.json')
  Assert (-not $bad.Complete -and $bad.Error -match 'different time range') 'Server range narrowing is not silently accepted as complete'

@@ -1,8 +1,8 @@
 #requires -Version 7.4
-# SentinelOne Toolkit 0.3.4 - read-only management API diagnostics.
+# SentinelOne Toolkit 0.3.5 - read-only management API diagnostics.
 [CmdletBinding()]
 param([switch]$NoMenu)
-$script:S1ToolkitVersion='0.3.4'
+$script:S1ToolkitVersion='0.3.5'
 $script:PcToolkitVersion=$script:S1ToolkitVersion
 $ErrorActionPreference='Stop'
 # BEGIN S1 MENU ENGINE
@@ -408,6 +408,9 @@ function Protect-S1Value {
  if($Depth -gt 32){return '[Nested data beyond display limit]'}
  if($null -eq $Value){return $null}
  if($Value -is [string]){if($Secret){return $Value.Replace($Secret,'[REDACTED]')};return $Value}
+ # PowerShell can wrap numeric/boolean scalars as PSObjects. Preserve the underlying
+ # value before the PSCustomObject branch, rather than turning a timestamp into {}.
+ if($Value -is [ValueType]){return $Value}
  if($Value -is [System.Collections.IDictionary]){$properties=@($Value.Keys|ForEach-Object {[pscustomobject]@{Name=[string]$_;Value=$Value[$_]}})}
  elseif($Value -is [pscustomobject]){$properties=@($Value.PSObject.Properties)}
  elseif($Value -is [System.Collections.IEnumerable]){return ,@(foreach($element in $Value){Protect-S1Value -Value $element -Secret $Secret -Depth ($Depth+1)})}
@@ -766,6 +769,24 @@ function Get-S1EventField($Event,[string]$Name) {
  }
  $null
 }
+function ConvertTo-S1LogPage {
+ param([array]$Matches,[ValidateSet('Ascending','Descending')][string]$EqualOrder='Ascending')
+ # The schema says ascending wire order; deployments may honour ascending=false instead.
+ # Inspect exact nanosecond values rather than unconditionally reversing the response.
+ $up=$false;$down=$false;$previous=$null;$oldest=$null;$newest=$null
+ foreach($event in $Matches){
+  $stamp=[decimal]0
+  $text=if($event.timestamp -is [string]){$event.timestamp}elseif($event.timestamp -is [ValueType] -and $event.timestamp -is [IFormattable]){$event.timestamp.ToString($null,[Globalization.CultureInfo]::InvariantCulture)}else{''}
+  if(-not [decimal]::TryParse($text,[Globalization.NumberStyles]::Integer,[Globalization.CultureInfo]::InvariantCulture,[ref]$stamp)){throw 'Missing/invalid LOG nanosecond timestamp; cannot select a safe continuation cursor.'}
+  if($null -ne $previous){if($stamp -gt $previous){$up=$true};if($stamp -lt $previous){$down=$true}}
+  if($null -eq $oldest -or $stamp -lt $oldest){$oldest=$stamp};if($null -eq $newest -or $stamp -gt $newest){$newest=$stamp};$previous=$stamp
+ }
+ if($up -and $down){throw 'LOG page has mixed timestamp order; cannot select a safe continuation cursor.'}
+ $order=if($up){'Ascending'}elseif($down){'Descending'}else{'Equal'}
+ $effective=if($order -eq 'Equal'){$EqualOrder}else{$order}
+ $events=@($Matches);if($effective -eq 'Ascending'){[array]::Reverse($events)}
+ [pscustomobject]@{Events=$events;WireOrder=$order;TieOrder=$effective;Count=$events.Count;OldestTimestampNs=$oldest;NewestTimestampNs=$newest}
+}
 function ConvertTo-S1EventRow($Event) {
  $device=Get-S1EventField $Event 'endpoint.name';if(-not $device){$identity=Get-S1EventField $Event 'agent.uuid';if($identity){$device='UUID: '+$identity}else{$sourceHost=Get-S1EventField $Event 'serverHost';$device=$(if($sourceHost){'serverHost: '+$sourceHost}else{'UNKNOWN'})}}
  [pscustomobject]@{TimeUtc=(ConvertFrom-S1EventTimestamp $Event.timestamp);TimestampNs=[string]$Event.timestamp;Device=[string]$device;AgentUuid=[string](Get-S1EventField $Event 'agent.uuid');Category=[string](Get-S1EventField $Event 'event.category');Process=[string](Get-S1EventField $Event 'src.process.name');CommandLine=[string](Get-S1EventField $Event 'src.process.cmdline');TargetProcess=[string](Get-S1EventField $Event 'tgt.process.name');TargetCommandLine=[string](Get-S1EventField $Event 'tgt.process.cmdline');User=[string](Get-S1EventField $Event 'src.process.user');DNS=[string](Get-S1EventField $Event 'event.dns.request');DestinationIP=[string](Get-S1EventField $Event 'dst.ip.address');Raw=$Event}
@@ -773,7 +794,7 @@ function ConvertTo-S1EventRow($Event) {
 function Invoke-S1EventSearch {
  param($Session,$Plan,[ValidateRange(1,600)][int]$BudgetSeconds=120)
  $watch=[Diagnostics.Stopwatch]::StartNew();$start=[datetime]::UtcNow.ToString('o');$rows=[Collections.Generic.List[object]]::new();$raw=[Collections.Generic.List[object]]::new();$errors=[Collections.Generic.List[string]]::new();$warnings=[Collections.Generic.List[string]]::new();$cursors=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
- $cursor='';$pages=0;$complete=$false;$more=$false;$estimated=$null;$resolved=$null;$cleanups=@();$columnDefs=@();$diagnostics=@()
+ $cursor='';$pages=0;$complete=$false;$more=$false;$estimated=$null;$resolved=$null;$cleanups=@();$columnDefs=@();$diagnostics=@();$equalOrder='Ascending'
  if($Session.EventQueries.Count){throw 'An earlier query cleanup is unconfirmed. Disconnect/reconnect or resolve that query before starting another.'}
  while($pages -lt 50 -and $watch.Elapsed.TotalSeconds -lt $BudgetSeconds){
   $page=Read-S1QueryPage $Session (New-S1EventBody $Plan $cursor) $watch $BudgetSeconds;$pages++;$cleanups+=@($page.Cleanup)
@@ -786,8 +807,7 @@ function Invoke-S1EventSearch {
    if($Plan.Mode -eq 'LOG'){
     if($data.matches -isnot [array]){throw 'LOG response omitted its matches array; raw shape not treated as an empty search.'}
     if($null -eq $estimated){$estimated=$data.estimatedMatchCount}
-    # API matches always arrive ascending, even for newest-first pagination. The oldest cursor continues backwards.
-    $events=@($data.matches);[array]::Reverse($events)
+    $ordered=ConvertTo-S1LogPage $data.matches $equalOrder;$equalOrder=$ordered.TieOrder;$events=$ordered.Events
     foreach($event in $events){
      $eventCursor=[string]$event.cursor
      if(-not $eventCursor -or $eventCursor.Length -gt 8192 -or $eventCursor -match '[\x00-\x1f\x7f]'){throw 'An event cursor is missing/invalid; paging cannot safely continue.'}
@@ -924,7 +944,7 @@ function Export-S1RawEvents {
  if(-not $Session.EventToken){throw 'Configure the Event Search service token first.'}
  $full=[IO.Path]::GetFullPath($Path);$manifestPath=$full+'.manifest.json'
  $data=$null;$meta=$null;$writer=$null;$first=$true;$closed=$false;$cursor='';$previous=@();$boundaries=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
- $watch=[Diagnostics.Stopwatch]::StartNew();$lastRangeVerified=$true
+ $watch=[Diagnostics.Stopwatch]::StartNew();$lastRangeVerified=$true;$equalOrder='Ascending'
  $manifest=[pscustomobject]@{SchemaVersion=1;ToolkitVersion=$script:S1ToolkitVersion;Type='SentinelOneRawEventExport';State='IN_PROGRESS';Complete=$false;CursorExhausted=$false;JsonClosed=$false;StartedUtc=[datetime]::UtcNow.ToString('o');FinishedUtc=$null;Console=$Session.Origin;Query=$Plan;ExportedEvents=0L;Pages=0L;EstimatedMatchCount=$null;ResolvedTimeRange=$null;RangeVerified=$true;Error='';Warnings=@();Notes=@('Raw API LogEvent objects; credential/secret-field redaction and existing nesting limits apply. Not a byte-for-byte forensic image.','Newest-first, fixed anchored time range. No interactive 10000-row or 50-page cap.','Cursor exhaustion concerns only token-visible retained telemetry in selected accounts/devices. Not an atomic snapshot or proof of all historical activity.','EDR means field-name validation only, not product/data-source selection. No metadata-derived source filter is injected. AllData omits schema validation.','Files are never overwritten. Partial data is retained. No automatic resume or ambiguous-launch retry. Runtime/disk/API/permission limits can stop collection.')}
  try{
   # Reserve both paths before any query; never overwrite existing files.
@@ -950,13 +970,18 @@ function Export-S1RawEvents {
    elseif([decimal]$range.start -ne ([decimal]$Plan.StartMs*1000000) -or [decimal]$range.end -ne ([decimal]$Plan.EndMs*1000000)){throw 'Server resolved a different time range; refusing to certify full requested coverage.'}
    if($null -eq $manifest.EstimatedMatchCount -and $null -ne $batch.estimatedMatchCount){$estimate=0.0;if(-not [double]::TryParse([string]$batch.estimatedMatchCount,[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$estimate) -or [double]::IsNaN($estimate) -or [double]::IsInfinity($estimate) -or $estimate -lt 0){throw 'Malformed estimated match count.'};$manifest.EstimatedMatchCount=$estimate}
    $batch=Protect-S1EventValue $batch $Session
-   $events=@($batch.matches);[array]::Reverse($events)
+   $ordered=ConvertTo-S1LogPage $batch.matches $equalOrder;$equalOrder=$ordered.TieOrder;$events=$ordered.Events
+   $ordering=$ordered|Select-Object WireOrder,TieOrder,Count,OldestTimestampNs,NewestTimestampNs
+   if(-not $manifest.PSObject.Properties['FirstPageOrdering']){$manifest|Add-Member FirstPageOrdering $ordering}
+   if(-not $manifest.PSObject.Properties['LastPageOrdering']){$manifest|Add-Member LastPageOrdering $ordering}else{$manifest.LastPageOrdering=$ordering}
    if(-not $events.Count){$manifest.CursorExhausted=$true;break}
    $current=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
    foreach($event in $events){
     $key=[string]$event.cursor
     if(-not $key -or $key.Length -gt 8192 -or $key -match '[\x00-\x1f\x7f]'){throw 'Missing/invalid event cursor; cannot page safely.'}
     if(-not $current.Add($key) -or $previous.Contains($key)){throw 'Repeated event cursor despite exclusive paging; output is partial.'}
+   }
+   foreach($event in $events){
     # Serialize before writing a separator; only one page/record is held at a time.
     $line=ConvertTo-Json -InputObject $event -Depth 64 -Compress -WarningAction Stop
     if(-not $first){$writer.WriteLine(',')};$writer.Write($line);$first=$false;$manifest.ExportedEvents++

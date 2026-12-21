@@ -36,6 +36,9 @@ function Protect-S1Value {
  if($Depth -gt 32){return '[Nested data beyond display limit]'}
  if($null -eq $Value){return $null}
  if($Value -is [string]){if($Secret){return $Value.Replace($Secret,'[REDACTED]')};return $Value}
+ # PowerShell can wrap numeric/boolean scalars as PSObjects. Preserve the underlying
+ # value before the PSCustomObject branch, rather than turning a timestamp into {}.
+ if($Value -is [ValueType]){return $Value}
  if($Value -is [System.Collections.IDictionary]){$properties=@($Value.Keys|ForEach-Object {[pscustomobject]@{Name=[string]$_;Value=$Value[$_]}})}
  elseif($Value -is [pscustomobject]){$properties=@($Value.PSObject.Properties)}
  elseif($Value -is [System.Collections.IEnumerable]){return ,@(foreach($element in $Value){Protect-S1Value -Value $element -Secret $Secret -Depth ($Depth+1)})}

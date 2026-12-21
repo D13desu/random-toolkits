@@ -208,6 +208,24 @@ function Get-S1EventField($Event,[string]$Name) {
  }
  $null
 }
+function ConvertTo-S1LogPage {
+ param([array]$Matches,[ValidateSet('Ascending','Descending')][string]$EqualOrder='Ascending')
+ # The schema says ascending wire order; deployments may honour ascending=false instead.
+ # Inspect exact nanosecond values rather than unconditionally reversing the response.
+ $up=$false;$down=$false;$previous=$null;$oldest=$null;$newest=$null
+ foreach($event in $Matches){
+  $stamp=[decimal]0
+  $text=if($event.timestamp -is [string]){$event.timestamp}elseif($event.timestamp -is [ValueType] -and $event.timestamp -is [IFormattable]){$event.timestamp.ToString($null,[Globalization.CultureInfo]::InvariantCulture)}else{''}
+  if(-not [decimal]::TryParse($text,[Globalization.NumberStyles]::Integer,[Globalization.CultureInfo]::InvariantCulture,[ref]$stamp)){throw 'Missing/invalid LOG nanosecond timestamp; cannot select a safe continuation cursor.'}
+  if($null -ne $previous){if($stamp -gt $previous){$up=$true};if($stamp -lt $previous){$down=$true}}
+  if($null -eq $oldest -or $stamp -lt $oldest){$oldest=$stamp};if($null -eq $newest -or $stamp -gt $newest){$newest=$stamp};$previous=$stamp
+ }
+ if($up -and $down){throw 'LOG page has mixed timestamp order; cannot select a safe continuation cursor.'}
+ $order=if($up){'Ascending'}elseif($down){'Descending'}else{'Equal'}
+ $effective=if($order -eq 'Equal'){$EqualOrder}else{$order}
+ $events=@($Matches);if($effective -eq 'Ascending'){[array]::Reverse($events)}
+ [pscustomobject]@{Events=$events;WireOrder=$order;TieOrder=$effective;Count=$events.Count;OldestTimestampNs=$oldest;NewestTimestampNs=$newest}
+}
 function ConvertTo-S1EventRow($Event) {
  $device=Get-S1EventField $Event 'endpoint.name';if(-not $device){$identity=Get-S1EventField $Event 'agent.uuid';if($identity){$device='UUID: '+$identity}else{$sourceHost=Get-S1EventField $Event 'serverHost';$device=$(if($sourceHost){'serverHost: '+$sourceHost}else{'UNKNOWN'})}}
  [pscustomobject]@{TimeUtc=(ConvertFrom-S1EventTimestamp $Event.timestamp);TimestampNs=[string]$Event.timestamp;Device=[string]$device;AgentUuid=[string](Get-S1EventField $Event 'agent.uuid');Category=[string](Get-S1EventField $Event 'event.category');Process=[string](Get-S1EventField $Event 'src.process.name');CommandLine=[string](Get-S1EventField $Event 'src.process.cmdline');TargetProcess=[string](Get-S1EventField $Event 'tgt.process.name');TargetCommandLine=[string](Get-S1EventField $Event 'tgt.process.cmdline');User=[string](Get-S1EventField $Event 'src.process.user');DNS=[string](Get-S1EventField $Event 'event.dns.request');DestinationIP=[string](Get-S1EventField $Event 'dst.ip.address');Raw=$Event}
@@ -215,7 +233,7 @@ function ConvertTo-S1EventRow($Event) {
 function Invoke-S1EventSearch {
  param($Session,$Plan,[ValidateRange(1,600)][int]$BudgetSeconds=120)
  $watch=[Diagnostics.Stopwatch]::StartNew();$start=[datetime]::UtcNow.ToString('o');$rows=[Collections.Generic.List[object]]::new();$raw=[Collections.Generic.List[object]]::new();$errors=[Collections.Generic.List[string]]::new();$warnings=[Collections.Generic.List[string]]::new();$cursors=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
- $cursor='';$pages=0;$complete=$false;$more=$false;$estimated=$null;$resolved=$null;$cleanups=@();$columnDefs=@();$diagnostics=@()
+ $cursor='';$pages=0;$complete=$false;$more=$false;$estimated=$null;$resolved=$null;$cleanups=@();$columnDefs=@();$diagnostics=@();$equalOrder='Ascending'
  if($Session.EventQueries.Count){throw 'An earlier query cleanup is unconfirmed. Disconnect/reconnect or resolve that query before starting another.'}
  while($pages -lt 50 -and $watch.Elapsed.TotalSeconds -lt $BudgetSeconds){
   $page=Read-S1QueryPage $Session (New-S1EventBody $Plan $cursor) $watch $BudgetSeconds;$pages++;$cleanups+=@($page.Cleanup)
@@ -228,8 +246,7 @@ function Invoke-S1EventSearch {
    if($Plan.Mode -eq 'LOG'){
     if($data.matches -isnot [array]){throw 'LOG response omitted its matches array; raw shape not treated as an empty search.'}
     if($null -eq $estimated){$estimated=$data.estimatedMatchCount}
-    # API matches always arrive ascending, even for newest-first pagination. The oldest cursor continues backwards.
-    $events=@($data.matches);[array]::Reverse($events)
+    $ordered=ConvertTo-S1LogPage $data.matches $equalOrder;$equalOrder=$ordered.TieOrder;$events=$ordered.Events
     foreach($event in $events){
      $eventCursor=[string]$event.cursor
      if(-not $eventCursor -or $eventCursor.Length -gt 8192 -or $eventCursor -match '[\x00-\x1f\x7f]'){throw 'An event cursor is missing/invalid; paging cannot safely continue.'}

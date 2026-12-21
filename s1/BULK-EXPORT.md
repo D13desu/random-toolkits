@@ -51,3 +51,9 @@ HTTP 400 means the server rejected the request/query, not that zero events match
 ### Launch response compatibility
 
 Version 0.3.2 accepts root or single-data-wrapped query results, permits safe dotted opaque IDs, and polls pending results even when a null data member is omitted. Unsupported shapes show field names/types rather than raw values; ambiguous/error envelopes stop without ID guessing or launch retry. Relaunch the toolkit and use a new filename after an earlier partial attempt. A query may still require server TTL expiry when ownership could not be established.
+
+## Page order compatibility (0.3.5)
+
+The supplied schema describes ascending wire order regardless of the requested direction. The client now inspects exact integer nanosecond timestamps instead: ascending pages are reversed, descending pages are retained, and continuation uses the oldest event. Equal-only pages use the last observed direction, with the documented ascending convention as the initial fallback. Completely tied timestamps on the first page remain a compatibility limitation; repeated cursors still stop rather than guessing a different direction.
+
+`FirstPageOrdering` and `LastPageOrdering` record wire/tie order, event count and oldest/newest timestamps without event content or cursors. Mixed order or invalid/missing timestamps stop with partial output. The entire page's cursor set is checked before any records from it are streamed; overlap/cycle checks are preserved. This addresses a possible ordering cause of the 200-row/overlapping-page failure; the live screenshot did not itself establish wire direction.
