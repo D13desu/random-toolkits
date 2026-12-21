@@ -1,5 +1,12 @@
 # SentinelOne Toolkit changes
 
+## 0.3.4
+
+- Supersede 0.3.3's non-null-data-only readiness check: data with explicitly unfinished progress counters keeps polling the same owned query until progress finishes, errors or the existing budget expires. Do not fail immediately or certify an empty placeholder as final.
+- Poll with lastStepSeen=0 to request results from the start on each poll, because the page reader consumes only the final snapshot. Earlier result-bearing steps must not be skipped by an advancing watermark. No cross-response merging or duplicate streaming.
+- Preserve bounded first/last page diagnostics (initial/latest counters, data presence, match count, poll count and readiness) in bulk manifests without IDs, routing tags or event content. Missing progress evidence and zero-row exports remain explicitly uncertain.
+- Add synthetic pending-empty/nonempty, final cumulative snapshot, timeout/cleanup, missing-progress and zero-result regressions. The live zero-result cause is not established by the previous manifest; token visibility/account/retention still need live comparison.
+
 ## 0.3.3
 
 - Follow the documented Launch/Poll completion contract: non-null data is a ready page even if progress counters lag. Null or omitted data remains pending regardless of counter equality; query errors still take precedence.

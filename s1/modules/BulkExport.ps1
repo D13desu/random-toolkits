@@ -38,6 +38,9 @@ function Export-S1RawEvents {
    # Per-page poll budget, rather than the interactive global collection budget.
    $page=Read-S1QueryPage $Session (New-S1EventBody $Plan $cursor) ([Diagnostics.Stopwatch]::StartNew()) 120
    $manifest.Pages++
+   if(-not $manifest.PSObject.Properties['FirstPageDiagnostics']){$manifest|Add-Member FirstPageDiagnostics $page.Diagnostics}
+   if(-not $manifest.PSObject.Properties['LastPageDiagnostics']){$manifest|Add-Member LastPageDiagnostics $page.Diagnostics}else{$manifest.LastPageDiagnostics=$page.Diagnostics}
+   if($page.Diagnostics.Readiness -eq 'DataWithoutProgress' -and -not $manifest.Warnings.Contains('API returned data without both progress counters; query completion is uncertain.')){$manifest.Warnings+=@('API returned data without both progress counters; query completion is uncertain.')}
    if($page.Error -or -not $page.Complete){throw ('Query page incomplete: '+$page.Error)}
    if($page.Cleanup -notin @('Deleted','Already absent')){throw 'Owned query cleanup unconfirmed.'}
    $result=$page.Result;$batch=$result.data
@@ -77,6 +80,7 @@ function Export-S1RawEvents {
   if($data){$data.Dispose()}
   $manifest.JsonClosed=$closed;$manifest.RangeVerified=$lastRangeVerified;$manifest.FinishedUtc=[datetime]::UtcNow.ToString('o')
   if(-not $lastRangeVerified){$manifest.Warnings+=@('API omitted resolved-range evidence; completeness is UNKNOWN.')}
+  if($manifest.State -eq 'FINISHED' -and $manifest.ExportedEvents -eq 0){$manifest.Warnings+=@('API returned zero events. Verify the same exact UTC range, account scope and UUID in the console, and confirm service-token Event Search visibility/retention. This does not establish that the device had no activity.')}
   if($null -ne $manifest.EstimatedMatchCount -and [double]$manifest.EstimatedMatchCount -ne $manifest.ExportedEvents){$manifest.Warnings+=@('Estimated matches differ from exported events; completeness is uncertain.')}
   $manifest.Complete=($manifest.State -eq 'FINISHED' -and $manifest.CursorExhausted -and $closed -and $lastRangeVerified -and -not $manifest.Warnings.Count)
   if($meta){try{Write-S1BulkManifest $meta $manifest $Session}finally{$meta.Dispose()}}
