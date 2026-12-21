@@ -1,5 +1,12 @@
 # SentinelOne Toolkit changes
 
+## 0.3.7
+
+- Redact management and SDL credentials in one tree traversal per security boundary instead of walking the page separately for each credential. Keep both redaction boundaries, named-secret filtering, depth limits and call-local credential cleanup.
+- Serialize each bounded page once, then append its elements to the output JSON array, rather than invoking ConvertTo-Json for each record. Flush and update counts/manifests after completed page writes.
+- Default bulk exports to 500 records per page (still configurable 1–500); retain request/poll pacing, response limits, sequential cursor/range checks, cleanup and partial-file handling.
+- Add dual-credential nested-key/array/scalar redaction and JSON delimiter/Unicode/single-event round-trip regressions. Local synthetic timing excludes server execution/network and does not guarantee live export speed.
+
 ## 0.3.6
 
 - Accept resolved upper time bounds that exactly follow the previous oldest cursor timestamp (or +1 ns) during newest-first bulk paging, while keeping all request time ranges anchored. The supplied live manifest demonstrates that boundary convention after 5,500 events.

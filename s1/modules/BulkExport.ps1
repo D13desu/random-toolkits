@@ -1,6 +1,6 @@
 # Streaming raw LOG export. Never accumulates the event dataset in memory.
 function New-S1BulkPlan {
- param($Devices,[DateTimeOffset]$Start,[DateTimeOffset]$End,[string]$Expression='',[ValidateSet('AllData','EDR')][string]$Schema='AllData',[ValidateRange(1,500)][int]$PageSize=200)
+ param($Devices,[DateTimeOffset]$Start,[DateTimeOffset]$End,[string]$Expression='',[ValidateSet('AllData','EDR')][string]$Schema='AllData',[ValidateRange(1,500)][int]$PageSize=500)
  $plan=New-S1EventPlan $Devices $Start $End LOG $Expression $PageSize -Bulk
  $plan|Add-Member Schema $Schema
  $plan|Add-Member ExportKind 'StreamingRawJSON'
@@ -78,12 +78,12 @@ function Export-S1RawEvents {
     if(-not $key -or $key.Length -gt 8192 -or $key -match '[\x00-\x1f\x7f]'){throw 'Missing/invalid event cursor; cannot page safely.'}
     if(-not $current.Add($key) -or $previous.Contains($key)){throw 'Repeated event cursor despite exclusive paging; output is partial.'}
    }
-   foreach($event in $events){
-    # Serialize before writing a separator; only one page/record is held at a time.
-    $line=ConvertTo-Json -InputObject $event -Depth 64 -Compress -WarningAction Stop
-    if(-not $first){$writer.WriteLine(',')};$writer.Write($line);$first=$false;$manifest.ExportedEvents++
-   }
+   # Serialize the bounded page once, before writing any separator. Strip only the outer
+   # array brackets to append its elements to the single exported JSON array.
+   $pageJson=ConvertTo-Json -InputObject @($events) -Depth 64 -Compress -WarningAction Stop
+   if(-not $first){$writer.WriteLine(',')};$writer.Write($pageJson.Substring(1,$pageJson.Length-2));$first=$false
    $writer.Flush()
+   $manifest.ExportedEvents+=$events.Count
    $next=[string]$events[-1].cursor
    $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($next)))
    if($next -eq $cursor -or -not $boundaries.Add($hash)){throw 'Cursor paging made no progress or cycled.'}
@@ -126,7 +126,7 @@ function Start-S1BulkExport($Session) {
  $mode=(Read-Host '1: All Data [default] | 2: EDR field validation only (not a product filter) | B back').Trim()
  if($mode -match '^(?i:b|q)$'){return};if($mode -notin @('','1','2')){throw 'Choose 1 or 2.'}
  $schema=if($mode -eq '2'){'EDR'}else{'AllData'}
- $sizeText=(Read-Host 'Events per API page, 1-500 [200]; smaller pages help with very large events').Trim();$size=200
+ $sizeText=(Read-Host 'Events per API page, 1-500 [500]; smaller pages help with very large events').Trim();$size=500
  if($sizeText -and (-not [int]::TryParse($sizeText,[ref]$size) -or $size -lt 1 -or $size -gt 500)){throw 'Choose 1-500.'}
  $plan=New-S1BulkPlan $devices $start $end $expression $schema $size
  $path=(Read-Host 'Full .json output filename [Enter: timestamped local reports folder]; B back').Trim()

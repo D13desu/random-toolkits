@@ -32,22 +32,23 @@ function New-S1RequestUri($Session,[ValidateSet('agents','threats')][string]$Res
  [uri]($Session.Origin+'/web/api/v2.1/'+$Resource+$(if($pairs.Count){'?'+($pairs -join '&')}else{''}))
 }
 function Protect-S1Value {
- param($Value,[string]$Secret='',[int]$Depth=0)
+ param($Value,[string]$Secret='',[int]$Depth=0,[string[]]$Secrets=@())
+ if($Secret){$Secrets=@($Secret)+@($Secrets)}
  if($Depth -gt 32){return '[Nested data beyond display limit]'}
  if($null -eq $Value){return $null}
- if($Value -is [string]){if($Secret){return $Value.Replace($Secret,'[REDACTED]')};return $Value}
+ if($Value -is [string]){foreach($item in $Secrets){if($item){$Value=$Value.Replace($item,'[REDACTED]')}};return $Value}
  # PowerShell can wrap numeric/boolean scalars as PSObjects. Preserve the underlying
  # value before the PSCustomObject branch, rather than turning a timestamp into {}.
  if($Value -is [ValueType]){return $Value}
  if($Value -is [System.Collections.IDictionary]){$properties=@($Value.Keys|ForEach-Object {[pscustomobject]@{Name=[string]$_;Value=$Value[$_]}})}
  elseif($Value -is [pscustomobject]){$properties=@($Value.PSObject.Properties)}
- elseif($Value -is [System.Collections.IEnumerable]){return ,@(foreach($element in $Value){Protect-S1Value -Value $element -Secret $Secret -Depth ($Depth+1)})}
+ elseif($Value -is [System.Collections.IEnumerable]){return ,@(foreach($element in $Value){Protect-S1Value -Value $element -Secrets $Secrets -Depth ($Depth+1)})}
  else{return $Value}
  $copy=[ordered]@{}
  foreach($property in $properties){
   $name=[string]$property.Name
-  if($Secret){$name=$name.Replace($Secret,'[REDACTED]')}
-  $copy[$name]=if($property.Name -match '(?i)(token|secret|password|passphrase|credential|authorization|license.?key|recovery.?key|private.?key)'){'[REDACTED]'}else{Protect-S1Value -Value $property.Value -Secret $Secret -Depth ($Depth+1)}
+  foreach($item in $Secrets){if($item){$name=$name.Replace($item,'[REDACTED]')}}
+  $copy[$name]=if($property.Name -match '(?i)(token|secret|password|passphrase|credential|authorization|license.?key|recovery.?key|private.?key)'){'[REDACTED]'}else{Protect-S1Value -Value $property.Value -Secrets $Secrets -Depth ($Depth+1)}
  }
  [pscustomobject]$copy
 }
