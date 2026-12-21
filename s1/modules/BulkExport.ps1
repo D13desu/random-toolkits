@@ -1,0 +1,122 @@
+# Streaming raw LOG export. Never accumulates the event dataset in memory.
+function New-S1BulkPlan {
+ param($Devices,[DateTimeOffset]$Start,[DateTimeOffset]$End,[string]$Expression='',[ValidateSet('AllData','EDR')][string]$Schema='AllData',[ValidateRange(1,500)][int]$PageSize=200)
+ $plan=New-S1EventPlan $Devices $Start $End LOG $Expression $PageSize -Bulk
+ if($Schema -eq 'EDR'){$plan.Query='('+$plan.Query+') AND i.scheme = "edr"'}
+ $plan|Add-Member Schema $Schema
+ $plan|Add-Member ExportKind 'StreamingRawJSON'
+ $plan
+}
+function New-S1ExportFile([string]$Path) {
+ $options=[IO.FileStreamOptions]::new();$options.Mode=[IO.FileMode]::CreateNew;$options.Access=[IO.FileAccess]::Write
+ if(-not $IsWindows){$options.UnixCreateMode=[IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite}
+ [IO.FileStream]::new([IO.Path]::GetFullPath($Path),$options)
+}
+function Write-S1BulkManifest($Stream,$Manifest,$Session) {
+ $safe=Protect-S1EventValue $Manifest $Session
+ $json=ConvertTo-Json -InputObject $safe -Depth 40
+ $bytes=[Text.UTF8Encoding]::new($false).GetBytes($json)
+ $Stream.Position=0;$Stream.SetLength(0);$Stream.Write($bytes,0,$bytes.Length);$Stream.Flush($true)
+}
+function Export-S1RawEvents {
+ param($Session,$Plan,[string]$Path,[ValidateRange(1,168)][int]$MaxHours=24)
+ if($Plan.Mode -ne 'LOG' -or $Plan.ExportKind -ne 'StreamingRawJSON'){throw 'Use a raw bulk export plan.'}
+ if($Session.EventQueries.Count){throw 'Resolve unconfirmed query cleanup before exporting.'}
+ if(-not $Session.EventToken){throw 'Configure the Event Search service token first.'}
+ $full=[IO.Path]::GetFullPath($Path);$manifestPath=$full+'.manifest.json'
+ $data=$null;$meta=$null;$writer=$null;$first=$true;$closed=$false;$cursor='';$previous=@();$boundaries=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+ $watch=[Diagnostics.Stopwatch]::StartNew();$lastRangeVerified=$true
+ $manifest=[pscustomobject]@{SchemaVersion=1;ToolkitVersion=$script:S1ToolkitVersion;Type='SentinelOneRawEventExport';State='IN_PROGRESS';Complete=$false;CursorExhausted=$false;JsonClosed=$false;StartedUtc=[datetime]::UtcNow.ToString('o');FinishedUtc=$null;Console=$Session.Origin;Query=$Plan;ExportedEvents=0L;Pages=0L;EstimatedMatchCount=$null;ResolvedTimeRange=$null;RangeVerified=$true;Error='';Warnings=@();Notes=@('Raw API LogEvent objects; credential/secret-field redaction and existing nesting limits apply. Not a byte-for-byte forensic image.','Newest-first, fixed anchored time range. No interactive 10000-row or 50-page cap.','Cursor exhaustion concerns only token-visible retained telemetry in selected accounts/devices. Not an atomic snapshot or proof of all historical activity.','EDR mode applies i.scheme=edr plus EDR field validation; scheme alone is NOT a data-source filter. AllData omits both restrictions.','Files are never overwritten. Partial data is retained. No automatic resume or ambiguous-launch retry. Runtime/disk/API/permission limits can stop collection.')}
+ try{
+  # Reserve both paths before any query; never overwrite existing files.
+  $meta=New-S1ExportFile $manifestPath
+  try{$data=New-S1ExportFile $full}catch{$meta.Dispose();$meta=$null;[IO.File]::Delete($manifestPath);throw}
+  $writer=[IO.StreamWriter]::new($data,[Text.UTF8Encoding]::new($false),65536,$true)
+  Write-S1BulkManifest $meta $manifest $Session
+  $writer.WriteLine('[');$writer.Flush()
+  while($true){
+   if($watch.Elapsed.TotalHours -ge $MaxHours){throw 'Export runtime limit reached; partial output retained.'}
+   # Per-page poll budget, rather than the interactive global collection budget.
+   $page=Read-S1QueryPage $Session (New-S1EventBody $Plan $cursor) ([Diagnostics.Stopwatch]::StartNew()) 120
+   $manifest.Pages++
+   if($page.Error -or -not $page.Complete){throw ('Query page incomplete: '+$page.Error)}
+   if($page.Cleanup -notin @('Deleted','Already absent')){throw 'Owned query cleanup unconfirmed.'}
+   $result=$page.Result;$batch=$result.data
+   if($null -eq $batch -or $batch.matches -isnot [array]){throw 'Missing/malformed LOG matches array; no empty success assumed.'}
+   $range=$result.resolvedTimeRange;$manifest.ResolvedTimeRange=$range
+   if($null -eq $range -or $null -eq $range.start -or $null -eq $range.end){$lastRangeVerified=$false}
+   elseif([decimal]$range.start -ne ([decimal]$Plan.StartMs*1000000) -or [decimal]$range.end -ne ([decimal]$Plan.EndMs*1000000)){throw 'Server resolved a different time range; refusing to certify full requested coverage.'}
+   if($null -eq $manifest.EstimatedMatchCount -and $null -ne $batch.estimatedMatchCount){$estimate=0.0;if(-not [double]::TryParse([string]$batch.estimatedMatchCount,[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$estimate) -or [double]::IsNaN($estimate) -or [double]::IsInfinity($estimate) -or $estimate -lt 0){throw 'Malformed estimated match count.'};$manifest.EstimatedMatchCount=$estimate}
+   $batch=Protect-S1EventValue $batch $Session
+   $events=@($batch.matches);[array]::Reverse($events)
+   if(-not $events.Count){$manifest.CursorExhausted=$true;break}
+   $current=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+   foreach($event in $events){
+    $key=[string]$event.cursor
+    if(-not $key -or $key.Length -gt 8192 -or $key -match '[\x00-\x1f\x7f]'){throw 'Missing/invalid event cursor; cannot page safely.'}
+    if(-not $current.Add($key) -or $previous.Contains($key)){throw 'Repeated event cursor despite exclusive paging; output is partial.'}
+    # Serialize before writing a separator; only one page/record is held at a time.
+    $line=ConvertTo-Json -InputObject $event -Depth 64 -Compress -WarningAction Stop
+    if(-not $first){$writer.WriteLine(',')};$writer.Write($line);$first=$false;$manifest.ExportedEvents++
+   }
+   $writer.Flush()
+   $next=[string]$events[-1].cursor
+   $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($next)))
+   if($next -eq $cursor -or -not $boundaries.Add($hash)){throw 'Cursor paging made no progress or cycled.'}
+   $cursor=$next;$previous=$current
+   # Always request the next cursor, including after a short page. Only an empty page exhausts it.
+   $manifest.RangeVerified=$lastRangeVerified;Write-S1BulkManifest $meta $manifest $Session
+   Write-Host ('Exported '+$manifest.ExportedEvents+' events | pages '+$manifest.Pages+' | '+[math]::Round($watch.Elapsed.TotalMinutes,1)+' min') -ForegroundColor Cyan
+   Wait-S1EventPoll
+  }
+  $manifest.State='FINISHED'
+ }catch [System.Management.Automation.PipelineStoppedException]{$manifest.State='CANCELLED';$manifest.Error='Cancelled; partial output retained.';throw}
+ catch [OperationCanceledException]{$manifest.State='CANCELLED';$manifest.Error='Cancelled; partial output retained.';throw}
+ catch{$manifest.State='PARTIAL';$manifest.Error=$_.Exception.Message}
+ finally{
+  if($writer){try{$writer.WriteLine();$writer.WriteLine(']');$writer.Flush();$data.Flush($true);$closed=$true}catch{$manifest.Error+=' JSON close/flush failed.'};$writer.Dispose()}
+  if($data){$data.Dispose()}
+  $manifest.JsonClosed=$closed;$manifest.RangeVerified=$lastRangeVerified;$manifest.FinishedUtc=[datetime]::UtcNow.ToString('o')
+  if(-not $lastRangeVerified){$manifest.Warnings+=@('API omitted resolved-range evidence; completeness is UNKNOWN.')}
+  if($null -ne $manifest.EstimatedMatchCount -and [double]$manifest.EstimatedMatchCount -ne $manifest.ExportedEvents){$manifest.Warnings+=@('Estimated matches differ from exported events; completeness is uncertain.')}
+  $manifest.Complete=($manifest.State -eq 'FINISHED' -and $manifest.CursorExhausted -and $closed -and $lastRangeVerified -and -not $manifest.Warnings.Count)
+  if($meta){try{Write-S1BulkManifest $meta $manifest $Session}finally{$meta.Dispose()}}
+  $summary=[pscustomobject]@{Path=$full;Manifest=$manifestPath;Events=$manifest.ExportedEvents;Complete=$manifest.Complete;State=$manifest.State;Warnings=@($manifest.Warnings);Error=(Protect-S1EventValue $manifest.Error $Session)}
+  if($manifest.Error -match 'HTTP 401'){if($Session.EventToken){$Session.EventToken.Dispose();$Session.EventToken=$null};$Session.EventQueries.Clear()}
+ }
+ $summary
+}
+function Start-S1BulkExport($Session) {
+ $devices=Select-S1EventDevices $Session;if(-not $devices.Count){return}
+ $expression=Read-Host 'Raw S1QL filter [Enter: all events for selected devices]; B back'
+ if($expression -match '^(?i:b|q)$'){return}
+ $hoursText=(Read-Host 'Lookback hours [400], 1-8760; C for custom UTC; B back').Trim()
+ if($hoursText -match '^(?i:b|q)$'){return}
+ $end=[DateTimeOffset]::UtcNow
+ if($hoursText -eq 'C'){
+  $a=Read-Host 'UTC start, ending Z';$b=Read-Host 'UTC end, ending Z'
+  if($a -notmatch 'Z$' -or $b -notmatch 'Z$'){throw 'Use explicit UTC timestamps ending Z.'}
+  $start=[DateTimeOffset]::Parse($a,[Globalization.CultureInfo]::InvariantCulture);$end=[DateTimeOffset]::Parse($b,[Globalization.CultureInfo]::InvariantCulture)
+ }else{$hours=400;if($hoursText -and (-not [int]::TryParse($hoursText,[ref]$hours) -or $hours -lt 1 -or $hours -gt 8760)){throw 'Choose 1-8760 hours.'};$start=$end.AddHours(-$hours)}
+ $mode=(Read-Host '1: All Data [default] | 2: EDR (i.scheme=edr plus schema validation) | B back').Trim()
+ if($mode -match '^(?i:b|q)$'){return};if($mode -notin @('','1','2')){throw 'Choose 1 or 2.'}
+ $schema=if($mode -eq '2'){'EDR'}else{'AllData'}
+ $sizeText=(Read-Host 'Events per API page, 1-500 [200]; smaller pages help with very large events').Trim();$size=200
+ if($sizeText -and (-not [int]::TryParse($sizeText,[ref]$size) -or $size -lt 1 -or $size -gt 500)){throw 'Choose 1-500.'}
+ $plan=New-S1BulkPlan $devices $start $end $expression $schema $size
+ $path=(Read-Host 'Full .json output filename [Enter: timestamped local reports folder]; B back').Trim()
+ if($path -match '^(?i:b|q)$'){return}
+ if(-not $path){
+  $root=[Environment]::GetFolderPath('LocalApplicationData');if(-not $root){$root=Join-Path $HOME '.local/share'}
+  $dir=Join-Path $root 'Random-Toolkits/s1/reports'
+  if($IsWindows){$null=[IO.Directory]::CreateDirectory($dir)}else{$null=[IO.Directory]::CreateDirectory($dir,([IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite -bor [IO.UnixFileMode]::UserExecute))}
+  $path=Join-Path $dir ('s1-raw-'+[datetime]::UtcNow.ToString('yyyyMMddTHHmmssZ')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.json')
+ }
+ if(-not $Session.EventToken -and -not (Set-S1EventCredential $Session)){return}
+ (Protect-S1EventValue $plan $Session)|ConvertTo-Json -Depth 10|Out-Host
+ Write-Host ('Output: '+$path+' | manifest: '+$path+'.manifest.json')
+ Write-Host 'Streams full redacted raw records until cursor exhaustion. No row cap; 24h collection budget plus in-flight request/cleanup. Retention/permissions/API limits still apply. Ctrl+C retains partial files. No automatic resume.'
+ if((Read-Host 'Start raw export? [y/N]') -notmatch '^(?i:y|yes)$'){return}
+ Export-S1RawEvents $Session $plan $path|Format-List|Out-Host
+ Wait-S1MenuReturn
+}

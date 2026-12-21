@@ -6,7 +6,7 @@ $text=[IO.File]::ReadAllText($path).Replace("`r`n","`n")
 $text=[regex]::Replace($text,'(?m)^# SentinelOne Toolkit \d+\.\d+\.\d+',"# SentinelOne Toolkit $version")
 if([regex]::Matches($text,"(?m)^\`$script:S1ToolkitVersion='[^']+'").Count -ne 1){throw 'Expected one S1 toolkit version declaration.'}
 $text=[regex]::Replace($text,"(?m)^\`$script:S1ToolkitVersion='[^']+'",{param($m) "`$script:S1ToolkitVersion='$version'"})
-$sections=[ordered]@{'MENU ENGINE'=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../win/modules/Menu-Engine.ps1')).Replace("`r`n","`n");'MODULES'=((@('Api','Views','Events','EventMenu','Menu')|ForEach-Object {[IO.File]::ReadAllText((Join-Path $root ('modules/'+$_+'.ps1'))).Replace("`r`n","`n").TrimEnd()}) -join "`n")}
+$sections=[ordered]@{'MENU ENGINE'=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../win/modules/Menu-Engine.ps1')).Replace("`r`n","`n");'MODULES'=((@('Api','Views','Events','EventMenu','BulkExport','Menu')|ForEach-Object {[IO.File]::ReadAllText((Join-Path $root ('modules/'+$_+'.ps1'))).Replace("`r`n","`n").TrimEnd()}) -join "`n")}
 foreach($name in $sections.Keys){
  $pattern='(?s)'+[regex]::Escape('# BEGIN S1 '+$name)+'.*?'+[regex]::Escape('# END S1 '+$name)
  if([regex]::Matches($text,$pattern).Count -ne 1){throw ('Missing/duplicate S1 section '+$name)}

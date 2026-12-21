@@ -64,6 +64,7 @@ $artifactTests = @(
 $nonWindowsTests = @(
     'Test-S1.ps1'
     'Test-S1Events.ps1'
+    'Test-S1BulkExport.ps1'
     'Test-M365MenuEngine.ps1'
     'Test-M365Health.ps1'
     'Test-M365PublicHealth.ps1'

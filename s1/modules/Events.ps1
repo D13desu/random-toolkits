@@ -10,9 +10,10 @@ function Protect-S1EventValue($Value,$Session) {
  $safe
 }
 function New-S1EventPlan {
- param([object[]]$Devices,[DateTimeOffset]$Start,[DateTimeOffset]$End,[ValidateSet('LOG','PQ')][string]$Mode='LOG',[string]$Expression='',[ValidateRange(1,10000)][int]$Limit=1000)
+ param([object[]]$Devices,[DateTimeOffset]$Start,[DateTimeOffset]$End,[ValidateSet('LOG','PQ')][string]$Mode='LOG',[string]$Expression='',[ValidateRange(1,10000)][int]$Limit=1000,[switch]$Bulk)
  if($Devices.Count -lt 1 -or $Devices.Count -gt 20){throw 'Select 1-20 endpoints.'}
- if($End -le $Start -or ($End-$Start).TotalDays -gt 7 -or $End -gt [DateTimeOffset]::UtcNow.AddMinutes(1)){throw 'Choose an increasing time window of at most 7 days, ending no later than now.'}
+ $maxDays=if($Bulk){365}else{7};if($Bulk -and $Mode -ne 'LOG'){throw 'Bulk export supports raw LOG events only.'}
+ if($End -le $Start -or ($End-$Start).TotalDays -gt $maxDays -or $End -gt [DateTimeOffset]::UtcNow.AddMinutes(1)){throw ('Choose an increasing time window of at most '+$maxDays+' days, ending no later than now.')}
  if($Expression.Length -gt 16000 -or $Expression -match '[\x00-\x1f\x7f]'){throw 'Use a single-line expression up to 16000 characters without control characters.'}
  $uuid=@();$accounts=@();$names=@()
  foreach($device in $Devices){
@@ -42,6 +43,7 @@ function New-S1EventPlan {
 }
 function New-S1EventBody($Plan,[string]$Cursor='') {
  $body=[ordered]@{queryType=$Plan.Mode;queryPriority='LOW';tenant=$false;accountIds=@($Plan.AccountIds);startTime=$Plan.StartMs;endTime=$Plan.EndMs}
+ if($Plan.PSObject.Properties['Schema'] -and $Plan.Schema -eq 'EDR'){$body['scheme']='edr'}
  if($Plan.Mode -eq 'LOG'){
   $body['log']=[ordered]@{filter=$Plan.Query;limit=[math]::Min(500,$Plan.Limit);ascending=$false}
   if($Cursor){$body['log']['cursor']=$Cursor;$body['log']['exclusive']=$true}
