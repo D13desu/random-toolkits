@@ -21,6 +21,31 @@ function Read-S1QueryPage {param($Session,$Body,$Watch,$BudgetSeconds);$script:r
 function Wait-S1EventPoll {}
 $temp=Join-Path ([IO.Path]::GetTempPath()) ('s1-bulk-'+[guid]::NewGuid().ToString('N'));$null=[IO.Directory]::CreateDirectory($temp)
 try{
+ # Exercise the actual shared page reader through streaming export, not just completed-page mocks.
+ $originalWire=${function:Invoke-S1EventWire};$mockRead=${function:Read-S1QueryPage}
+ $script:wirePages=[Collections.Generic.Queue[object]]::new();$script:wireCalls=[Collections.Generic.List[object]]::new()
+ function Invoke-S1EventWire {param($Session,$Operation,$Body,$Id,$LastStep)
+  $script:wireCalls.Add([pscustomobject]@{Operation=$Operation;Body=$Body;Step=$LastStep})
+  if($Operation -eq 'Delete'){return [pscustomobject]@{Status=204}}
+  if(-not $script:wirePages.Count){throw 'Wire fixture queue exhausted'}
+  [pscustomobject]@{Status=200;Valid=$true;Tag='fixture-route';Body=$script:wirePages.Dequeue()}
+ }
+ try{
+  Set-Item Function:Read-S1QueryPage $originalRead
+  $script:wirePages.Enqueue([pscustomobject]@{id='bulk-ready';data=$null;stepsCompleted=0;stepsTotal=10})
+  $wireReady=(Page @((Event 'wire-row')) 1).Result
+  $wireReady|Add-Member id 'bulk-ready';$wireReady|Add-Member stepsCompleted 2;$wireReady|Add-Member stepsTotal 10
+  $script:wirePages.Enqueue($wireReady)
+  $wireEmpty=(Page @() 1).Result
+  $wireEmpty|Add-Member id 'bulk-empty';$wireEmpty|Add-Member stepsCompleted 1;$wireEmpty|Add-Member stepsTotal 5
+  $script:wirePages.Enqueue($wireEmpty)
+  $integrated=Export-S1RawEvents $session $plan (Join-Path $temp 'wire.json')
+  $integratedMeta=Get-Content $integrated.Manifest -Raw|ConvertFrom-Json
+  $integratedRows=@(Get-Content $integrated.Path -Raw|ConvertFrom-Json)
+  $wireLaunches=@($script:wireCalls|Where-Object Operation -eq Launch)
+  Assert ($integrated.Complete -and $integratedRows.Count -eq 1 -and $integratedMeta.CursorExhausted -and $integratedMeta.Pages -eq 2) 'Real page reader streams ready data with lagging counters and verifies explicit cursor exhaustion'
+  Assert ($wireLaunches.Count -eq 2 -and $wireLaunches[1].Body.log.cursor -eq 'wire-row' -and @($script:wireCalls|Where-Object Operation -eq Delete).Count -eq 2 -and $session.EventQueries.Count -eq 0) 'Integrated export continues with oldest exclusive cursor and cleans both owned jobs'
+ }finally{Set-Item Function:Invoke-S1EventWire $originalWire;Set-Item Function:Read-S1QueryPage $mockRead}
  $script:pages.Enqueue((Page @((Event 'old'),(Event 'new')) 3));$script:pages.Enqueue((Page @((Event 'older')) 3));$script:pages.Enqueue((Page @() 3))
  $path=Join-Path $temp 'raw.json';$result=Export-S1RawEvents $session $plan $path
  $events=Get-Content $path -Raw|ConvertFrom-Json;$meta=Get-Content ($path+'.manifest.json') -Raw|ConvertFrom-Json
