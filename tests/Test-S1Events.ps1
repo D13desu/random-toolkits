@@ -97,7 +97,31 @@ function Query($Id,$Data,$Step=1,$Total=1){[pscustomobject]@{id=$Id;data=$Data;s
 function Event($Cursor,$Time,$Device='PC1'){[pscustomobject]@{cursor=$Cursor;timestamp=[long]$Time;values=[pscustomobject]@{'endpoint.name'=$Device;'agent.uuid'='uuid-a';'event.category'='dns';'event.dns.request'='example.test'};serverInfo=[pscustomobject]@{serverHost=$Device}}}
 function Invoke-S1EventWire {param($Session,$Operation,$Body,$Id,$LastStep);$script:calls.Add([pscustomobject]@{Operation=$Operation;Body=$Body;Id=$Id;Step=$LastStep});if($Operation -eq 'Delete'){return (Reply $null 204)};if(-not $script:replies.Count){throw 'Fixture queue exhausted'};$next=$script:replies.Dequeue();if($next -is [string]){throw $next};$next}
 function Wait-S1EventPoll {}
-$session.EventQueries.Clear();$script:replies.Enqueue((Reply (Query 'q1' $null 2 4)));$script:replies.Enqueue((Reply (Query 'q1' ([pscustomobject]@{matches=@((Event 'old' 1700000000000000000),(Event 'new' 1700000001000000000));estimatedMatchCount=2}) 4 4)))
+# Do not assume the production gateway always exposes an unwrapped QueryResult.
+$wrappedStart=[pscustomobject]@{data=[pscustomobject]@{id='q.opaque-id';stepsCompleted=0;stepsTotal=1};errors=@()}
+$wrappedDone=[pscustomobject]@{data=(Query 'q.opaque-id' ([pscustomobject]@{matches=@();estimatedMatchCount=0}));errors=@()}
+$script:calls.Clear();$script:replies.Enqueue((Reply $wrappedStart));$script:replies.Enqueue((Reply $wrappedDone))
+$wrapped=Invoke-S1EventSearch $session $plan
+Assert ($wrapped.Complete -and $wrapped.Results.Count -eq 0 -and $session.EventQueries.Count -eq 0) 'Data-enveloped launch with omitted pending data polls to completion and cleans its opaque dotted ID'
+Assert ($script:calls[1].Id -ceq 'q.opaque-id' -and $script:calls[-1].Operation -eq 'Delete') 'Polling and deletion retain the exact ID returned inside the launch envelope'
+foreach($badId in @('.','..','../q','q/../other','q/./other','q%2F..','q?x=1',"q`n")) {Assert (-not (Test-S1QueryId $badId)) ('Unsafe query ID rejected without creating a URI: '+($badId -replace '[\x00-\x1f]','?'))}
+Assert ((Test-S1QueryId 'q.a_b-c/+=') -and -not (Test-S1QueryId 123)) 'Opaque base64/URL-safe dots accepted; non-string IDs rejected'
+$unownedCount=$script:calls.Count
+$script:replies.Enqueue((Reply ([pscustomobject]@{queryId='DO-NOT-GUESS';data=$null})))
+$shapeReport=Invoke-S1EventSearch $session $plan
+Assert (-not $shapeReport.Complete -and ($shapeReport.Errors -join ' ') -match 'queryId:String' -and ($shapeReport.Errors -join ' ') -notmatch 'DO-NOT-GUESS') 'Unexpected response exposes property types, not candidate ID values'
+Assert ($script:calls.Count -eq $unownedCount+1 -and $session.EventQueries.Count -eq 0) 'Missing/unknown ID never triggers retry, poll or arbitrary cleanup'
+$ambiguous=Query 'DO-NOT-CHOOSE-ROOT' (Query 'DO-NOT-CHOOSE-NESTED' $null)
+Assert (Throws {Resolve-S1QueryResult $ambiguous}) 'Conflicting root/wrapped query results are not guessed'
+Assert (Throws {Resolve-S1QueryResult ([pscustomobject]@{id='NOT-A-JOB-ID';data=$null;errors=@([pscustomobject]@{message='Failed request'})})}) 'Error envelopes never register a request ID as a query ID'
+$script:replies.Enqueue((Reply ([pscustomobject]@{data=$null;errors=@([pscustomobject]@{message='Fixture backend denied launch'})})))
+$envelopeError=Invoke-S1EventSearch $session $plan
+Assert (-not $envelopeError.Complete -and ($envelopeError.Errors -join ' ') -match 'Fixture backend denied launch') 'HTTP 200 error envelopes are surfaced instead of classified as successful empty queries'
+$script:replies.Enqueue((Reply (Query 'expected' $null 0 1)));$script:replies.Enqueue((Reply ([pscustomobject]@{data=(Query 'other' $null);errors=@()})))
+$wrongWrapped=Invoke-S1EventSearch $session $plan
+Assert (-not $wrongWrapped.Complete -and ($wrongWrapped.Errors -join ' ') -match 'mismatched' -and $session.EventQueries.Count -eq 0) 'Wrapped poll IDs must exactly match the owned launch ID'
+
+$session.EventQueries.Clear();$script:calls.Clear();$script:replies.Enqueue((Reply (Query 'q1' $null 2 4)));$script:replies.Enqueue((Reply (Query 'q1' ([pscustomobject]@{matches=@((Event 'old' 1700000000000000000),(Event 'new' 1700000001000000000));estimatedMatchCount=2}) 4 4)))
 # Two rows fill limit=2: output is conservatively capped and continuation remains possible.
 $report=Invoke-S1EventSearch $session $plan
 Assert ($report.Results.Count -eq 2 -and $report.Results[0].Device -eq 'PC1' -and $report.Results[0].TimestampNs -eq '1700000001000000000') 'Ascending API results browsed newest-first with original nanoseconds'

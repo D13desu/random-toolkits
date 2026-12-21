@@ -50,10 +50,46 @@ function New-S1EventBody($Plan,[string]$Cursor='') {
  }elseif($Plan.Mode -eq 'PQ'){$body['pq']=[ordered]@{query=$Plan.Query;resultType='TABLE';frequency='LOW'}}else{throw 'Unsupported search mode.'}
  $body
 }
+function Test-S1QueryId($Id) {
+ if($Id -isnot [string] -or -not $Id -or $Id.Length -gt 4096 -or $Id -notmatch '\A[A-Za-z0-9_+=/.-]+\z'){return $false}
+ # Dots inside opaque IDs are valid; dot path segments are never valid IDs.
+ foreach($segment in $Id.Split('/')){if($segment -in @('.','..')){return $false}}
+ $true
+}
+function Get-S1QueryShape($Value) {
+ $describe={param($Object)
+  if($null -eq $Object){return 'null'}
+  if($Object -isnot [pscustomobject]){return $Object.GetType().Name}
+  $items=@(foreach($property in @($Object.PSObject.Properties|Select-Object -First 12)){
+   $name=([string]$property.Name -replace '[^A-Za-z0-9_.-]','?');if($name.Length -gt 40){$name=$name.Substring(0,40)}
+   $type=if($null -eq $property.Value){'null'}else{$property.Value.GetType().Name}
+   $name+':'+$type
+  });'{'+($items -join ',')+'}'
+ }
+ $shape='root '+(& $describe $Value)
+ if($Value -is [pscustomobject] -and $Value.PSObject.Properties['data']){$shape+='; data '+(& $describe $Value.data)}
+ $shape
+}
+function Resolve-S1QueryResult($Value) {
+ # Support the documented QueryResult and a single MGMT-style data envelope.
+ # Do not hunt through event records or infer IDs from unrelated metadata.
+ if($Value -is [pscustomobject] -and @($Value.errors|Where-Object {$null -ne $_}).Count){throw ('Query response reported errors: '+(Get-S1QueryErrorText $Value))}
+ $root=$Value -is [pscustomobject] -and $Value.PSObject.Properties['id']
+ $nested=$Value -is [pscustomobject] -and $Value.data -is [pscustomobject] -and $Value.data.PSObject.Properties['id']
+ if($root -and $nested){throw ('Ambiguous query response; refusing to choose an ID. Shape: '+(Get-S1QueryShape $Value))}
+ if($root){return $Value}
+ if($nested){
+  if($Value.error -or @($Value.errors|Where-Object {$null -ne $_}).Count){throw ('Query envelope reported errors: '+(Get-S1QueryErrorText $Value))}
+  return $Value.data
+ }
+ $reason=Get-S1QueryErrorText $Value
+ throw ('Unsupported query response; no ID will be guessed. Shape: '+(Get-S1QueryShape $Value)+$(if($reason){'. Server: '+$reason}else{''}))
+}
+
 function New-S1EventUri($Session,[ValidateSet('Launch','Poll','Delete')][string]$Operation,[string]$Id='',[int]$LastStep=0) {
  if(-not $Session.EventToken -or -not $Session.Client){throw 'Configure an Event Search service token first.'}
  if($Operation -eq 'Launch'){if(-not $Session.Connected){throw 'Connect to a console first.'};return [uri]($Session.Origin+'/sdl/v2/api/queries')}
- if(-not $Id -or $Id.Length -gt 4096 -or $Id -notmatch '^[A-Za-z0-9_+=/-]+$' -or -not $Session.EventQueries.ContainsKey($Id)){throw 'Only a query launched and registered by this session can be polled/deleted.'}
+ if(-not (Test-S1QueryId $Id) -or -not $Session.EventQueries.ContainsKey($Id)){throw 'Only a query launched and registered by this session can be polled/deleted.'}
  $owned=$Session.EventQueries[$Id]
  if($owned.Origin -ne $Session.Origin -or -not $owned.Tag -or $owned.Tag.Length -gt 8192 -or $owned.Tag -match '[\x00-\x1f\x7f]'){throw 'Owned query origin/routing header unavailable; refusing an unverified request.'}
  $path=$Session.Origin+'/sdl/v2/api/queries/'+[uri]::EscapeDataString($Id)
@@ -120,22 +156,25 @@ function Read-S1QueryPage {
   $reply=Invoke-S1EventWire $Session Launch -Body $Body
   if($reply.Status -ne 200){throw ((Format-S1QueryHttpError $reply 'launch')+' No launch retry was made.')}
   if(-not $reply.Valid -or -not $reply.Body){throw 'Malformed query launch response; query ownership is unknown.'}
-  $result=$reply.Body;$id=[string]$result.id
-  if(-not $id -or $id.Length -gt 4096 -or $id -notmatch '^[A-Za-z0-9_+=/-]+$'){throw 'Launch did not return a usable query ID; query ownership is unknown.'}
+  $result=Resolve-S1QueryResult $reply.Body
+  if(-not (Test-S1QueryId $result.id)){$length=if($result.id -is [string]){$result.id.Length}else{0};throw ('Launch query ID has unsupported type/format (string length '+$length+'). Shape: '+(Get-S1QueryShape $reply.Body)+'. No ID value is printed; query ownership is unknown.')}
+  $id=[string]$result.id
   $Session.EventQueries[$id]=[pscustomobject]@{Origin=$Session.Origin;Tag=[string]$reply.Tag}
   $null=New-S1EventUri $Session Poll $id 0
   $step=0
   while($true){
    if($result.error){throw ('Query error: '+([string]$result.error.message -replace '[\x00-\x1f\x7f]',' '))}
-   if(-not $result.PSObject.Properties['data']){throw 'Query response omitted data; no empty result assumed.'}
+   # Some gateways omit null members on pending results. Missing data is pending, never empty success.
    if($null -ne $result.data){if($null -ne $result.stepsTotal -and $null -ne $result.stepsCompleted -and [int]$result.stepsCompleted -lt [int]$result.stepsTotal){throw 'Data arrived with incomplete progress counters; refusing to label it final.'};$complete=$true;break}
    if($Watch.Elapsed.TotalSeconds -ge $BudgetSeconds){throw 'Search time budget reached; completed earlier pages retained.'}
    if($null -ne $result.stepsCompleted){$n=0;if(-not [int]::TryParse([string]$result.stepsCompleted,[ref]$n) -or $n -lt $step){throw 'Invalid/decreasing query progress.'};$step=$n}
    Wait-S1EventPoll
    $reply=Invoke-S1EventWire $Session Poll -Id $id -LastStep $step
    if($reply.Status -ne 200){throw ((Format-S1QueryHttpError $reply 'polling')+' Results are incomplete.')}
-   if(-not $reply.Valid -or -not $reply.Body -or [string]$reply.Body.id -ne $id){throw 'Malformed/mismatched poll response; no other query will be followed.'}
-   $result=$reply.Body
+   if(-not $reply.Valid -or -not $reply.Body){throw 'Malformed poll response; no other query will be followed.'}
+   $polled=Resolve-S1QueryResult $reply.Body
+   if($polled.id -isnot [string] -or $polled.id -cne $id){throw 'Malformed/mismatched poll response; no other query will be followed.'}
+   $result=$polled
   }
  }catch [System.Management.Automation.PipelineStoppedException]{throw}catch [OperationCanceledException]{throw}catch{$errorText=$_.Exception.Message}
  finally{
