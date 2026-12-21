@@ -1,5 +1,12 @@
 # SentinelOne Toolkit changes
 
+## 0.3.8
+
+- Raise bulk page size to a default of 1,000 (API-documented default) with a client maximum of 5,000; remove the shared body's 500 clamp only for raw bulk plans. Keep interactive pages capped at 500, the 8 MiB response limit and manual smaller-page selection.
+- Add elapsed request/download and decode/redaction timings at the SDL boundary, plus poll-wait/cleanup timings per page. Aggregate query/read, local-processing, pacing and throughput evidence in the export manifest; show per-page phases and events/s during export.
+- Preserve sequential cursor/range checks, one-second pacing, cleanup, streaming and 429/error stop behavior. No unbounded pages, parallel query jobs or automatic retries introduced.
+- Add request-limit isolation, 1,000-event response, timing aggregation and timing privacy regressions. Live throughput still needs a retry; larger responses may require a smaller page size for verbose records.
+
 ## 0.3.7
 
 - Redact management and SDL credentials in one tree traversal per security boundary instead of walking the page separately for each credential. Keep both redaction boundaries, named-secret filtering, depth limits and call-local credential cleanup.

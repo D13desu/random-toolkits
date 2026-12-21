@@ -11,7 +11,7 @@ For `agent.uuid = "fa80aac6bf4d42919cd42f5e861f6937"`:
 3. Leave the additional filter blank to export all events for that selected UUID. Alternatively paste the same raw filter; it intersects with the selected UUID/account scope. PowerQuery/grouping pipelines are rejected because this mode exports individual raw events.
 4. Accept **400 hours**, or choose C and explicit UTC start/end timestamps. The end is fixed once, not moved between pages. To reproduce an older console view exactly, copy its absolute time bounds and convert them to UTC; a new relative 400-hour interval will have different endpoints.
 5. Choose **All Data** (default), or optional **EDR field validation**. The API's `scheme=edr` validates field names; it does not select a product/data source. No `i.scheme` predicate is injected: seeing that property in returned records does not establish that it is accepted by the EDR search schema. Product/license/role/retention visibility still applies; this switch does not promise equivalence to the console's product selector. Use All Data when reproducing your raw agent UUID query without extra schema restrictions.
-6. Choose records per API page, default 500 (1–500). Smaller pages can help when verbose events exceed the existing 8 MiB response limit.
+6. Choose records per API page, default 1,000 (1–5,000). Smaller pages can help when verbose events exceed the existing 8 MiB response limit.
 7. Enter a full `.json` filename or accept a timestamped unique name in the existing local `Random-Toolkits/s1/reports` directory. Reuse an appropriate service-user token or enter a separate masked SDL token, as in option 6.
 8. Review the exact query, selected accounts/UUIDs, anchored times, schema/filter mode and file path, then explicitly confirm. No query job or output files are created before confirmation (inventory connection/selection can perform existing read-only API calls).
 
@@ -68,6 +68,16 @@ Estimated matches are approximate and are not an export row cap; a discrepancy r
 
 ## Export processing (0.3.7)
 
-The default page size is 500. Both credential literals are applied in a single redaction traversal at each existing security boundary; native secret-field filtering and the depth limit remain. A bounded page is serialized once and its array elements appended to the output array. Output is flushed and counts/manifest updated per completed page. The dataset is still streamed rather than accumulated in memory; temporary JSON text is limited to one page.
+Version 0.3.7 used a default of 500; 0.3.8 raises the bulk default as described below. Both credential literals are applied in a single redaction traversal at each existing security boundary; native secret-field filtering and the depth limit remain. A bounded page is serialized once and its array elements appended to the output array. Output is flushed and counts/manifest updated per completed page. The dataset is still streamed rather than accumulated in memory; temporary JSON text is limited to one page.
 
 The one-second query polling and page pacing remain, as do the response limit, error/429 stop behavior and all cursor/range/cleanup checks. Smaller page sizes remain available for verbose events. Client processing is reduced, but live throughput also depends on SentinelOne query execution, event size, network and local disk performance.
+
+## Larger pages and timings (0.3.8)
+
+Bulk exports default to 1,000 events per request (the supplied API specification's default) and allow 1–5,000. The specification describes a typical per-request maximum of 5,000; backend limits may differ. The client no longer clamps raw bulk requests to 500. Interactive searches retain their 500-event pages. Cursor continuation still runs after short pages and stops only at an explicit empty page.
+
+Try the default 1,000 first; 2,000 or 5,000 may reduce query launches for compact events. The 8 MiB response limit remains: verbose responses can fail, in which case retain the partial files and retry with a new filename and smaller page size. No automatic replay, dynamic scope changes or unbounded buffering are added.
+
+Progress shows average events/s and per-page request/download, decode/redaction, poll-wait and local-processing seconds. `Performance` in the manifest records cumulative `QueryReadSeconds` (the complete page-reader call, including cleanup), `HttpSeconds` and `DecodeRedactSeconds` for launch/poll responses, `PollWaitSeconds`, `CleanupSeconds`, `LocalSeconds`, `PacingSeconds`, elapsed time and events/s. Query/read includes its subcategories, so these fields are not additive. Cleanup includes its own request/processing. Local time includes the second redaction boundary, range/order/cursor validation, serialization and writing; manifest checkpoints/final flush and miscellaneous overhead are reflected in elapsed time. Transport failures/cancellation may leave partially observed timing; `TimedResponses` indicates coverage. Timings contain no headers, job IDs, tokens, queries or event payloads.
+
+This targets the observed roughly nine seconds per 500-record page by reducing query count and making the remaining bottleneck visible. It does not establish a live speed multiplier; SentinelOne execution time, event size, network, CPU and disk still apply. The existing one-second polling/page pacing and all integrity checks remain.
