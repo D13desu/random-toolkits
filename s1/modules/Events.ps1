@@ -152,6 +152,7 @@ function Remove-S1OwnedQuery($Session,[string]$Id) {
 function Read-S1QueryPage {
  param($Session,$Body,[Diagnostics.Stopwatch]$Watch,[int]$BudgetSeconds)
  $id='';$result=$null;$errorText='';$cleanup='No registered query';$complete=$false
+ $diagnostics=[pscustomobject]@{Polls=0;Initial=$null;Latest=$null;Readiness='Pending'}
  try{
   $reply=Invoke-S1EventWire $Session Launch -Body $Body
   if($reply.Status -ne 200){throw ((Format-S1QueryHttpError $reply 'launch')+' No launch retry was made.')}
@@ -164,15 +165,24 @@ function Read-S1QueryPage {
   $step=0
   while($true){
    if($result.error){throw ('Query error: '+([string]$result.error.message -replace '[\x00-\x1f\x7f]',' '))}
-   # Some gateways omit null members on pending results. Missing data is pending, never empty success.
-   # Launch/Poll contract: non-null data is the ready result, up to the configured page limit.
-   # Progress counters are polling metadata, not an additional completion gate. Collection
-   # completeness is checked separately by the LOG cursor/PQ omission and export safeguards.
-   if($null -ne $result.data){$complete=$true;break}
+   $done=$null;$total=$null
+   foreach($name in @('stepsCompleted','stepsTotal')){
+    if($null -ne $result.$name){$n=0;if(-not [int]::TryParse([string]$result.$name,[ref]$n) -or $n -lt 0){throw 'Invalid query progress counter.'};if($name -eq 'stepsCompleted'){$done=$n}else{$total=$n}}
+   }
+   # Only bounded numeric/boolean evidence: no IDs, routing tags, cursors or event content.
+   $snapshot=[pscustomobject]@{StepsCompleted=$done;StepsTotal=$total;HasData=($null -ne $result.data);Matches=$(if($result.data.matches -is [array]){$result.data.matches.Count}else{$null})}
+   if($null -eq $diagnostics.Initial){$diagnostics.Initial=$snapshot};$diagnostics.Latest=$snapshot
+   if($null -ne $done){if($done -lt $step){throw 'Invalid/decreasing query progress.'};$step=$done}
+   # Non-null data can contradict counters that still show work remaining.
+   # Wait for the same owned query rather than failing it or certifying the placeholder empty.
+   $unfinished=($null -ne $done -and $null -ne $total -and $done -lt $total)
+   if($null -ne $result.data -and -not $unfinished){$complete=$true;$diagnostics.Readiness=$(if($null -ne $done -and $null -ne $total){'DataWithFinishedProgress'}else{'DataWithoutProgress'});break}
    if($Watch.Elapsed.TotalSeconds -ge $BudgetSeconds){throw 'Search time budget reached; completed earlier pages retained.'}
-   if($null -ne $result.stepsCompleted){$n=0;if(-not [int]::TryParse([string]$result.stepsCompleted,[ref]$n) -or $n -lt $step){throw 'Invalid/decreasing query progress.'};$step=$n}
    Wait-S1EventPoll
-   $reply=Invoke-S1EventWire $Session Poll -Id $id -LastStep $step
+   # Request results from step zero each time. Advancing lastStepSeen could omit earlier
+   # result-bearing steps when only the final response is consumed by our page reader.
+   $diagnostics.Polls++
+   $reply=Invoke-S1EventWire $Session Poll -Id $id -LastStep 0
    if($reply.Status -ne 200){throw ((Format-S1QueryHttpError $reply 'polling')+' Results are incomplete.')}
    if(-not $reply.Valid -or -not $reply.Body){throw 'Malformed poll response; no other query will be followed.'}
    $polled=Resolve-S1QueryResult $reply.Body
@@ -185,7 +195,7 @@ function Read-S1QueryPage {
    try{$cleanup=Remove-S1OwnedQuery $Session $id}catch{$cleanup='UNKNOWN';$errorText+=' '+$_.Exception.Message}
   }
  }
- [pscustomobject]@{Complete=$complete;Cleanup=$cleanup;Error=$errorText.Trim();Result=$result}
+ [pscustomobject]@{Complete=$complete;Cleanup=$cleanup;Error=$errorText.Trim();Result=$result;Diagnostics=$diagnostics}
 }
 function ConvertFrom-S1EventTimestamp($Value) {
  try{[decimal]$ns=[decimal]::Parse([string]$Value,[Globalization.CultureInfo]::InvariantCulture);$ticks=[long][decimal]::Truncate($ns/100);[DateTimeOffset]::UnixEpoch.AddTicks($ticks).ToString('o')}catch{'UNKNOWN'}
@@ -210,6 +220,7 @@ function Invoke-S1EventSearch {
  while($pages -lt 50 -and $watch.Elapsed.TotalSeconds -lt $BudgetSeconds){
   $page=Read-S1QueryPage $Session (New-S1EventBody $Plan $cursor) $watch $BudgetSeconds;$pages++;$cleanups+=@($page.Cleanup)
   if($page.Error){$errors.Add($page.Error)}
+  if($page.Diagnostics.Readiness -eq 'DataWithoutProgress'){$warnings.Add('API returned data without both progress counters; query completion is uncertain.')}
   $result=$page.Result;if($result){$resolved=$result.resolvedTimeRange;$diagnostics+=@($result|Select-Object stepsCompleted,stepsTotal,cpuUsage,resolvedTimeRange,error)}
   if(-not $page.Complete -or -not $result -or $null -eq $result.data){break}
   $data=$result.data

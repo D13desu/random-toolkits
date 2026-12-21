@@ -121,19 +121,28 @@ $script:replies.Enqueue((Reply (Query 'expected' $null 0 1)));$script:replies.En
 $wrongWrapped=Invoke-S1EventSearch $session $plan
 Assert (-not $wrongWrapped.Complete -and ($wrongWrapped.Errors -join ' ') -match 'mismatched' -and $session.EventQueries.Count -eq 0) 'Wrapped poll IDs must exactly match the owned launch ID'
 
-# Non-null data is authoritative per Launch/Poll docs, even with lagging counters.
-$script:calls.Clear();$script:replies.Enqueue((Reply (Query 'ready-launch' ([pscustomobject]@{matches=@((Event 'ready-row' 1700000000000000000));estimatedMatchCount=1}) 1 4)))
+# Non-null placeholders with unfinished counters must keep polling, including nonempty data.
+$script:calls.Clear();$script:replies.Enqueue((Reply (Query 'ready-launch' ([pscustomobject]@{matches=@();estimatedMatchCount=0}) 1 4)))
+$script:replies.Enqueue((Reply (Query 'ready-launch' ([pscustomobject]@{matches=@((Event 'ready-row' 1700000000000000000));estimatedMatchCount=1}) 4 4)))
 $ready=Invoke-S1EventSearch $session $plan
-Assert ($ready.Complete -and $ready.Results.Count -eq 1 -and $script:calls.Count -eq 2 -and $script:calls[-1].Operation -eq 'Delete') 'Ready launch data with incomplete counters is consumed and the owned query cleaned'
-$script:calls.Clear();$script:replies.Enqueue((Reply (Query 'ready-poll' $null 4 4)));$script:replies.Enqueue((Reply (Query 'ready-poll' ([pscustomobject]@{matches=@();estimatedMatchCount=0}) 4 8)))
-$readyEmpty=Invoke-S1EventSearch $session $plan
-Assert ($readyEmpty.Complete -and $readyEmpty.Results.Count -eq 0 -and $script:calls[1].Step -eq 4 -and $script:calls[-1].Operation -eq 'Delete') 'Equal counters with null data still poll; non-null empty data with lagging counters completes'
+Assert ($ready.Complete -and $ready.Results.Count -eq 1 -and $script:calls.Count -eq 3 -and $script:calls[-1].Operation -eq 'Delete') 'Empty launch placeholder with unfinished counters waits for actual rows and cleans the owned query'
+$script:calls.Clear();$script:replies.Enqueue((Reply (Query 'ready-poll' $null 4 4)))
+$script:replies.Enqueue((Reply (Query 'ready-poll' ([pscustomobject]@{matches=@((Event 'first' 1700000000000000000));estimatedMatchCount=2}) 4 8)))
+$script:replies.Enqueue((Reply (Query 'ready-poll' ([pscustomobject]@{matches=@((Event 'first' 1700000000000000000),(Event 'second' 1700000001000000000));estimatedMatchCount=2}) 8 8)))
+$readyRows=Invoke-S1EventSearch $session (New-S1EventPlan $devices $end.AddHours(-1) $end LOG '' 3)
+Assert ($readyRows.Results.Count -eq 2 -and @($script:calls|Where-Object Operation -eq Poll).Count -eq 2 -and @($script:calls|Where-Object { $_.Operation -eq 'Poll' -and $_.Step -ne 0 }).Count -eq 0) 'Null data with equal counters and nonempty unfinished data both poll from step zero without dropping earlier rows'
+$script:replies.Enqueue((Reply (Query 'stalled' ([pscustomobject]@{matches=@();estimatedMatchCount=0}) 1 5)))
+$stalled=Read-S1QueryPage $session (New-S1EventBody $plan) ([Diagnostics.Stopwatch]::StartNew()) 0
+Assert (-not $stalled.Complete -and $stalled.Error -match 'time budget' -and $stalled.Diagnostics.Latest.StepsTotal -eq 5 -and $stalled.Diagnostics.Latest.Matches -eq 0 -and $session.EventQueries.Count -eq 0) 'Unfinished empty data times out with safe progress evidence and cleanup, never empty success'
+$script:replies.Enqueue((Reply ([pscustomobject]@{id='missing-progress';data=[pscustomobject]@{matches=@();estimatedMatchCount=0}})))
+$withoutProgress=Invoke-S1EventSearch $session $plan
+Assert (-not $withoutProgress.Complete -and ($withoutProgress.Warnings -join ' ') -match 'without both progress') 'Missing progress evidence remains uncertain in interactive reports'
 
 $session.EventQueries.Clear();$script:calls.Clear();$script:replies.Enqueue((Reply (Query 'q1' $null 2 4)));$script:replies.Enqueue((Reply (Query 'q1' ([pscustomobject]@{matches=@((Event 'old' 1700000000000000000),(Event 'new' 1700000001000000000));estimatedMatchCount=2}) 4 4)))
 # Two rows fill limit=2: output is conservatively capped and continuation remains possible.
 $report=Invoke-S1EventSearch $session $plan
 Assert ($report.Results.Count -eq 2 -and $report.Results[0].Device -eq 'PC1' -and $report.Results[0].TimestampNs -eq '1700000001000000000') 'Ascending API results browsed newest-first with original nanoseconds'
-Assert ($script:calls[1].Operation -eq 'Poll' -and $script:calls[1].Step -eq 2) 'Actual lifecycle advances lastStepSeen from API progress'
+Assert ($script:calls[1].Operation -eq 'Poll' -and $script:calls[1].Step -eq 0) 'Actual lifecycle polls from step zero to retain the full page snapshot'
 Assert ($script:calls[-1].Operation -eq 'Delete' -and $session.EventQueries.Count -eq 0) 'Successful query cleaned up before displaying results'
 Assert (-not $report.Complete -and $report.HasMore) 'A full configured result cap is never certified exhaustive'
 # Continue backwards: API response is ascending; next request must use oldest cursor, not the last wire event.
@@ -163,7 +172,7 @@ $errorReport=Invoke-S1EventSearch $session $plan
 Assert (-not $errorReport.Complete -and ($errorReport.Errors -join ' ') -match 'Invalid field') 'Structured QueryResult.error takes precedence even when data is present'
 # PowerQuery TABLE data, omission flags, arbitrary column names and credential redaction.
 $table=[pscustomobject]@{columns=@([pscustomobject]@{name='endpoint.name';cellType='STRING'},[pscustomobject]@{name='Raw';cellType='STRING'},[pscustomobject]@{name='Console';cellType='STRING'},[pscustomobject]@{name='password';cellType='STRING'});values=@(,@('PC1','raw-column','original-console','sensitive'));warnings=@();omittedEvents=0;discardedArrayItems=0;partialResultsDueToTimeLimit=$false;matchCount=1}
-$script:replies.Enqueue((Reply (Query 'pq1' $table 1 4)))
+$script:replies.Enqueue((Reply (Query 'pq1' $table 4 4)))
 $pqReport=Invoke-S1EventSearch $session $pq
 Assert ($pqReport.Complete -and $pqReport.Results[0].Raw -eq 'raw-column' -and $pqReport.Results[0].Console -eq 'original-console') 'PowerQuery preserves column names that overlap wrapper fields'
 Assert ($pqReport.Results[0].password -eq '[REDACTED]' -and $pqReport.Records[0].password -eq '[REDACTED]') 'Sensitive PQ column values redacted in summary and detailed exports'

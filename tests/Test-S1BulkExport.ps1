@@ -36,14 +36,22 @@ try{
   $wireReady=(Page @((Event 'wire-row')) 1).Result
   $wireReady|Add-Member id 'bulk-ready';$wireReady|Add-Member stepsCompleted 2;$wireReady|Add-Member stepsTotal 10
   $script:wirePages.Enqueue($wireReady)
+  $wireFinal=(Page @((Event 'wire-row')) 1).Result
+  $wireFinal|Add-Member id 'bulk-ready';$wireFinal|Add-Member stepsCompleted 10;$wireFinal|Add-Member stepsTotal 10
+  $script:wirePages.Enqueue($wireFinal)
   $wireEmpty=(Page @() 1).Result
   $wireEmpty|Add-Member id 'bulk-empty';$wireEmpty|Add-Member stepsCompleted 1;$wireEmpty|Add-Member stepsTotal 5
   $script:wirePages.Enqueue($wireEmpty)
+  $wireEmptyFinal=(Page @() 1).Result
+  $wireEmptyFinal|Add-Member id 'bulk-empty';$wireEmptyFinal|Add-Member stepsCompleted 5;$wireEmptyFinal|Add-Member stepsTotal 5
+  $script:wirePages.Enqueue($wireEmptyFinal)
   $integrated=Export-S1RawEvents $session $plan (Join-Path $temp 'wire.json')
   $integratedMeta=Get-Content $integrated.Manifest -Raw|ConvertFrom-Json
   $integratedRows=@(Get-Content $integrated.Path -Raw|ConvertFrom-Json)
   $wireLaunches=@($script:wireCalls|Where-Object Operation -eq Launch)
-  Assert ($integrated.Complete -and $integratedRows.Count -eq 1 -and $integratedMeta.CursorExhausted -and $integratedMeta.Pages -eq 2) 'Real page reader streams ready data with lagging counters and verifies explicit cursor exhaustion'
+  Assert ($integrated.Complete -and $integratedRows.Count -eq 1 -and $integratedMeta.CursorExhausted -and $integratedMeta.Pages -eq 2) 'Real page reader waits through unfinished nonempty/empty data and streams final snapshots until cursor exhaustion'
+  Assert ($integratedMeta.FirstPageDiagnostics.Polls -eq 2 -and $integratedMeta.FirstPageDiagnostics.Initial.StepsTotal -eq 10 -and $integratedMeta.LastPageDiagnostics.Latest.StepsCompleted -eq 5 -and $integratedMeta.LastPageDiagnostics.Readiness -eq 'DataWithFinishedProgress') 'Manifest preserves bounded first/last page progress evidence'
+  Assert ((Get-Content $integrated.Manifest -Raw) -notmatch 'bulk-ready|bulk-empty|fixture-route|wire-row') 'Page diagnostics contain no job IDs, routing tags or event cursors'
   Assert ($wireLaunches.Count -eq 2 -and $wireLaunches[1].Body.log.cursor -eq 'wire-row' -and @($script:wireCalls|Where-Object Operation -eq Delete).Count -eq 2 -and $session.EventQueries.Count -eq 0) 'Integrated export continues with oldest exclusive cursor and cleans both owned jobs'
  }finally{Set-Item Function:Invoke-S1EventWire $originalWire;Set-Item Function:Read-S1QueryPage $mockRead}
  $script:pages.Enqueue((Page @((Event 'old'),(Event 'new')) 3));$script:pages.Enqueue((Page @((Event 'older')) 3));$script:pages.Enqueue((Page @() 3))
@@ -74,6 +82,8 @@ try{
  $missing=Page @();$missing.Result.resolvedTimeRange=$null;$script:pages.Enqueue($missing)
  $unknown=Export-S1RawEvents $session $plan (Join-Path $temp 'unknown.json')
  Assert (-not $unknown.Complete -and (Get-Content $unknown.Manifest -Raw|ConvertFrom-Json).CursorExhausted) 'Cursor exhaustion without resolved-range evidence stays UNKNOWN'
+ $script:pages.Enqueue((Page @() 0));$zero=Export-S1RawEvents $session $plan (Join-Path $temp 'zero.json')
+ Assert (-not $zero.Complete -and $zero.State -eq 'FINISHED' -and ($zero.Warnings -join ' ') -match 'zero events') 'A zero-row API response remains explicitly uncertain even with zero estimate and matching range'
  $script:pages.Enqueue((Page @() 10));$estimate=Export-S1RawEvents $session $plan (Join-Path $temp 'estimate.json')
  Assert (-not $estimate.Complete) 'Estimated match discrepancy remains visible rather than falsely certifying completion'
  # Cancellation after one page retains records and does not report completion.
