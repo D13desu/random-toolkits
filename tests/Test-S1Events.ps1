@@ -153,6 +153,20 @@ $paged=Invoke-S1EventSearch $session $many
 $launches=@($script:calls|Where-Object Operation -eq Launch)
 Assert ($launches.Count -eq 2 -and $launches[1].Body.log.cursor -eq 'c0' -and $launches[1].Body.log.exclusive) 'Next page uses oldest wire cursor even for equal timestamps, with exclusive=true'
 Assert ($paged.Complete -and $paged.Results.Count -eq 500 -and $paged.Pages -eq 2) 'Exhausted cursor pages retain all unique events'
+# Detect descending wire order using exact nanoseconds, preserving native fields and oldest cursor.
+$desc=@(for($i=500;$i -ge 1;$i--){Event ('d'+$i) (1700000000000000000L+$i)})
+$script:calls.Clear();$script:replies.Enqueue((Reply (Query 'desc1' ([pscustomobject]@{matches=$desc;estimatedMatchCount=500}))));$script:replies.Enqueue((Reply (Query 'desc2' ([pscustomobject]@{matches=@();estimatedMatchCount=500}))))
+$descReport=Invoke-S1EventSearch $session $many
+$descLaunches=@($script:calls|Where-Object Operation -eq Launch)
+Assert ($descReport.Complete -and $descReport.Results[0].TimestampNs -eq '1700000000000000500' -and $descLaunches[1].Body.log.cursor -eq 'd1') 'Descending wire pages remain newest-first and page from oldest timestamp without floating-point precision loss'
+$ascPage=ConvertTo-S1LogPage @((Event 'a1' 1700000000000000001L),(Event 'a2' 1700000000000000002L))
+Assert ($ascPage.WireOrder -eq 'Ascending' -and $ascPage.Events[0].cursor -eq 'a2' -and $ascPage.Events[-1].cursor -eq 'a1') 'Ascending wire pages reverse with exact nanosecond order'
+$tied=ConvertTo-S1LogPage @((Event 't2' 1700000000000000000L),(Event 't1' 1700000000000000000L)) Descending
+Assert ($tied.WireOrder -eq 'Equal' -and $tied.Events[-1].cursor -eq 't1') 'Equal-only pages retain previously observed descending order for tie continuation'
+Assert (Throws {ConvertTo-S1LogPage @([pscustomobject]@{cursor='missing'})}) 'Missing timestamps never produce a guessed continuation cursor'
+$wrappedNumber=1797000000000000001L;$wrappedNumber|Add-Member -NotePropertyName FixtureMetadata -NotePropertyValue 'not-a-JSON-field'
+$safeNumber=Protect-S1Value $wrappedNumber
+Assert ($safeNumber -is [long] -and [string]$safeNumber -eq '1797000000000000001' -and (Protect-S1Value $true) -eq $true) 'Redaction preserves wrapped integer timestamps and booleans instead of replacing scalars with objects'
 # Empty result / API error / expired query / partial earlier pages / malformed routing.
 $script:replies.Enqueue((Reply (Query 'empty' ([pscustomobject]@{matches=@();estimatedMatchCount=0}))))
 $empty=Invoke-S1EventSearch $session $plan

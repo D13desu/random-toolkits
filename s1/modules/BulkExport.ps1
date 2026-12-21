@@ -24,7 +24,7 @@ function Export-S1RawEvents {
  if(-not $Session.EventToken){throw 'Configure the Event Search service token first.'}
  $full=[IO.Path]::GetFullPath($Path);$manifestPath=$full+'.manifest.json'
  $data=$null;$meta=$null;$writer=$null;$first=$true;$closed=$false;$cursor='';$previous=@();$boundaries=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
- $watch=[Diagnostics.Stopwatch]::StartNew();$lastRangeVerified=$true
+ $watch=[Diagnostics.Stopwatch]::StartNew();$lastRangeVerified=$true;$equalOrder='Ascending'
  $manifest=[pscustomobject]@{SchemaVersion=1;ToolkitVersion=$script:S1ToolkitVersion;Type='SentinelOneRawEventExport';State='IN_PROGRESS';Complete=$false;CursorExhausted=$false;JsonClosed=$false;StartedUtc=[datetime]::UtcNow.ToString('o');FinishedUtc=$null;Console=$Session.Origin;Query=$Plan;ExportedEvents=0L;Pages=0L;EstimatedMatchCount=$null;ResolvedTimeRange=$null;RangeVerified=$true;Error='';Warnings=@();Notes=@('Raw API LogEvent objects; credential/secret-field redaction and existing nesting limits apply. Not a byte-for-byte forensic image.','Newest-first, fixed anchored time range. No interactive 10000-row or 50-page cap.','Cursor exhaustion concerns only token-visible retained telemetry in selected accounts/devices. Not an atomic snapshot or proof of all historical activity.','EDR means field-name validation only, not product/data-source selection. No metadata-derived source filter is injected. AllData omits schema validation.','Files are never overwritten. Partial data is retained. No automatic resume or ambiguous-launch retry. Runtime/disk/API/permission limits can stop collection.')}
  try{
   # Reserve both paths before any query; never overwrite existing files.
@@ -50,13 +50,18 @@ function Export-S1RawEvents {
    elseif([decimal]$range.start -ne ([decimal]$Plan.StartMs*1000000) -or [decimal]$range.end -ne ([decimal]$Plan.EndMs*1000000)){throw 'Server resolved a different time range; refusing to certify full requested coverage.'}
    if($null -eq $manifest.EstimatedMatchCount -and $null -ne $batch.estimatedMatchCount){$estimate=0.0;if(-not [double]::TryParse([string]$batch.estimatedMatchCount,[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$estimate) -or [double]::IsNaN($estimate) -or [double]::IsInfinity($estimate) -or $estimate -lt 0){throw 'Malformed estimated match count.'};$manifest.EstimatedMatchCount=$estimate}
    $batch=Protect-S1EventValue $batch $Session
-   $events=@($batch.matches);[array]::Reverse($events)
+   $ordered=ConvertTo-S1LogPage $batch.matches $equalOrder;$equalOrder=$ordered.TieOrder;$events=$ordered.Events
+   $ordering=$ordered|Select-Object WireOrder,TieOrder,Count,OldestTimestampNs,NewestTimestampNs
+   if(-not $manifest.PSObject.Properties['FirstPageOrdering']){$manifest|Add-Member FirstPageOrdering $ordering}
+   if(-not $manifest.PSObject.Properties['LastPageOrdering']){$manifest|Add-Member LastPageOrdering $ordering}else{$manifest.LastPageOrdering=$ordering}
    if(-not $events.Count){$manifest.CursorExhausted=$true;break}
    $current=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
    foreach($event in $events){
     $key=[string]$event.cursor
     if(-not $key -or $key.Length -gt 8192 -or $key -match '[\x00-\x1f\x7f]'){throw 'Missing/invalid event cursor; cannot page safely.'}
     if(-not $current.Add($key) -or $previous.Contains($key)){throw 'Repeated event cursor despite exclusive paging; output is partial.'}
+   }
+   foreach($event in $events){
     # Serialize before writing a separator; only one page/record is held at a time.
     $line=ConvertTo-Json -InputObject $event -Depth 64 -Compress -WarningAction Stop
     if(-not $first){$writer.WriteLine(',')};$writer.Write($line);$first=$false;$manifest.ExportedEvents++

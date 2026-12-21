@@ -1,5 +1,13 @@
 # SentinelOne Toolkit changes
 
+## 0.3.5
+
+- Inspect LOG page timestamp order instead of always reversing according to the schema. Preserve descending wire pages, reverse ascending pages and continue from the oldest event in both the raw exporter and interactive Event Search.
+- Preserve wrapped numeric/boolean scalars during redaction instead of treating them as objects; protect exact timestamp values.
+- Compare exact integer nanosecond timestamps, carry observed direction into equal-time pages, and stop on missing/malformed/mixed timestamps rather than guessing. The first equal-only page retains the documented ascending tie convention.
+- Add bounded first/last page ordering evidence to bulk manifests. Validate all page cursors before streaming that page; genuine overlap, cycles and uncertain results still stop with partial output.
+- Add ascending/descending, one-nanosecond precision, 401-event multi-page export, equal-time continuation and invalid-order regressions. Live wire order is not established by the screenshot alone and requires retry evidence.
+
 ## 0.3.4
 
 - Supersede 0.3.3's non-null-data-only readiness check: data with explicitly unfinished progress counters keeps polling the same owned query until progress finishes, errors or the existing budget expires. Do not fail immediately or certify an empty placeholder as final.
