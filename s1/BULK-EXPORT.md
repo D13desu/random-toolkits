@@ -1,0 +1,41 @@
+# Streaming raw-event JSON export
+
+Use main-menu **7 — Export raw event query to JSON** when you need the full raw event query result across a fixed interval. Option 6's E → JSON still exports only its loaded records, with interactive limits.
+
+## Example: one agent, 400 hours
+
+For `agent.uuid = "fa80aac6bf4d42919cd42f5e861f6937"`:
+
+1. Connect to the console and select option 7.
+2. Select the inventory device with that exact UUID and press D. The plan includes its reported account ID; there is no name-only/global fallback. Inventory permissions/caps still determine which agents can be selected.
+3. Leave the additional filter blank to export all events for that selected UUID. Alternatively paste the same raw filter; it intersects with the selected UUID/account scope. PowerQuery/grouping pipelines are rejected because this mode exports individual raw events.
+4. Accept **400 hours**, or choose C and explicit UTC start/end timestamps. The end is fixed once, not moved between pages. To reproduce an older console view exactly, copy its absolute time bounds and convert them to UTC; a new relative 400-hour interval will have different endpoints.
+5. Choose **All Data** (default), or **EDR**. The API's `scheme=edr` only validates field names; it does not filter data sources. EDR mode therefore also adds `i.scheme="edr"`. Records missing/differing in that field are excluded. All Data omits both restrictions. The console's product/license/role/retention visibility still applies; this is not a promise of equivalence to every console product selector.
+6. Choose records per API page, default 200 (1–500). Smaller pages can help when verbose events exceed the existing 8 MiB response limit.
+7. Enter a full `.json` filename or accept a timestamped unique name in the existing local `Random-Toolkits/s1/reports` directory. Reuse an appropriate service-user token or enter a separate masked SDL token, as in option 6.
+8. Review the exact query, selected accounts/UUIDs, anchored times, schema/filter mode and file path, then explicitly confirm. No query job or output files are created before confirmation (inventory connection/selection can perform existing read-only API calls).
+
+## Files and completeness
+
+- **`<name>.json`**: a standard JSON array of native API LogEvent records, including timestamp, cursor, values and serverInfo. Raw native fields are preserved subject to the existing credential/secret-field redaction and nesting-depth limits. This is not a byte-for-byte forensic image. Nanosecond timestamp integers can exceed JavaScript's safe-number range; use an integer-preserving parser when exact numeric timestamps matter.
+- **`<name>.json.manifest.json`**: query/scope/version, collection UTC timestamps, event/page counts, first estimated count, state, cursor exhaustion, requested/resolved-range evidence, JSON closing status, errors/warnings and coverage notes. Credentials, query-job IDs and routing headers are never exported.
+
+The exporter does not accumulate the event dataset in memory. It retains a page, the previous page's cursor set and hashes of page-boundary cursors to detect repeats/cycles. The API returns each LOG page oldest-first even when selecting newest-first; the exporter reverses wire order and continues from its oldest exclusive cursor, preserving equal-time ordering. It continues even after a short page; **only a subsequent empty page establishes cursor exhaustion**.
+
+`Complete=true` requires successful cursor exhaustion, output close/flush, matching resolved time-range evidence, and no count/range uncertainty. Missing range evidence, count discrepancies, malformed pages/cursors, repeated cursors, cleanup failures or API errors cannot become a complete empty result. A server-resolved range that differs from the requested range stops collection rather than silently accepting narrower coverage. Estimated counts are not exact totals.
+
+Even Complete refers only to the API cursor's **token-visible retained telemetry in the selected scope and interval**. It is not an atomic snapshot, proof of all historical logs or proof that absent activity did not occur. Late ingestion, retention changes and backend behavior can affect sequential pages. No live console export was available during implementation.
+
+## Bounds, errors and cancellation
+
+There is no interactive 10,000-row or 50-page cutoff. Default overall runtime is 24 hours (the callable function supports 1–168 hours), with a 120-second per-page poll budget, 10-second HTTP cancellation timeout, 8 MiB buffered response limit and approximately one-second pacing between pages. In-flight requests/cleanup can extend the overall limit. Client lookback is bounded to 365 days; that does not expand server retention or guarantee that the server permits that interval.
+
+Existing SDL launch/poll/owned DELETE cleanup and Bearer service-token handling are reused. An ambiguous launch is not automatically retried. Rate limits/permissions/expired jobs/disk errors stop export and retain partial files. There is no automatic resume or append-to-existing-file behavior; use new filenames for another attempt. The manifest is updated after each completed page.
+
+Ctrl+C attempts to close/flush the JSON array, update the manifest as cancelled and clean up the owned job. Real PowerShell interruption, disk errors, process termination or power loss can prevent finalisation: an IN_PROGRESS manifest, missing/invalid manifest, or malformed JSON is **not** a successful export. Data I/O failures may leave an invalid last record even if a later close can be written. Review the manifest and preserve partial files. Server TTL/console review may be needed for unconfirmed job cleanup.
+
+Files use CreateNew, never overwrite, and receive owner-only read/write mode on Unix; Windows uses inherited destination ACLs. Default Unix report directories use owner-only access. Exports can contain sensitive command lines, usernames, paths and other embedded data that generic secret-field redaction cannot fully identify. Tokens remain in memory; no credentials are saved for resumption.
+
+## Validation
+
+`tests/Test-S1BulkExport.ps1` uses synthetic pages and verifies 400-hour planning, All Data/EDR semantics, native fields/redaction, short-page continuation, over 10,000 events / 50 pages, exclusive oldest cursors, existing-file protection, API failures, duplicate cursors, range/count uncertainty, cancellation, Unix modes and declined confirmation. It runs alongside the existing S1 tests on Linux and Windows PowerShell 7.4+; no customer API requests are made.

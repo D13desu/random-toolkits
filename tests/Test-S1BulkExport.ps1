@@ -1,0 +1,77 @@
+#requires -Version 7.4
+$ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot '../s1/S1-Toolkit.ps1') -NoMenu
+function Assert($Value,$Message){if(-not $Value){throw ('FAIL: '+$Message)};Write-Output ('PASS: '+$Message)}
+function Throws([scriptblock]$Action){try{& $Action|Out-Null;$false}catch{$true}}
+$end=[DateTimeOffset]::UtcNow;$devices=@([pscustomobject]@{computerName='PC1';uuid='fa80aac6bf4d42919cd42f5e861f6937';accountId='123'})
+$script:plan=New-S1BulkPlan $devices $end.AddHours(-400) $end
+Assert (([long]$plan.EndMs-[long]$plan.StartMs) -eq 400L*3600000 -and $plan.Query.Contains('agent.uuid = "fa80aac6bf4d42919cd42f5e861f6937"')) '400-hour export anchors exact device/account/time scope'
+$body=New-S1EventBody $plan
+Assert (-not $body.Contains('scheme') -and $body.log.limit -eq 200) 'AllData omits schema restriction and page size is independent of total record count'
+$edr=New-S1BulkPlan $devices $end.AddHours(-400) $end '' EDR 50
+Assert ((New-S1EventBody $edr).scheme -eq 'edr' -and $edr.Query.Contains('i.scheme = "edr"')) 'EDR explicitly filters records as well as enabling schema validation'
+Assert (Throws {New-S1BulkPlan $devices $end.AddHours(-1) $end 'x=1 | group count()'}) 'Bulk export never substitutes aggregated PowerQuery for raw records'
+Assert (Throws {New-S1BulkPlan $devices $end.AddDays(-366) $end}) 'Bulk range bounded independently of normal menu range'
+$session=New-S1Session 'https://console.example.test' (ConvertTo-SecureString 'fixture-mgmt-secret' -AsPlainText -Force)
+$session.EventToken=ConvertTo-SecureString 'fixture-event-secret' -AsPlainText -Force
+$originalRead=${function:Read-S1QueryPage};$script:pages=[Collections.Generic.Queue[object]]::new();$script:requests=[Collections.Generic.List[object]]::new()
+function Page($Matches,$Estimated=$null){[pscustomobject]@{Complete=$true;Cleanup='Deleted';Error='';Result=[pscustomobject]@{data=[pscustomobject]@{matches=@($Matches);estimatedMatchCount=$Estimated};resolvedTimeRange=[pscustomobject]@{start=([decimal]$script:plan.StartMs*1000000);end=([decimal]$script:plan.EndMs*1000000)}}}}
+function Event($Cursor){[pscustomobject]@{cursor=$Cursor;timestamp=1797000000000000000L;values=[pscustomobject]@{'agent.uuid'=$devices[0].uuid;'src.process.cmdline'='fixture-event-secret';password='never-export';customField='complete-native-value'};serverInfo=[pscustomobject]@{extra='kept'}}}
+function Read-S1QueryPage {param($Session,$Body,$Watch,$BudgetSeconds);$script:requests.Add($Body);if(-not $script:pages.Count){throw 'Fixture queue empty'};$next=$script:pages.Dequeue();if($next -is [string]){throw $next};$next}
+function Wait-S1EventPoll {}
+$temp=Join-Path ([IO.Path]::GetTempPath()) ('s1-bulk-'+[guid]::NewGuid().ToString('N'));$null=[IO.Directory]::CreateDirectory($temp)
+try{
+ $script:pages.Enqueue((Page @((Event 'old'),(Event 'new')) 3));$script:pages.Enqueue((Page @((Event 'older')) 3));$script:pages.Enqueue((Page @() 3))
+ $path=Join-Path $temp 'raw.json';$result=Export-S1RawEvents $session $plan $path
+ $events=Get-Content $path -Raw|ConvertFrom-Json;$meta=Get-Content ($path+'.manifest.json') -Raw|ConvertFrom-Json
+ Assert ($result.Complete -and $events.Count -eq 3 -and $meta.CursorExhausted -and $meta.JsonClosed) 'Continues after short pages until an explicit empty page, producing valid JSON and complete manifest'
+ Assert ($events[0].cursor -eq 'new' -and $events[2].cursor -eq 'older' -and $script:requests[1].log.cursor -eq 'old' -and $script:requests[1].log.exclusive) 'Native ascending wire order is reversed and oldest exclusive cursor continues paging'
+ Assert ($events[0].values.customField -eq 'complete-native-value' -and $events[0].serverInfo.extra -eq 'kept') 'Full native event fields are retained instead of just menu summary columns'
+ $text=Get-Content $path -Raw
+ Assert ($text -notmatch 'fixture-event-secret|never-export' -and $events[0].values.password -eq '[REDACTED]') 'Existing secret/token redaction remains effective in raw export'
+ $before=[IO.File]::ReadAllText($path);$count=$script:requests.Count;$collision=Export-S1RawEvents $session $plan $path
+ Assert (-not $collision.Complete -and [IO.File]::ReadAllText($path) -ceq $before -and $script:requests.Count -eq $count) 'Existing export/manifest files never overwritten and no query submitted on collision'
+ # Exceed BOTH interactive caps: 10200 events / 51 nonempty pages plus explicit exhaustion.
+ for($p=0;$p -lt 51;$p++){$batch=@(for($i=0;$i -lt 200;$i++){[pscustomobject]@{cursor=('p'+$p+'c'+$i);timestamp=1797000000000000000L;values=[pscustomobject]@{value=$i}}});$script:pages.Enqueue((Page $batch 10200))}
+ $script:pages.Enqueue((Page @() 10200));$many=Export-S1RawEvents $session $plan (Join-Path $temp 'many.json')
+ $manyMeta=Get-Content $many.Manifest -Raw|ConvertFrom-Json
+ Assert ($many.Complete -and $many.Events -eq 10200 -and $manyMeta.Pages -eq 52 -and (Get-Content $many.Path -Raw|ConvertFrom-Json).Count -eq 10200) 'Streaming export has no interactive 10000-row or 50-page cutoff'
+ # Failure keeps valid earlier JSON records and a partial manifest.
+ $script:pages.Enqueue((Page @((Event 'partial'))));$script:pages.Enqueue('Fixture HTTP 429')
+ $partial=Export-S1RawEvents $session $plan (Join-Path $temp 'partial.json');$partialMeta=Get-Content $partial.Manifest -Raw|ConvertFrom-Json
+ Assert (-not $partial.Complete -and $partialMeta.State -eq 'PARTIAL' -and $partialMeta.JsonClosed -and (Get-Content $partial.Path -Raw|ConvertFrom-Json).Count -eq 1) 'API/rate failures retain earlier raw records with explicit partial coverage'
+ $script:pages.Enqueue((Page @((Event 'dup'))));$script:pages.Enqueue((Page @((Event 'dup'))))
+ $dup=Export-S1RawEvents $session $plan (Join-Path $temp 'duplicate.json')
+ Assert (-not $dup.Complete -and $dup.Error -match 'Repeated event cursor') 'Exclusive paging violations never become a successful full export'
+ $wrong=Page @((Event 'wrong'));$wrong.Result.resolvedTimeRange.end--;$script:pages.Enqueue($wrong)
+ $bad=Export-S1RawEvents $session $plan (Join-Path $temp 'range.json')
+ Assert (-not $bad.Complete -and $bad.Error -match 'different time range') 'Server range narrowing is not silently accepted as complete'
+ $missing=Page @();$missing.Result.resolvedTimeRange=$null;$script:pages.Enqueue($missing)
+ $unknown=Export-S1RawEvents $session $plan (Join-Path $temp 'unknown.json')
+ Assert (-not $unknown.Complete -and (Get-Content $unknown.Manifest -Raw|ConvertFrom-Json).CursorExhausted) 'Cursor exhaustion without resolved-range evidence stays UNKNOWN'
+ $script:pages.Enqueue((Page @() 10));$estimate=Export-S1RawEvents $session $plan (Join-Path $temp 'estimate.json')
+ Assert (-not $estimate.Complete) 'Estimated match discrepancy remains visible rather than falsely certifying completion'
+ # Cancellation after one page retains records and does not report completion.
+ $savedWait=${function:Wait-S1EventPoll};function Wait-S1EventPoll {throw [OperationCanceledException]::new('fixture cancellation')}
+ $script:pages.Enqueue((Page @((Event 'cancelled'))));$cancelPath=Join-Path $temp 'cancelled.json'
+ Assert (Throws {Export-S1RawEvents $session $plan $cancelPath}) 'Cancellation propagates to the caller'
+ $cancel=Get-Content ($cancelPath+'.manifest.json') -Raw|ConvertFrom-Json
+ Assert ($cancel.State -eq 'CANCELLED' -and -not $cancel.Complete -and $cancel.JsonClosed) 'Cancellation retains JSON records and cancelled manifest'
+ Set-Item Function:Wait-S1EventPoll $savedWait
+ # Declined UI confirmation must not reserve files or submit a search.
+ $originalHost=${function:Read-Host};$originalSelect=${function:Select-S1EventDevices}
+ $script:answers=[Collections.Generic.Queue[string]]::new()
+ $declined=Join-Path $temp 'declined.json'
+ foreach($answer in @('','400','','200',$declined,'N')){$script:answers.Enqueue($answer)}
+ function Read-Host {param($Prompt);if(-not $script:answers.Count){throw 'Unexpected UI prompt'};$script:answers.Dequeue()}
+ function Select-S1EventDevices {param($Session);return ,$devices}
+ try{$count=$script:requests.Count;Start-S1BulkExport $session;Assert (-not (Test-Path $declined) -and $script:requests.Count -eq $count -and $script:answers.Count -eq 0) 'Bulk preview requires explicit confirmation before reserving files or launching a query'}
+ finally{if($originalHost){Set-Item Function:Read-Host $originalHost}else{Remove-Item Function:Read-Host};Set-Item Function:Select-S1EventDevices $originalSelect}
+ $script:pages.Enqueue('HTTP 401 fixture-event-secret')
+ $rejected=Export-S1RawEvents $session $plan (Join-Path $temp 'rejected.json')
+ $rejectedText=Get-Content $rejected.Manifest -Raw
+ Assert (-not $rejected.Complete -and -not $session.EventToken -and $session.Connected -and $session.Token.Length -gt 0) 'Rejected SDL credential is cleared without losing MGMT access'
+ Assert ($rejected.Error -notmatch 'fixture-event-secret' -and $rejectedText -notmatch 'fixture-event-secret') '401 export manifest and summary redact the credential before disposal'
+ if(-not $IsWindows){$mode=[IO.File]::GetUnixFileMode($path);Assert (($mode -band ([IO.UnixFileMode]::GroupRead -bor [IO.UnixFileMode]::OtherRead)) -eq 0) 'Export files are owner-only on Unix'}
+}finally{Set-Item Function:Read-S1QueryPage $originalRead;Disconnect-S1Session $session;Remove-Item $temp -Recurse -Force}
+Write-Output 'S1 streaming raw JSON export tests passed; all data synthetic, no customer API requests.'

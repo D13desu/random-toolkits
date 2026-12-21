@@ -1,4 +1,4 @@
-# SentinelOne Toolkit v0.2.0
+# SentinelOne Toolkit v0.3.0
 
 Read-only SentinelOne **MGMT API v2.1** diagnostics in PowerShell 7.4+, using your console URL and API token. No SDK, browser login, backend proxy or dependency installation is required. **Option 6 adds [Event Search across devices](EVENT-SEARCH.md)** using the SDL Long Running Query API.
 
@@ -31,6 +31,7 @@ All views use the toolkit's shared arrow/Enter menu, search, pagination and row-
 | Active threat incidents | Requests `incidentStatuses=unresolved,in_progress`. Resolved incidents are excluded locally; unknown statuses stay visible for review. Shows endpoint, workflow/mitigation status, verdict, classification, timestamps, hashes/path and complete redacted details. An unresolved incident can be mitigated already; it does not prove currently running malware. |
 | Agent health signals | Reported activity, infection, active-threat count, operational state, scan state and user actions needed. These are reported signals, not an independently verified endpoint-health certificate. |
 | Event Search across devices | Select 1–20 endpoint UUIDs/accounts, a fixed time range and a LOG or PowerQuery TABLE query. Browse/export results with explicit limits, polling and owned-job cleanup. See [Event Search](EVENT-SEARCH.md). |
+| Full raw-query JSON export | Stream raw LOG cursor pages to JSON with a companion completion manifest; default 400-hour range, no interactive row/page cutoff. See [bulk export](BULK-EXPORT.md). |
 | Network isolation status | `networkQuarantineEnabled` and `networkStatus` shown separately, alongside management activity. A disconnected network/isolation signal is distinct from an inactive management connection; flags do not independently prove network enforcement. Transitions/unknown values remain visible in raw details. |
 
 Canonical boolean values (including literal true/false strings seen in some responses) are interpreted explicitly. Missing/unrecognized values are UNKNOWN. Unknown retirement state does not become an affirmative “not retired.” Unknown response fields are retained in redacted details instead of guessed.
@@ -40,6 +41,12 @@ Select a record for details. **R** refreshes its underlying API collection; othe
 ## Browser query builder
 
 The [SentinelOne PowerQuery builder](../s1-query/README.md) at `https://tools.d0xd.com/s1-query/` provides the reusable query library, parameter inputs and copy controls locally in the browser, without tokens or API calls. Paste a generated query into SentinelOne Event Search, or into CLI option **6** using PowerQuery TABLE mode (Events filters use LOG mode). The CLI keeps live Event Search, scoped device/time selection, details and JSON/CSV exports; it has no separate library submenu.
+
+## Full raw-query JSON export
+
+Main-menu **7 — Export raw event query to JSON** streams all cursor pages to a standard JSON array, rather than exporting only loaded menu rows. Default lookback is **400 hours**; custom UTC bounds and 1–8,760 hour lookbacks are supported. Select the device(s), leave the additional filter blank for all their events or paste an additional raw S1QL filter, then choose All Data or EDR and confirm the exact plan/output path.
+
+This mode has no interactive 10,000-row/50-page/global two-minute cap. It uses a 24-hour overall runtime bound, 120-second per-page polling budget, up to 500 records per API page (default 200), existing request/response limits and owned-job cleanup. It streams one page at a time; large exports need disk space and may encounter server limits. A companion `.manifest.json` tracks counts, fixed query/scope, status, range evidence and uncertainty. Existing files are not overwritten. See [bulk export workflow and limits](BULK-EXPORT.md).
 
 ## Coverage and API failures
 

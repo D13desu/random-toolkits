@@ -57,6 +57,10 @@ Reports preserve the query, fixed range, selected scope, collection UTC timestam
 
 A full client row cap is conservatively partial because further events may exist. Reported counts may be estimates. Short/empty exhausted pages can complete only the requested query scope; missing data/pagination shapes, mismatched progress, unconfirmed cleanup, server omissions, time-limited results, discarded array items, missing PQ completeness signals and warnings prevent a complete label. None proves the absence of activity: token visibility, ingestion, retention, query/data-source coverage and sequential paging still apply.
 
+## Full raw-query export
+
+For exports exceeding the interactive row/time bounds, use main-menu **7**. It streams raw LOG pages into a JSON array with a completion manifest, supports the 400-hour use case, and keeps the interactive browser/exporter unchanged. See [Bulk raw export](BULK-EXPORT.md). A normal **E → JSON** export contains only the loaded dataset, even if its query matched many more events.
+
 ## Bounds and failures
 
 - 120-second collection-loop budget, at most 50 LOG page jobs and the selected output cap. A final in-flight request plus cleanup can extend this budget by up to roughly 20 seconds.

@@ -1,5 +1,12 @@
 # SentinelOne Toolkit changes
 
+## 0.3.0
+
+- Add main-menu raw-query JSON export with a default 400-hour lookback, custom UTC bounds, All Data/explicit EDR filtering, configurable page size and final plan confirmation.
+- Stream native redacted LogEvent records to a standard JSON array until an empty cursor page; remove interactive row/page caps for this mode, with bounded runtime/requests and existing owned-query cleanup.
+- Preserve partial/cancelled output and non-overwriting owner-only exports with a completion manifest, range/count/paging uncertainty and progress. No automatic resume or ambiguous-launch retry.
+- Add synthetic multi-page/over-cap/partial/cancellation/redaction/filesystem and declined-confirmation checks. Native API/live console export validation remains outstanding.
+
 ## 0.2.0
 
 - Keep live Event Search and JSON/CSV exports in CLI option 6; provide reusable PowerQuery templates separately in the local browser builder at `/s1-query/`, without a CLI library menu.
