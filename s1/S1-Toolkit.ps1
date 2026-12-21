@@ -1,8 +1,8 @@
 #requires -Version 7.4
-# SentinelOne Toolkit 0.3.7 - read-only management API diagnostics.
+# SentinelOne Toolkit 0.3.8 - read-only management API diagnostics.
 [CmdletBinding()]
 param([switch]$NoMenu)
-$script:S1ToolkitVersion='0.3.7'
+$script:S1ToolkitVersion='0.3.8'
 $script:PcToolkitVersion=$script:S1ToolkitVersion
 $ErrorActionPreference='Stop'
 # BEGIN S1 MENU ENGINE
@@ -611,7 +611,8 @@ function New-S1EventBody($Plan,[string]$Cursor='') {
  $body=[ordered]@{queryType=$Plan.Mode;queryPriority='LOW';tenant=$false;accountIds=@($Plan.AccountIds);startTime=$Plan.StartMs;endTime=$Plan.EndMs}
  if($Plan.PSObject.Properties['Schema'] -and $Plan.Schema -eq 'EDR'){$body['scheme']='edr'}
  if($Plan.Mode -eq 'LOG'){
-  $body['log']=[ordered]@{filter=$Plan.Query;limit=[math]::Min(500,$Plan.Limit);ascending=$false}
+  $pageLimit=if($Plan.PSObject.Properties['ExportKind'] -and $Plan.ExportKind -eq 'StreamingRawJSON'){$Plan.Limit}else{[math]::Min(500,$Plan.Limit)}
+  $body['log']=[ordered]@{filter=$Plan.Query;limit=$pageLimit;ascending=$false}
   if($Cursor){$body['log']['cursor']=$Cursor;$body['log']['exclusive']=$true}
  }elseif($Plan.Mode -eq 'PQ'){$body['pq']=[ordered]@{query=$Plan.Query;resultType='TABLE';frequency='LOW'}}else{throw 'Unsupported search mode.'}
  $body
@@ -700,16 +701,25 @@ function Invoke-S1EventWire {
   $request.Headers.Authorization=[Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer',$plain);$request.Headers.Accept.ParseAdd('application/json')
   if($Operation -eq 'Launch'){$request.Content=[Net.Http.StringContent]::new(($Body|ConvertTo-Json -Depth 10 -Compress),[Text.Encoding]::UTF8,'application/json')}
   else{$null=$request.Headers.TryAddWithoutValidation('X-Dataset-Query-Forward-Tag',$Session.EventQueries[$Id].Tag)}
+  $httpWatch=[Diagnostics.Stopwatch]::StartNew()
   $response=$Session.Client.SendAsync($request,$cancel.Token).GetAwaiter().GetResult()
+  $raw=if($response.Content){$response.Content.ReadAsStringAsync().GetAwaiter().GetResult()}else{''}
+  $httpWatch.Stop();$decodeWatch=[Diagnostics.Stopwatch]::StartNew()
   $tag='';$values=$null;if($response.Headers.TryGetValues('X-Dataset-Query-Forward-Tag',[ref]$values)){$tag=@($values)[0]}
   $status=[int]$response.StatusCode;$data=$null;$valid=$true;$reason=''
-  if($status -eq 200){try{$raw=$response.Content.ReadAsStringAsync().GetAwaiter().GetResult();$data=Protect-S1EventValue ($raw|ConvertFrom-Json -Depth 64 -ErrorAction Stop) $Session}catch{$valid=$false}}
-  elseif($status -ge 400){try{$errorBody=Protect-S1EventValue ($response.Content.ReadAsStringAsync().GetAwaiter().GetResult()|ConvertFrom-Json -Depth 64 -ErrorAction Stop) $Session;$reason=Get-S1QueryErrorText $errorBody}catch{$reason=''}}
-  [pscustomobject]@{Status=$status;Body=$data;Valid=$valid;Tag=$tag;Reason=$reason}
+  if($status -eq 200){try{$data=Protect-S1EventValue ($raw|ConvertFrom-Json -Depth 64 -ErrorAction Stop) $Session}catch{$valid=$false}}
+  elseif($status -ge 400){try{$errorBody=Protect-S1EventValue ($raw|ConvertFrom-Json -Depth 64 -ErrorAction Stop) $Session;$reason=Get-S1QueryErrorText $errorBody}catch{$reason=''}}
+  $decodeWatch.Stop()
+  [pscustomobject]@{Status=$status;Body=$data;Valid=$valid;Tag=$tag;Reason=$reason;HttpMilliseconds=$httpWatch.Elapsed.TotalMilliseconds;DecodeMilliseconds=$decodeWatch.Elapsed.TotalMilliseconds}
  }catch{throw 'Event Search HTTPS request failed (connection/TLS/timeout/response limit/token format). Launch was not automatically retried; server-side query ownership may be unknown.'}
  finally{if($response){$response.Dispose()};if($request){$request.Headers.Authorization=$null;$request.Dispose()};$cancel.Dispose();$plain='';if($pointer -ne [IntPtr]::Zero){[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)}}
 }
 function Wait-S1EventPoll {Start-Sleep -Seconds 1}
+function Add-S1QueryTiming($Timing,$Reply) {
+ if($Reply.PSObject.Properties['HttpMilliseconds'] -and $Reply.PSObject.Properties['DecodeMilliseconds']){
+  $Timing.HttpMilliseconds+=$Reply.HttpMilliseconds;$Timing.DecodeMilliseconds+=$Reply.DecodeMilliseconds;$Timing.TimedResponses++
+ }
+}
 function Remove-S1OwnedQuery($Session,[string]$Id) {
  $reply=Invoke-S1EventWire $Session Delete -Id $Id
  if($reply.Status -in @(204,404)){$Session.EventQueries.Remove($Id);return $(if($reply.Status -eq 204){'Deleted'}else{'Already absent'})}
@@ -718,9 +728,11 @@ function Remove-S1OwnedQuery($Session,[string]$Id) {
 function Read-S1QueryPage {
  param($Session,$Body,[Diagnostics.Stopwatch]$Watch,[int]$BudgetSeconds)
  $id='';$result=$null;$errorText='';$cleanup='No registered query';$complete=$false
- $diagnostics=[pscustomobject]@{Polls=0;Initial=$null;Latest=$null;Readiness='Pending'}
+ $timing=[pscustomobject]@{HttpMilliseconds=0.0;DecodeMilliseconds=0.0;PollWaitMilliseconds=0.0;CleanupMilliseconds=0.0;TimedResponses=0}
+ $diagnostics=[pscustomobject]@{Polls=0;Initial=$null;Latest=$null;Readiness='Pending';Timing=$timing}
  try{
   $reply=Invoke-S1EventWire $Session Launch -Body $Body
+  Add-S1QueryTiming $timing $reply
   if($reply.Status -ne 200){throw ((Format-S1QueryHttpError $reply 'launch')+' No launch retry was made.')}
   if(-not $reply.Valid -or -not $reply.Body){throw 'Malformed query launch response; query ownership is unknown.'}
   $result=Resolve-S1QueryResult $reply.Body
@@ -744,11 +756,12 @@ function Read-S1QueryPage {
    $unfinished=($null -ne $done -and $null -ne $total -and $done -lt $total)
    if($null -ne $result.data -and -not $unfinished){$complete=$true;$diagnostics.Readiness=$(if($null -ne $done -and $null -ne $total){'DataWithFinishedProgress'}else{'DataWithoutProgress'});break}
    if($Watch.Elapsed.TotalSeconds -ge $BudgetSeconds){throw 'Search time budget reached; completed earlier pages retained.'}
-   Wait-S1EventPoll
+   $pause=[Diagnostics.Stopwatch]::StartNew();try{Wait-S1EventPoll}finally{$timing.PollWaitMilliseconds+=$pause.Elapsed.TotalMilliseconds}
    # Request results from step zero each time. Advancing lastStepSeen could omit earlier
    # result-bearing steps when only the final response is consumed by our page reader.
    $diagnostics.Polls++
    $reply=Invoke-S1EventWire $Session Poll -Id $id -LastStep 0
+   Add-S1QueryTiming $timing $reply
    if($reply.Status -ne 200){throw ((Format-S1QueryHttpError $reply 'polling')+' Results are incomplete.')}
    if(-not $reply.Valid -or -not $reply.Body){throw 'Malformed poll response; no other query will be followed.'}
    $polled=Resolve-S1QueryResult $reply.Body
@@ -758,7 +771,8 @@ function Read-S1QueryPage {
  }catch [System.Management.Automation.PipelineStoppedException]{throw}catch [OperationCanceledException]{throw}catch{$errorText=$_.Exception.Message}
  finally{
   if($id -and $Session.EventQueries.ContainsKey($id)){
-   try{$cleanup=Remove-S1OwnedQuery $Session $id}catch{$cleanup='UNKNOWN';$errorText+=' '+$_.Exception.Message}
+   $cleanupWatch=[Diagnostics.Stopwatch]::StartNew()
+   try{$cleanup=Remove-S1OwnedQuery $Session $id}catch{$cleanup='UNKNOWN';$errorText+=' '+$_.Exception.Message}finally{$timing.CleanupMilliseconds=$cleanupWatch.Elapsed.TotalMilliseconds}
   }
  }
  [pscustomobject]@{Complete=$complete;Cleanup=$cleanup;Error=$errorText.Trim();Result=$result;Diagnostics=$diagnostics}
@@ -925,7 +939,7 @@ function Start-S1EventSearch($Session) {
 }
 # Streaming raw LOG export. Never accumulates the event dataset in memory.
 function New-S1BulkPlan {
- param($Devices,[DateTimeOffset]$Start,[DateTimeOffset]$End,[string]$Expression='',[ValidateSet('AllData','EDR')][string]$Schema='AllData',[ValidateRange(1,500)][int]$PageSize=500)
+ param($Devices,[DateTimeOffset]$Start,[DateTimeOffset]$End,[string]$Expression='',[ValidateSet('AllData','EDR')][string]$Schema='AllData',[ValidateRange(1,5000)][int]$PageSize=1000)
  $plan=New-S1EventPlan $Devices $Start $End LOG $Expression $PageSize -Bulk
  $plan|Add-Member Schema $Schema
  $plan|Add-Member ExportKind 'StreamingRawJSON'
@@ -953,6 +967,9 @@ function Export-S1RawEvents {
  $requestedStart=[decimal]$Plan.StartMs*1000000;$requestedEnd=[decimal]$Plan.EndMs*1000000
  $manifest=[pscustomobject]@{SchemaVersion=1;ToolkitVersion=$script:S1ToolkitVersion;Type='SentinelOneRawEventExport';State='IN_PROGRESS';Complete=$false;CursorExhausted=$false;JsonClosed=$false;StartedUtc=[datetime]::UtcNow.ToString('o');FinishedUtc=$null;Console=$Session.Origin;Query=$Plan;ExportedEvents=0L;Pages=0L;EstimatedMatchCount=$null;ResolvedTimeRange=$null;RangeVerified=$true;Error='';Warnings=@();Notes=@('Raw API LogEvent objects; credential/secret-field redaction and existing nesting limits apply. Not a byte-for-byte forensic image.','Newest-first, fixed anchored time range. No interactive 10000-row or 50-page cap.','Cursor exhaustion concerns only token-visible retained telemetry in selected accounts/devices. Not an atomic snapshot or proof of all historical activity.','EDR means field-name validation only, not product/data-source selection. No metadata-derived source filter is injected. AllData omits schema validation.','Files are never overwritten. Partial data is retained. No automatic resume or ambiguous-launch retry. Runtime/disk/API/permission limits can stop collection.')}
  $manifest|Add-Member CursorRangePages 0L
+ $performance=[pscustomobject]@{QueryReadSeconds=0.0;HttpSeconds=0.0;DecodeRedactSeconds=0.0;PollWaitSeconds=0.0;CleanupSeconds=0.0;LocalSeconds=0.0;PacingSeconds=0.0;ElapsedSeconds=0.0;EventsPerSecond=0.0;TimedResponses=0}
+ $manifest|Add-Member Performance $performance
+ $localWatch=$null
  try{
   # Reserve both paths before any query; never overwrite existing files.
   $meta=New-S1ExportFile $manifestPath
@@ -963,7 +980,13 @@ function Export-S1RawEvents {
   while($true){
    if($watch.Elapsed.TotalHours -ge $MaxHours){throw 'Export runtime limit reached; partial output retained.'}
    # Per-page poll budget, rather than the interactive global collection budget.
-   $page=Read-S1QueryPage $Session (New-S1EventBody $Plan $cursor) ([Diagnostics.Stopwatch]::StartNew()) 120
+   $queryWatch=[Diagnostics.Stopwatch]::StartNew()
+   $page=Read-S1QueryPage $Session (New-S1EventBody $Plan $cursor) $queryWatch 120
+   $queryWatch.Stop()
+   $performance.QueryReadSeconds+=$queryWatch.Elapsed.TotalSeconds
+   $timing=$page.Diagnostics.Timing
+   if($timing){$performance.HttpSeconds+=$timing.HttpMilliseconds/1000;$performance.DecodeRedactSeconds+=$timing.DecodeMilliseconds/1000;$performance.PollWaitSeconds+=$timing.PollWaitMilliseconds/1000;$performance.CleanupSeconds+=$timing.CleanupMilliseconds/1000;$performance.TimedResponses+=$timing.TimedResponses}
+   $localWatch=[Diagnostics.Stopwatch]::StartNew()
    $manifest.Pages++
    if(-not $manifest.PSObject.Properties['FirstPageDiagnostics']){$manifest|Add-Member FirstPageDiagnostics $page.Diagnostics}
    if(-not $manifest.PSObject.Properties['LastPageDiagnostics']){$manifest|Add-Member LastPageDiagnostics $page.Diagnostics}else{$manifest.LastPageDiagnostics=$page.Diagnostics}
@@ -1014,17 +1037,22 @@ function Export-S1RawEvents {
    if($next -eq $cursor -or -not $boundaries.Add($hash)){throw 'Cursor paging made no progress or cycled.'}
    $cursor=$next;$previous=$current;$cursorTime=$ordered.OldestTimestampNs
    # Always request the next cursor, including after a short page. Only an empty page exhausts it.
+   $localWatch.Stop();$performance.LocalSeconds+=$localWatch.Elapsed.TotalSeconds
+   $performance.ElapsedSeconds=$watch.Elapsed.TotalSeconds;$performance.EventsPerSecond=$manifest.ExportedEvents/[math]::Max(0.001,$performance.ElapsedSeconds)
    $manifest.RangeVerified=$lastRangeVerified;Write-S1BulkManifest $meta $manifest $Session
-   Write-Host ('Exported '+$manifest.ExportedEvents+' events | pages '+$manifest.Pages+' | '+[math]::Round($watch.Elapsed.TotalMinutes,1)+' min') -ForegroundColor Cyan
-   Wait-S1EventPoll
+   $phase=if($timing -and $timing.TimedResponses){'requests '+[math]::Round($timing.HttpMilliseconds/1000,1)+'s, decode '+[math]::Round($timing.DecodeMilliseconds/1000,1)+'s, poll wait '+[math]::Round($timing.PollWaitMilliseconds/1000,1)+'s'}else{'query/read '+[math]::Round($queryWatch.Elapsed.TotalSeconds,1)+'s'}
+   Write-Host ('Exported '+$manifest.ExportedEvents+' events | pages '+$manifest.Pages+' | '+[math]::Round($performance.EventsPerSecond,1)+' events/s | page: '+$phase+', local '+[math]::Round($localWatch.Elapsed.TotalSeconds,1)+'s') -ForegroundColor Cyan
+   $pause=[Diagnostics.Stopwatch]::StartNew();try{Wait-S1EventPoll}finally{$performance.PacingSeconds+=$pause.Elapsed.TotalSeconds}
   }
   $manifest.State='FINISHED'
  }catch [System.Management.Automation.PipelineStoppedException]{$manifest.State='CANCELLED';$manifest.Error='Cancelled; partial output retained.';throw}
  catch [OperationCanceledException]{$manifest.State='CANCELLED';$manifest.Error='Cancelled; partial output retained.';throw}
  catch{$manifest.State='PARTIAL';$manifest.Error=$_.Exception.Message}
  finally{
+  if($localWatch -and $localWatch.IsRunning){$localWatch.Stop();$performance.LocalSeconds+=$localWatch.Elapsed.TotalSeconds}
   if($writer){try{$writer.WriteLine();$writer.WriteLine(']');$writer.Flush();$data.Flush($true);$closed=$true}catch{$manifest.Error+=' JSON close/flush failed.'};$writer.Dispose()}
   if($data){$data.Dispose()}
+  $performance.ElapsedSeconds=$watch.Elapsed.TotalSeconds;$performance.EventsPerSecond=$manifest.ExportedEvents/[math]::Max(0.001,$performance.ElapsedSeconds)
   $manifest.JsonClosed=$closed;$manifest.RangeVerified=$lastRangeVerified;$manifest.FinishedUtc=[datetime]::UtcNow.ToString('o')
   if(-not $lastRangeVerified){$manifest.Warnings+=@('Resolved-range or event-boundary evidence is missing/invalid; completeness is UNKNOWN.')}
   if($manifest.State -eq 'FINISHED' -and $manifest.ExportedEvents -eq 0){$manifest.Warnings+=@('API returned zero events. Verify the same exact UTC range, account scope and UUID in the console, and confirm service-token Event Search visibility/retention. This does not establish that the device had no activity.')}
@@ -1051,8 +1079,8 @@ function Start-S1BulkExport($Session) {
  $mode=(Read-Host '1: All Data [default] | 2: EDR field validation only (not a product filter) | B back').Trim()
  if($mode -match '^(?i:b|q)$'){return};if($mode -notin @('','1','2')){throw 'Choose 1 or 2.'}
  $schema=if($mode -eq '2'){'EDR'}else{'AllData'}
- $sizeText=(Read-Host 'Events per API page, 1-500 [500]; smaller pages help with very large events').Trim();$size=500
- if($sizeText -and (-not [int]::TryParse($sizeText,[ref]$size) -or $size -lt 1 -or $size -gt 500)){throw 'Choose 1-500.'}
+ $sizeText=(Read-Host 'Events per API page, 1-5000 [1000]; larger pages reduce queries; smaller pages help with very large events (8 MiB limit)').Trim();$size=1000
+ if($sizeText -and (-not [int]::TryParse($sizeText,[ref]$size) -or $size -lt 1 -or $size -gt 5000)){throw 'Choose 1-5000.'}
  $plan=New-S1BulkPlan $devices $start $end $expression $schema $size
  $path=(Read-Host 'Full .json output filename [Enter: timestamped local reports folder]; B back').Trim()
  if($path -match '^(?i:b|q)$'){return}

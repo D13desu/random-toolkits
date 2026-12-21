@@ -7,7 +7,10 @@ $end=[DateTimeOffset]::UtcNow;$devices=@([pscustomobject]@{computerName='PC1';uu
 $script:plan=New-S1BulkPlan $devices $end.AddHours(-400) $end
 Assert (([long]$plan.EndMs-[long]$plan.StartMs) -eq 400L*3600000 -and $plan.Query.Contains('agent.uuid = "fa80aac6bf4d42919cd42f5e861f6937"')) '400-hour export anchors exact device/account/time scope'
 $body=New-S1EventBody $plan
-Assert (-not $body.Contains('scheme') -and $body.log.limit -eq 500) 'AllData omits schema restriction and page size is independent of total record count'
+Assert (-not $body.Contains('scheme') -and $body.log.limit -eq 1000) 'AllData omits schema restriction and page size is independent of total record count'
+$large=New-S1BulkPlan $devices $end.AddHours(-400) $end '' AllData 5000
+Assert ((New-S1EventBody $large).log.limit -eq 5000 -and (New-S1EventBody (New-S1EventPlan $devices $end.AddHours(-1) $end LOG '' 1000)).log.limit -eq 500) 'Bulk request may exceed 500 up to the client 5000 limit while interactive requests retain their 500-page cap'
+Assert (Throws {New-S1BulkPlan $devices $end.AddHours(-1) $end '' AllData 5001}) 'Bulk page sizes above the bounded 5000 limit are rejected'
 $edr=New-S1BulkPlan $devices $end.AddHours(-400) $end '' EDR 50
 Assert ((New-S1EventBody $edr).scheme -eq 'edr' -and -not $edr.Query.Contains('i.scheme') -and $edr.Query -eq $plan.Query) 'EDR validates fields without injecting undocumented data-source predicates'
 Assert (Throws {New-S1BulkPlan $devices $end.AddHours(-1) $end 'x=1 | group count()'}) 'Bulk export never substitutes aggregated PowerQuery for raw records'
@@ -28,7 +31,7 @@ try{
   $script:wireCalls.Add([pscustomobject]@{Operation=$Operation;Body=$Body;Step=$LastStep})
   if($Operation -eq 'Delete'){return [pscustomobject]@{Status=204}}
   if(-not $script:wirePages.Count){throw 'Wire fixture queue exhausted'}
-  [pscustomobject]@{Status=200;Valid=$true;Tag='fixture-route';Body=$script:wirePages.Dequeue()}
+  [pscustomobject]@{Status=200;Valid=$true;Tag='fixture-route';Body=$script:wirePages.Dequeue();HttpMilliseconds=20.0;DecodeMilliseconds=5.0}
  }
  try{
   Set-Item Function:Read-S1QueryPage $originalRead
@@ -50,6 +53,7 @@ try{
   $integratedRows=@(Get-Content $integrated.Path -Raw|ConvertFrom-Json)
   $wireLaunches=@($script:wireCalls|Where-Object Operation -eq Launch)
   Assert ($integrated.Complete -and $integratedRows.Count -eq 1 -and $integratedMeta.CursorExhausted -and $integratedMeta.Pages -eq 2) 'Real page reader waits through unfinished nonempty/empty data and streams final snapshots until cursor exhaustion'
+  Assert ($integratedMeta.Performance.TimedResponses -eq 5 -and $integratedMeta.Performance.HttpSeconds -ge 0.1 -and $integratedMeta.Performance.DecodeRedactSeconds -ge 0.025 -and $integratedMeta.Performance.EventsPerSecond -gt 0 -and $integratedMeta.Performance.LocalSeconds -ge 0) 'Bulk manifest aggregates bounded request/decode timings separately from local processing and throughput'
   Assert ($integratedMeta.FirstPageDiagnostics.Polls -eq 2 -and $integratedMeta.FirstPageDiagnostics.Initial.StepsTotal -eq 10 -and $integratedMeta.LastPageDiagnostics.Latest.StepsCompleted -eq 5 -and $integratedMeta.LastPageDiagnostics.Readiness -eq 'DataWithFinishedProgress') 'Manifest preserves bounded first/last page progress evidence'
   Assert ((Get-Content $integrated.Manifest -Raw) -notmatch 'bulk-ready|bulk-empty|fixture-route|wire-row') 'Page diagnostics contain no job IDs, routing tags or event cursors'
   Assert ($wireLaunches.Count -eq 2 -and $wireLaunches[1].Body.log.cursor -eq 'wire-row' -and @($script:wireCalls|Where-Object Operation -eq Delete).Count -eq 2 -and $session.EventQueries.Count -eq 0) 'Integrated export continues with oldest exclusive cursor and cleans both owned jobs'
@@ -81,6 +85,11 @@ try{
  $script:pages.Enqueue((Page @($special) 1));$script:pages.Enqueue((Page @() 1))
  $escaped=Export-S1RawEvents $session $plan (Join-Path $temp 'escaped.json');$escapedRows=@(Get-Content $escaped.Path -Raw|ConvertFrom-Json)
  Assert ($escaped.Complete -and $escapedRows.Count -eq 1 -and $escapedRows[0].values.escaped -ceq $special.values.escaped) 'Page JSON serialization preserves delimiters, escaping, Unicode and single-event arrays'
+ # A larger response must be exported in full, without an implicit 500-record cutoff.
+ $wide=@(for($i=0;$i -lt 1000;$i++){Event ('wide'+$i) 1797000000000000000L})
+ $script:pages.Enqueue((Page $wide 1000));$script:pages.Enqueue((Page @() 1000));$script:requests.Clear()
+ $wideExport=Export-S1RawEvents $session $plan (Join-Path $temp 'wide.json')
+ Assert ($wideExport.Complete -and $wideExport.Events -eq 1000 -and $script:requests[0].log.limit -eq 1000 -and @(Get-Content $wideExport.Path -Raw|ConvertFrom-Json).Count -eq 1000) 'A 1000-record bulk response writes every event and continues to explicit cursor exhaustion'
  # Exceed BOTH interactive caps: 10200 events / 51 nonempty pages plus explicit exhaustion.
  for($p=0;$p -lt 51;$p++){$batch=@(for($i=0;$i -lt 200;$i++){[pscustomobject]@{cursor=('p'+$p+'c'+$i);timestamp=1797000000000000000L;values=[pscustomobject]@{value=$i}}});$script:pages.Enqueue((Page $batch 10200))}
  $script:pages.Enqueue((Page @() 10200));$many=Export-S1RawEvents $session $plan (Join-Path $temp 'many.json')

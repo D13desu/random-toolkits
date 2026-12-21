@@ -61,6 +61,7 @@ Assert (($handler.Content|ConvertFrom-Json).queryType -eq 'LOG' -and $reply.Tag 
 Assert (Throws {Invoke-S1EventWire $session Delete -Id 'unowned-agent-id'}) 'No arbitrary query/endpoint DELETE can be dispatched'
 $session.EventQueries['query-1']=[pscustomobject]@{Origin=$session.Origin;Tag='route-1'}
 $null=Invoke-S1EventWire $session Poll -Id 'query-1' -LastStep 4
+Assert ($reply.HttpMilliseconds -ge 0 -and $reply.DecodeMilliseconds -ge 0) 'Wire boundary returns numeric HTTP/decode timing without response contents'
 Assert ($handler.Method -eq 'GET' -and $handler.Uri -match '\?lastStepSeen=4$' -and $handler.Forward -eq 'route-1') 'Poll sends required lastStepSeen and original routing tag'
 $session.EventQueries['evil']=[pscustomobject]@{Origin='https://other.example.test';Tag='x'}
 Assert (Throws {Invoke-S1EventWire $session Poll -Id evil}) 'Foreign-origin ownership cannot be reused'

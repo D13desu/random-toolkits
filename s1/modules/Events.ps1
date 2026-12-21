@@ -49,7 +49,8 @@ function New-S1EventBody($Plan,[string]$Cursor='') {
  $body=[ordered]@{queryType=$Plan.Mode;queryPriority='LOW';tenant=$false;accountIds=@($Plan.AccountIds);startTime=$Plan.StartMs;endTime=$Plan.EndMs}
  if($Plan.PSObject.Properties['Schema'] -and $Plan.Schema -eq 'EDR'){$body['scheme']='edr'}
  if($Plan.Mode -eq 'LOG'){
-  $body['log']=[ordered]@{filter=$Plan.Query;limit=[math]::Min(500,$Plan.Limit);ascending=$false}
+  $pageLimit=if($Plan.PSObject.Properties['ExportKind'] -and $Plan.ExportKind -eq 'StreamingRawJSON'){$Plan.Limit}else{[math]::Min(500,$Plan.Limit)}
+  $body['log']=[ordered]@{filter=$Plan.Query;limit=$pageLimit;ascending=$false}
   if($Cursor){$body['log']['cursor']=$Cursor;$body['log']['exclusive']=$true}
  }elseif($Plan.Mode -eq 'PQ'){$body['pq']=[ordered]@{query=$Plan.Query;resultType='TABLE';frequency='LOW'}}else{throw 'Unsupported search mode.'}
  $body
@@ -138,16 +139,25 @@ function Invoke-S1EventWire {
   $request.Headers.Authorization=[Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer',$plain);$request.Headers.Accept.ParseAdd('application/json')
   if($Operation -eq 'Launch'){$request.Content=[Net.Http.StringContent]::new(($Body|ConvertTo-Json -Depth 10 -Compress),[Text.Encoding]::UTF8,'application/json')}
   else{$null=$request.Headers.TryAddWithoutValidation('X-Dataset-Query-Forward-Tag',$Session.EventQueries[$Id].Tag)}
+  $httpWatch=[Diagnostics.Stopwatch]::StartNew()
   $response=$Session.Client.SendAsync($request,$cancel.Token).GetAwaiter().GetResult()
+  $raw=if($response.Content){$response.Content.ReadAsStringAsync().GetAwaiter().GetResult()}else{''}
+  $httpWatch.Stop();$decodeWatch=[Diagnostics.Stopwatch]::StartNew()
   $tag='';$values=$null;if($response.Headers.TryGetValues('X-Dataset-Query-Forward-Tag',[ref]$values)){$tag=@($values)[0]}
   $status=[int]$response.StatusCode;$data=$null;$valid=$true;$reason=''
-  if($status -eq 200){try{$raw=$response.Content.ReadAsStringAsync().GetAwaiter().GetResult();$data=Protect-S1EventValue ($raw|ConvertFrom-Json -Depth 64 -ErrorAction Stop) $Session}catch{$valid=$false}}
-  elseif($status -ge 400){try{$errorBody=Protect-S1EventValue ($response.Content.ReadAsStringAsync().GetAwaiter().GetResult()|ConvertFrom-Json -Depth 64 -ErrorAction Stop) $Session;$reason=Get-S1QueryErrorText $errorBody}catch{$reason=''}}
-  [pscustomobject]@{Status=$status;Body=$data;Valid=$valid;Tag=$tag;Reason=$reason}
+  if($status -eq 200){try{$data=Protect-S1EventValue ($raw|ConvertFrom-Json -Depth 64 -ErrorAction Stop) $Session}catch{$valid=$false}}
+  elseif($status -ge 400){try{$errorBody=Protect-S1EventValue ($raw|ConvertFrom-Json -Depth 64 -ErrorAction Stop) $Session;$reason=Get-S1QueryErrorText $errorBody}catch{$reason=''}}
+  $decodeWatch.Stop()
+  [pscustomobject]@{Status=$status;Body=$data;Valid=$valid;Tag=$tag;Reason=$reason;HttpMilliseconds=$httpWatch.Elapsed.TotalMilliseconds;DecodeMilliseconds=$decodeWatch.Elapsed.TotalMilliseconds}
  }catch{throw 'Event Search HTTPS request failed (connection/TLS/timeout/response limit/token format). Launch was not automatically retried; server-side query ownership may be unknown.'}
  finally{if($response){$response.Dispose()};if($request){$request.Headers.Authorization=$null;$request.Dispose()};$cancel.Dispose();$plain='';if($pointer -ne [IntPtr]::Zero){[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)}}
 }
 function Wait-S1EventPoll {Start-Sleep -Seconds 1}
+function Add-S1QueryTiming($Timing,$Reply) {
+ if($Reply.PSObject.Properties['HttpMilliseconds'] -and $Reply.PSObject.Properties['DecodeMilliseconds']){
+  $Timing.HttpMilliseconds+=$Reply.HttpMilliseconds;$Timing.DecodeMilliseconds+=$Reply.DecodeMilliseconds;$Timing.TimedResponses++
+ }
+}
 function Remove-S1OwnedQuery($Session,[string]$Id) {
  $reply=Invoke-S1EventWire $Session Delete -Id $Id
  if($reply.Status -in @(204,404)){$Session.EventQueries.Remove($Id);return $(if($reply.Status -eq 204){'Deleted'}else{'Already absent'})}
@@ -156,9 +166,11 @@ function Remove-S1OwnedQuery($Session,[string]$Id) {
 function Read-S1QueryPage {
  param($Session,$Body,[Diagnostics.Stopwatch]$Watch,[int]$BudgetSeconds)
  $id='';$result=$null;$errorText='';$cleanup='No registered query';$complete=$false
- $diagnostics=[pscustomobject]@{Polls=0;Initial=$null;Latest=$null;Readiness='Pending'}
+ $timing=[pscustomobject]@{HttpMilliseconds=0.0;DecodeMilliseconds=0.0;PollWaitMilliseconds=0.0;CleanupMilliseconds=0.0;TimedResponses=0}
+ $diagnostics=[pscustomobject]@{Polls=0;Initial=$null;Latest=$null;Readiness='Pending';Timing=$timing}
  try{
   $reply=Invoke-S1EventWire $Session Launch -Body $Body
+  Add-S1QueryTiming $timing $reply
   if($reply.Status -ne 200){throw ((Format-S1QueryHttpError $reply 'launch')+' No launch retry was made.')}
   if(-not $reply.Valid -or -not $reply.Body){throw 'Malformed query launch response; query ownership is unknown.'}
   $result=Resolve-S1QueryResult $reply.Body
@@ -182,11 +194,12 @@ function Read-S1QueryPage {
    $unfinished=($null -ne $done -and $null -ne $total -and $done -lt $total)
    if($null -ne $result.data -and -not $unfinished){$complete=$true;$diagnostics.Readiness=$(if($null -ne $done -and $null -ne $total){'DataWithFinishedProgress'}else{'DataWithoutProgress'});break}
    if($Watch.Elapsed.TotalSeconds -ge $BudgetSeconds){throw 'Search time budget reached; completed earlier pages retained.'}
-   Wait-S1EventPoll
+   $pause=[Diagnostics.Stopwatch]::StartNew();try{Wait-S1EventPoll}finally{$timing.PollWaitMilliseconds+=$pause.Elapsed.TotalMilliseconds}
    # Request results from step zero each time. Advancing lastStepSeen could omit earlier
    # result-bearing steps when only the final response is consumed by our page reader.
    $diagnostics.Polls++
    $reply=Invoke-S1EventWire $Session Poll -Id $id -LastStep 0
+   Add-S1QueryTiming $timing $reply
    if($reply.Status -ne 200){throw ((Format-S1QueryHttpError $reply 'polling')+' Results are incomplete.')}
    if(-not $reply.Valid -or -not $reply.Body){throw 'Malformed poll response; no other query will be followed.'}
    $polled=Resolve-S1QueryResult $reply.Body
@@ -196,7 +209,8 @@ function Read-S1QueryPage {
  }catch [System.Management.Automation.PipelineStoppedException]{throw}catch [OperationCanceledException]{throw}catch{$errorText=$_.Exception.Message}
  finally{
   if($id -and $Session.EventQueries.ContainsKey($id)){
-   try{$cleanup=Remove-S1OwnedQuery $Session $id}catch{$cleanup='UNKNOWN';$errorText+=' '+$_.Exception.Message}
+   $cleanupWatch=[Diagnostics.Stopwatch]::StartNew()
+   try{$cleanup=Remove-S1OwnedQuery $Session $id}catch{$cleanup='UNKNOWN';$errorText+=' '+$_.Exception.Message}finally{$timing.CleanupMilliseconds=$cleanupWatch.Elapsed.TotalMilliseconds}
   }
  }
  [pscustomobject]@{Complete=$complete;Cleanup=$cleanup;Error=$errorText.Trim();Result=$result;Diagnostics=$diagnostics}
