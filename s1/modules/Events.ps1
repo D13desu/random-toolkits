@@ -60,6 +60,32 @@ function New-S1EventUri($Session,[ValidateSet('Launch','Poll','Delete')][string]
  if($Operation -eq 'Poll'){if($LastStep -lt 0){throw 'Invalid lastStepSeen.'};$path+='?lastStepSeen='+$LastStep}
  [uri]$path
 }
+# Error envelopes are untrusted. Select only diagnostic strings; never dump a
+# response body, request headers, input values, routing tags or arbitrary objects.
+function Get-S1QueryErrorText($Value) {
+ if($Value -isnot [pscustomobject]){return ''}
+ $parts=[Collections.Generic.List[string]]::new()
+ foreach($container in @($Value,$Value.error)){
+  if(-not $container){continue}
+  if($container -is [string]){$parts.Add($container);continue}
+  foreach($name in @('code','message','detail')){if($container.$name -is [string] -and $container.$name){$parts.Add([string]$container.$name)}}
+  foreach($entry in @($container.details)+@($container.errors)+@($container.detail)){
+   if($parts.Count -ge 12){break}
+   if($entry -is [string]){if($entry){$parts.Add($entry)};continue}
+   if(-not $entry){continue}
+   $label=if($entry.field -is [string]){$entry.field+': '}else{''}
+   foreach($name in @('message','msg','detail','title')){if($entry.$name -is [string] -and $entry.$name){$parts.Add($label+[string]$entry.$name)}}
+  }
+ }
+ $text=(@($parts|Select-Object -Unique) -join ' | ') -replace '[\x00-\x1f\x7f-\x9f]',' '
+ if($text.Length -gt 2048){$text=$text.Substring(0,2048)+' [truncated]'}
+ $text
+}
+function Format-S1QueryHttpError($Reply,[string]$Operation) {
+ $category=switch([int]$Reply.Status){400{'Request/query rejected; check fields, schema mode, time and account parameters.'} 401{'SDL credentials rejected.'} 403{'SDL query permission/scope denied.'} 404{'Query endpoint/job unavailable or expired.'} 429{'SDL rate limit reached.'} default{'SDL service/HTTP error.'}}
+ $reason=if($Reply.PSObject.Properties['Reason']){[string]$Reply.Reason}else{''}
+ 'Event Search '+$Operation+' HTTP '+$Reply.Status+'. '+$category+$(if($reason){' Server: '+$reason}else{' No structured server reason returned.'})
+}
 function Invoke-S1EventWire {
  param($Session,[ValidateSet('Launch','Poll','Delete')][string]$Operation,$Body=$null,[string]$Id='',[int]$LastStep=0)
  $uri=New-S1EventUri $Session $Operation $Id $LastStep
@@ -74,9 +100,10 @@ function Invoke-S1EventWire {
   else{$null=$request.Headers.TryAddWithoutValidation('X-Dataset-Query-Forward-Tag',$Session.EventQueries[$Id].Tag)}
   $response=$Session.Client.SendAsync($request,$cancel.Token).GetAwaiter().GetResult()
   $tag='';$values=$null;if($response.Headers.TryGetValues('X-Dataset-Query-Forward-Tag',[ref]$values)){$tag=@($values)[0]}
-  $status=[int]$response.StatusCode;$data=$null;$valid=$true
+  $status=[int]$response.StatusCode;$data=$null;$valid=$true;$reason=''
   if($status -eq 200){try{$raw=$response.Content.ReadAsStringAsync().GetAwaiter().GetResult();$data=Protect-S1EventValue ($raw|ConvertFrom-Json -Depth 64 -ErrorAction Stop) $Session}catch{$valid=$false}}
-  [pscustomobject]@{Status=$status;Body=$data;Valid=$valid;Tag=$tag}
+  elseif($status -ge 400){try{$errorBody=Protect-S1EventValue ($response.Content.ReadAsStringAsync().GetAwaiter().GetResult()|ConvertFrom-Json -Depth 64 -ErrorAction Stop) $Session;$reason=Get-S1QueryErrorText $errorBody}catch{$reason=''}}
+  [pscustomobject]@{Status=$status;Body=$data;Valid=$valid;Tag=$tag;Reason=$reason}
  }catch{throw 'Event Search HTTPS request failed (connection/TLS/timeout/response limit/token format). Launch was not automatically retried; server-side query ownership may be unknown.'}
  finally{if($response){$response.Dispose()};if($request){$request.Headers.Authorization=$null;$request.Dispose()};$cancel.Dispose();$plain='';if($pointer -ne [IntPtr]::Zero){[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)}}
 }
@@ -91,7 +118,7 @@ function Read-S1QueryPage {
  $id='';$result=$null;$errorText='';$cleanup='No registered query';$complete=$false
  try{
   $reply=Invoke-S1EventWire $Session Launch -Body $Body
-  if($reply.Status -ne 200){throw ('Event Search launch HTTP '+$reply.Status+'. Check service-token permission/scope, rate limit and API access. No launch retry was made.')}
+  if($reply.Status -ne 200){throw ((Format-S1QueryHttpError $reply 'launch')+' No launch retry was made.')}
   if(-not $reply.Valid -or -not $reply.Body){throw 'Malformed query launch response; query ownership is unknown.'}
   $result=$reply.Body;$id=[string]$result.id
   if(-not $id -or $id.Length -gt 4096 -or $id -notmatch '^[A-Za-z0-9_+=/-]+$'){throw 'Launch did not return a usable query ID; query ownership is unknown.'}
@@ -106,7 +133,7 @@ function Read-S1QueryPage {
    if($null -ne $result.stepsCompleted){$n=0;if(-not [int]::TryParse([string]$result.stepsCompleted,[ref]$n) -or $n -lt $step){throw 'Invalid/decreasing query progress.'};$step=$n}
    Wait-S1EventPoll
    $reply=Invoke-S1EventWire $Session Poll -Id $id -LastStep $step
-   if($reply.Status -ne 200){throw ('Event Search polling HTTP '+$reply.Status+'. Results are incomplete; query may have expired or access/rate limits changed.')}
+   if($reply.Status -ne 200){throw ((Format-S1QueryHttpError $reply 'polling')+' Results are incomplete.')}
    if(-not $reply.Valid -or -not $reply.Body -or [string]$reply.Body.id -ne $id){throw 'Malformed/mismatched poll response; no other query will be followed.'}
    $result=$reply.Body
   }

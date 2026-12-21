@@ -71,6 +71,25 @@ $originalMenu=${function:Show-PcMenu};$script:pickerCalls=0
 function Show-PcMenu {param($Title,$Items,$State,[switch]$Filterable,$Commands,$HeaderLines);$script:pickerCalls++;if($script:pickerCalls -le 2){return [pscustomobject]@{Action='Select';Item=$Items[$script:pickerCalls-1]}};[pscustomobject]@{Action='Command';Command='D'}}
 try{$picked=Select-S1EventDevices $session;Assert ($picked.Count -eq 2 -and @($picked.uuid|Select-Object -Unique).Count -eq 2) 'Device picker toggles multiple endpoints before completing selection'}finally{Set-Item Function:Show-PcMenu $originalMenu}
 
+# Supplied Swagger BadRequestError: code/message/details[].field/message.
+$handler.Status=400
+$handler.Json='{"code":"invalid_argument","message":"Unknown field i.scheme","details":[{"field":"log.filter","message":"Rejected '+$secret+' and SYNTHETIC-MGMT-SECRET\u001b[31m"}],"headers":{"Authorization":"DO-NOT-EXPORT-HEADER"},"input":{"raw":"DO-NOT-EXPORT-INPUT"}}'
+$reply=Invoke-S1EventWire $session Launch -Body $body
+Assert ($reply.Status -eq 400 -and $reply.Reason -match 'Unknown field i.scheme' -and $reply.Reason -match 'log.filter') 'Structured 400 reason and validation field are exposed'
+Assert ($reply.Reason -notmatch ($secret+'|SYNTHETIC-MGMT-SECRET|DO-NOT-EXPORT') -and $reply.Reason -notmatch '[\x00-\x1f\x7f-\x9f]') 'Error output redacts both credentials, ignores headers/input and strips terminal controls'
+$launchError=Read-S1QueryPage $session $body ([Diagnostics.Stopwatch]::StartNew()) 1
+Assert (-not $launchError.Complete -and $launchError.Error -match 'HTTP 400.*Unknown field i.scheme' -and $session.EventQueries.Count -eq 0) 'Server reason propagates through query lifecycle without retry or unknown-ID cleanup'
+$handler.Json='"DO-NOT-EXPORT-JSON-STRING"'
+$reply=Invoke-S1EventWire $session Launch -Body $body
+Assert (-not $reply.Reason) 'Arbitrary JSON primitive bodies are not treated as diagnostic fields'
+$handler.Json='<html>DO-NOT-EXPORT-HTML</html>'
+$reply=Invoke-S1EventWire $session Launch -Body $body
+Assert (-not $reply.Reason) 'Non-JSON error bodies are never dumped to terminal/manifests'
+$handler.Json='{"message":"'+('x'*6000)+'"}'
+$reply=Invoke-S1EventWire $session Launch -Body $body
+Assert ($reply.Reason.Length -le 2070 -and $reply.Reason.EndsWith('[truncated]')) 'Verbose server reasons are bounded'
+$handler.Status=200
+
 # Lifecycle mock responses use exactly the supplied Swagger QueryResult/LogResultData/TableResultData shapes.
 $originalWire=${function:Invoke-S1EventWire};$script:replies=[Collections.Generic.Queue[object]]::new();$script:calls=[Collections.Generic.List[object]]::new()
 function Reply($Body,$Status=200,$Tag='route-fixture'){[pscustomobject]@{Status=$Status;Valid=$true;Tag=$Tag;Body=$Body}}
