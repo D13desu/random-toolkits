@@ -1,5 +1,11 @@
 # SentinelOne Toolkit changes
 
+## 0.3.3
+
+- Follow the documented Launch/Poll completion contract: non-null data is a ready page even if progress counters lag. Null or omitted data remains pending regardless of counter equality; query errors still take precedence.
+- Keep full-export completion checks separate: explicit cursor exhaustion, resolved range, count uncertainty, output flush and owned-query cleanup remain required. No result-scope widening or request retries added.
+- Add synthetic launch/poll readiness regressions and an integrated page-reader-to-JSON-export test with lagging counters, cursor continuation and cleanup. Live console validation still requires retry.
+
 ## 0.3.2
 
 - Accept the documented root QueryResult or a single data-wrapped QueryResult on launch and poll. Treat omitted/null pending data as pending, never successful empty output.

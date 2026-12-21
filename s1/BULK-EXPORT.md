@@ -24,6 +24,8 @@ The exporter does not accumulate the event dataset in memory. It retains a page,
 
 `Complete=true` requires successful cursor exhaustion, output close/flush, matching resolved time-range evidence, and no count/range uncertainty. Missing range evidence, count discrepancies, malformed pages/cursors, repeated cursors, cleanup failures or API errors cannot become a complete empty result. A server-resolved range that differs from the requested range stops collection rather than silently accepting narrower coverage. Estimated counts are not exact totals.
 
+Version 0.3.3 uses the documented Launch/Poll readiness signal: non-null `data`, rather than equality of progress counters. A ready page with lagging counters is consumed and cursor paging continues; null/omitted data stays pending. Page readiness alone does not certify the full export. This fixes the client-side "Data arrived with incomplete progress counters" rejection. Relaunch and choose a new output filename after an earlier partial attempt.
+
 Even Complete refers only to the API cursor's **token-visible retained telemetry in the selected scope and interval**. It is not an atomic snapshot, proof of all historical logs or proof that absent activity did not occur. Late ingestion, retention changes and backend behavior can affect sequential pages. No live console export was available during implementation.
 
 ## Bounds, errors and cancellation

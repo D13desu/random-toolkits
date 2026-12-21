@@ -1,8 +1,8 @@
 #requires -Version 7.4
-# SentinelOne Toolkit 0.3.2 - read-only management API diagnostics.
+# SentinelOne Toolkit 0.3.3 - read-only management API diagnostics.
 [CmdletBinding()]
 param([switch]$NoMenu)
-$script:S1ToolkitVersion='0.3.2'
+$script:S1ToolkitVersion='0.3.3'
 $script:PcToolkitVersion=$script:S1ToolkitVersion
 $ErrorActionPreference='Stop'
 # BEGIN S1 MENU ENGINE
@@ -723,7 +723,10 @@ function Read-S1QueryPage {
   while($true){
    if($result.error){throw ('Query error: '+([string]$result.error.message -replace '[\x00-\x1f\x7f]',' '))}
    # Some gateways omit null members on pending results. Missing data is pending, never empty success.
-   if($null -ne $result.data){if($null -ne $result.stepsTotal -and $null -ne $result.stepsCompleted -and [int]$result.stepsCompleted -lt [int]$result.stepsTotal){throw 'Data arrived with incomplete progress counters; refusing to label it final.'};$complete=$true;break}
+   # Launch/Poll contract: non-null data is the ready result, up to the configured page limit.
+   # Progress counters are polling metadata, not an additional completion gate. Collection
+   # completeness is checked separately by the LOG cursor/PQ omission and export safeguards.
+   if($null -ne $result.data){$complete=$true;break}
    if($Watch.Elapsed.TotalSeconds -ge $BudgetSeconds){throw 'Search time budget reached; completed earlier pages retained.'}
    if($null -ne $result.stepsCompleted){$n=0;if(-not [int]::TryParse([string]$result.stepsCompleted,[ref]$n) -or $n -lt $step){throw 'Invalid/decreasing query progress.'};$step=$n}
    Wait-S1EventPoll

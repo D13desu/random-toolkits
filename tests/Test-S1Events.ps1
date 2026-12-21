@@ -121,6 +121,14 @@ $script:replies.Enqueue((Reply (Query 'expected' $null 0 1)));$script:replies.En
 $wrongWrapped=Invoke-S1EventSearch $session $plan
 Assert (-not $wrongWrapped.Complete -and ($wrongWrapped.Errors -join ' ') -match 'mismatched' -and $session.EventQueries.Count -eq 0) 'Wrapped poll IDs must exactly match the owned launch ID'
 
+# Non-null data is authoritative per Launch/Poll docs, even with lagging counters.
+$script:calls.Clear();$script:replies.Enqueue((Reply (Query 'ready-launch' ([pscustomobject]@{matches=@((Event 'ready-row' 1700000000000000000));estimatedMatchCount=1}) 1 4)))
+$ready=Invoke-S1EventSearch $session $plan
+Assert ($ready.Complete -and $ready.Results.Count -eq 1 -and $script:calls.Count -eq 2 -and $script:calls[-1].Operation -eq 'Delete') 'Ready launch data with incomplete counters is consumed and the owned query cleaned'
+$script:calls.Clear();$script:replies.Enqueue((Reply (Query 'ready-poll' $null 4 4)));$script:replies.Enqueue((Reply (Query 'ready-poll' ([pscustomobject]@{matches=@();estimatedMatchCount=0}) 4 8)))
+$readyEmpty=Invoke-S1EventSearch $session $plan
+Assert ($readyEmpty.Complete -and $readyEmpty.Results.Count -eq 0 -and $script:calls[1].Step -eq 4 -and $script:calls[-1].Operation -eq 'Delete') 'Equal counters with null data still poll; non-null empty data with lagging counters completes'
+
 $session.EventQueries.Clear();$script:calls.Clear();$script:replies.Enqueue((Reply (Query 'q1' $null 2 4)));$script:replies.Enqueue((Reply (Query 'q1' ([pscustomobject]@{matches=@((Event 'old' 1700000000000000000),(Event 'new' 1700000001000000000));estimatedMatchCount=2}) 4 4)))
 # Two rows fill limit=2: output is conservatively capped and continuation remains possible.
 $report=Invoke-S1EventSearch $session $plan
@@ -150,12 +158,12 @@ $script:replies.Enqueue((Reply $null 403))
 $denied=Invoke-S1EventSearch $session $plan
 Assert (-not $denied.Complete -and $session.Connected -and $session.Token.Length -gt 0) 'SDL permission denial preserves working management diagnostics'
 # Query errors are not an empty success.
-$errorResult=Query 'error' $null;$errorResult.error=[pscustomobject]@{message='Invalid field'};$script:replies.Enqueue((Reply $errorResult))
+$errorResult=Query 'error' ([pscustomobject]@{matches=@();estimatedMatchCount=0});$errorResult.error=[pscustomobject]@{message='Invalid field'};$script:replies.Enqueue((Reply $errorResult))
 $errorReport=Invoke-S1EventSearch $session $plan
-Assert (-not $errorReport.Complete -and ($errorReport.Errors -join ' ') -match 'Invalid field') 'Structured QueryResult.error preserved as a failed search'
+Assert (-not $errorReport.Complete -and ($errorReport.Errors -join ' ') -match 'Invalid field') 'Structured QueryResult.error takes precedence even when data is present'
 # PowerQuery TABLE data, omission flags, arbitrary column names and credential redaction.
 $table=[pscustomobject]@{columns=@([pscustomobject]@{name='endpoint.name';cellType='STRING'},[pscustomobject]@{name='Raw';cellType='STRING'},[pscustomobject]@{name='Console';cellType='STRING'},[pscustomobject]@{name='password';cellType='STRING'});values=@(,@('PC1','raw-column','original-console','sensitive'));warnings=@();omittedEvents=0;discardedArrayItems=0;partialResultsDueToTimeLimit=$false;matchCount=1}
-$script:replies.Enqueue((Reply (Query 'pq1' $table)))
+$script:replies.Enqueue((Reply (Query 'pq1' $table 1 4)))
 $pqReport=Invoke-S1EventSearch $session $pq
 Assert ($pqReport.Complete -and $pqReport.Results[0].Raw -eq 'raw-column' -and $pqReport.Results[0].Console -eq 'original-console') 'PowerQuery preserves column names that overlap wrapper fields'
 Assert ($pqReport.Results[0].password -eq '[REDACTED]' -and $pqReport.Records[0].password -eq '[REDACTED]') 'Sensitive PQ column values redacted in summary and detailed exports'
