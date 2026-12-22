@@ -1,19 +1,21 @@
 # Streaming raw-event JSON export
 
-Use main-menu **7 — Export raw event query to JSON** when you need the full raw event query result across a fixed interval. Option 6's E → JSON still exports only its loaded records, with interactive limits.
+Use main-menu **1 — Export raw EDR events to JSON** for the raw event query across a fixed interval. Its optional preview loads at most 20 events; preview E → JSON exports only that sample.
 
 ## Example: one agent, 400 hours
 
 For `agent.uuid = "fa80aac6bf4d42919cd42f5e861f6937"`:
 
-1. Connect to the console and select option 7.
+1. Connect to the console and select option 1.
 2. Select the inventory device with that exact UUID and press D. The plan includes its reported account ID; there is no name-only/global fallback. Inventory permissions/caps still determine which agents can be selected.
 3. Leave the additional filter blank to export all events for that selected UUID. Alternatively paste the same raw filter; it intersects with the selected UUID/account scope. PowerQuery/grouping pipelines are rejected because this mode exports individual raw events.
 4. Accept **400 hours**, or choose C and explicit UTC start/end timestamps. The end is fixed once, not moved between pages. To reproduce an older console view exactly, copy its absolute time bounds and convert them to UTC; a new relative 400-hour interval will have different endpoints.
 5. Choose **All Data** (default), or optional **EDR field validation**. The API's `scheme=edr` validates field names; it does not select a product/data source. No `i.scheme` predicate is injected: seeing that property in returned records does not establish that it is accepted by the EDR search schema. Product/license/role/retention visibility still applies; this switch does not promise equivalence to the console's product selector. Use All Data when reproducing your raw agent UUID query without extra schema restrictions.
 6. Choose records per API page, default 1,000 (1–5,000). Smaller pages can help when verbose events exceed the existing 8 MiB response limit.
-7. Enter a full `.json` filename or accept a timestamped unique name in the existing local `Random-Toolkits/s1/reports` directory. Reuse an appropriate service-user token or enter a separate masked SDL token, as in option 6.
+7. Enter a full `.json` filename or accept a timestamped unique name in the existing local `Random-Toolkits/s1/reports` directory. Reuse an appropriate service-user token or enter a separate masked SDL token, using main-menu S or the workflow prompt.
 8. Review the exact query, selected accounts/UUIDs, anchored times, schema/filter mode and file path, then explicitly confirm. No query job or output files are created before confirmation (inventory connection/selection can perform existing read-only API calls).
+
+Optionally preview up to 20 events before the final export confirmation. Preview uses the same fixed scope/filter/time interval and a copied plan with a smaller row limit; the full export page size and filenames remain unchanged. No full-export files are created before its final confirmation.
 
 ## Files and completeness
 

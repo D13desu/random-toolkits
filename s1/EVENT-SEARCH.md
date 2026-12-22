@@ -1,16 +1,14 @@
 # Event Search — SentinelOne Toolkit 0.2.0
 
-Main-menu **6 — Event Search across devices** searches raw telemetry or runs PowerQuery TABLE queries across selected endpoints. The existing inventory/threat/health options remain unchanged.
+The main-menu query browser is retired in 0.4.0. Event Search now supports an optional **20-event preview inside raw export (option 1)**. The existing bounded LOG/PQ engine and results viewer remain implementation helpers.
 
-## Workflow
+## Preview workflow
 
-1. Select **6**, then toggle one or more endpoints in the shared arrow/search menu. Press **D** when done. Select 1–20 devices from the token-visible loaded inventory; UUIDs and account IDs must be available. Same-named endpoints are never silently combined. Inventory caps/permissions still limit what can be selected.
-2. Select **raw events / S1QL filter (LOG)** or **PowerQuery TABLE (PQ)**. Enter a single-line expression; blank LOG filter searches all events for the chosen UUIDs. Pipes require PQ mode.
-3. Choose 15 minutes, 1 hour, **4 hours (default)**, 24 hours, or an explicit UTC range. Custom start/end timestamps must end with `Z`; the range is limited to 7 days and cannot end in the future. Both ends are anchored once and sent as epoch-millisecond strings, so paging does not move a relative time window.
-4. Choose 1–10,000 output rows (default 1,000). LOG pages request up to 500 records. PQ appends `| limit <requested+1>` as a truncation sentinel; this limits final output, not the underlying cost of joins/aggregations.
-5. Reuse the connected token **if it is an appropriate service-user token**, or enter a separate masked SDL service token. Main-menu **S** changes the Event Search token. It stays in memory and is cleared on disconnect/console change/quit. A search HTTP 401 clears only the rejected search credential; the working MGMT connection is retained.
-6. Review the exact scoped query, account IDs, time window and limit, then confirm **Run**. No query is submitted before confirmation.
-7. Browse the loaded results; select a row for complete event/table data. **D** shows scope, errors, warnings, server query diagnostics and cleanup outcomes. **E** exports JSON/CSV using the existing no-overwrite exporter. Export includes loaded rows hidden by the screen text filter.
+1. Select raw export, choose 1–20 token-visible device UUIDs/accounts, a filter, the fixed time interval, schema mode, page size and destination.
+2. Answer Y to preview. The toolkit copies the export plan and changes only the preview limit to 20; account/device scope, expression and start/end remain identical, including a 400-hour export window. It launches a read query only after this explicit choice.
+3. Browse the limited sample, inspect scope/errors with D or export the loaded sample with E. A sample is not a full export. Return to the workflow and confirm the full export separately; preview never creates/reserves the full output files or changes its page size.
+
+SDL credentials, permission checks, owned-query cleanup, scope/retention caveats and all wire-contract rules below still apply. The private legacy interactive plan builder limits custom queries to seven days; that does not restrict a preview copied from a valid bulk plan.
 
 Example filters (device UUID restrictions are added automatically):
 
@@ -31,7 +29,7 @@ The builder preserves quoted pipe characters and scopes the leading filter with 
 
 ## Browser query builder
 
-Reusable presets live in the [browser PowerQuery builder](../s1-query/README.md), at `/s1-query/`. Build/copy queries there, then paste them into SentinelOne or into option 6 here. Use PQ mode for summaries and LOG mode for the optional Events filter. The CLI continues to apply selected account IDs/UUIDs, an anchored time range, output limit and final confirmation, and retains JSON/CSV exports. Browser device filters intersect with CLI device filters. Incident queries also constrain `event.time`; choose a CLI/console time window covering the incident because both windows apply.
+Reusable presets live in the [browser PowerQuery builder](../s1-query/README.md), at `/s1-query/`. Build/copy queries there, then paste PowerQuery summaries into SentinelOne. Raw Events filters can be used in CLI raw export and its preview. The CLI continues to apply selected account IDs/UUIDs, an anchored time range, output limit and final confirmation, and retains JSON/CSV exports. Browser device filters intersect with CLI device filters. Incident queries also constrain `event.time`; choose a CLI/console time window covering the incident because both windows apply.
 
 ## API contract and authentication
 
@@ -65,7 +63,7 @@ A full client row cap is conservatively partial because further events may exist
 
 ## Full raw-query export
 
-For exports exceeding the interactive row/time bounds, use main-menu **7**. It streams raw LOG pages into a JSON array with a completion manifest, supports the 400-hour use case, and keeps the interactive browser/exporter unchanged. See [Bulk raw export](BULK-EXPORT.md). A normal **E → JSON** export contains only the loaded dataset, even if its query matched many more events.
+For exports exceeding the interactive row/time bounds, use main-menu **1**. It streams raw LOG pages into a JSON array with a completion manifest, supports the 400-hour use case, and offers a bounded preview inside that workflow. See [Bulk raw export](BULK-EXPORT.md). A normal **E → JSON** export contains only the loaded dataset, even if its query matched many more events.
 
 ## Bounds and failures
 

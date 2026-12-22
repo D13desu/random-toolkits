@@ -1,8 +1,8 @@
 # SentinelOne Toolkit launcher; downloads and verifies code before any token prompt.
 & {
  $ErrorActionPreference='Stop'
- $toolkitVersion='0.3.10'
- $expectedHash='A3A2841650D8C4BA747A745882C02C51E24364E8BF2B120BE0A583CF8DBB7363'
+ $toolkitVersion='0.4.0'
+ $expectedHash='33EF7363B151C5F72513FB792383BBEE0554E2B1BCC3273AB03DC16622A0B0E3'
  if($PSVersionTable.PSVersion -lt [version]'7.4'){throw 'PowerShell 7.4+ is required. Open pwsh and retry.'}
  $root=[Environment]::GetFolderPath('LocalApplicationData');if(-not $root){$root=Join-Path $HOME '.local/share'}
  $directory=Join-Path $root ('Random-Toolkits/s1/'+$toolkitVersion)

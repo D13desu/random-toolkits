@@ -216,15 +216,34 @@ public class S1PartialWriteFixture : FileStream {
   $fault=Get-Content ($faultPath+'.manifest.json') -Raw|ConvertFrom-Json;$faultRows=@(Get-Content $faultPath -Raw|ConvertFrom-Json -ErrorAction Stop)
   Assert ($script:faultStream.Fired -and $fault.State -eq 'CANCELLED' -and $fault.JsonClosed -and -not $fault.Complete -and $fault.ExportedEvents -eq 1 -and $faultRows.Count -eq 1 -and $faultRows[0].cursor -eq 'saved-page') 'Rollback removes the unfinished page and its comma, preserving exactly the committed records as valid JSON'
  }finally{Set-Item Function:New-S1ExportFile $savedNewFile;Set-Item Function:Wait-S1EventPoll $savedPause}
+ # Export preview reuses the anchored plan and changes only its own row limit.
+ $savedSearch=${function:Invoke-S1EventSearch};$savedResults=${function:Show-S1EventResults}
+ function Invoke-S1EventSearch($Session,$Plan){$script:previewPlan=$Plan;[pscustomobject]@{Query=$Plan}}
+ function Show-S1EventResults($Report,$Title){$script:previewTitle=$Title}
+ try{
+  $originalLimit=$plan.Limit;Show-S1BulkPreview $session $plan
+  Assert ($plan.Limit -eq $originalLimit -and $script:previewPlan.Limit -eq 20 -and $script:previewPlan.Query -ceq $plan.Query -and $script:previewPlan.StartMs -eq $plan.StartMs -and $script:previewPlan.EndMs -eq $plan.EndMs -and ($script:previewPlan.DeviceUuids -join ',') -eq ($plan.DeviceUuids -join ',') -and $script:previewTitle -match 'preview') 'Preview uses the exact export query/scope and 400-hour anchored range without mutating its full-export limit'
+ }finally{Set-Item Function:Invoke-S1EventSearch $savedSearch;Set-Item Function:Show-S1EventResults $savedResults}
  # Declined UI confirmation must not reserve files or submit a search.
  $originalHost=${function:Read-Host};$originalSelect=${function:Select-S1EventDevices}
  $script:answers=[Collections.Generic.Queue[string]]::new()
  $declined=Join-Path $temp 'declined.json'
- foreach($answer in @('','400','','200',$declined,'N')){$script:answers.Enqueue($answer)}
+ foreach($answer in @('','400','','200',$declined,'N','N')){$script:answers.Enqueue($answer)}
  function Read-Host {param($Prompt);if(-not $script:answers.Count){throw 'Unexpected UI prompt'};$script:answers.Dequeue()}
  function Select-S1EventDevices {param($Session);return ,$devices}
  try{$count=$script:requests.Count;Start-S1BulkExport $session;Assert (-not (Test-Path $declined) -and $script:requests.Count -eq $count -and $script:answers.Count -eq 0) 'Bulk preview requires explicit confirmation before reserving files or launching a query'}
  finally{if($originalHost){Set-Item Function:Read-Host $originalHost}else{Remove-Item Function:Read-Host};Set-Item Function:Select-S1EventDevices $originalSelect}
+ # Opting into preview still requires a separate final export confirmation.
+ $savedHost=${function:Read-Host};$savedSelect=${function:Select-S1EventDevices};$savedPreview=${function:Show-S1BulkPreview}
+ $script:answers=[Collections.Generic.Queue[string]]::new();$script:previewCalls=0;$previewDeclined=Join-Path $temp 'preview-declined.json'
+ foreach($answer in @('','400','','1000',$previewDeclined,'Y','N')){$script:answers.Enqueue($answer)}
+ function Read-Host {param($Prompt);if(-not $script:answers.Count){throw 'Unexpected UI prompt'};$script:answers.Dequeue()}
+ function Select-S1EventDevices($Session){return ,$devices}
+ function Show-S1BulkPreview($Session,$Plan){$script:previewCalls++;Assert ($Plan.Limit -eq 1000) 'Preview receives the full plan before making its bounded copy'}
+ try{
+  $count=$script:requests.Count;Start-S1BulkExport $session
+  Assert ($script:previewCalls -eq 1 -and $script:answers.Count -eq 0 -and $script:requests.Count -eq $count -and -not (Test-Path $previewDeclined) -and -not (Test-Path ($previewDeclined+'.manifest.json'))) 'Preview opt-in does not authorize full export or reserve its files when final confirmation is declined'
+ }finally{if($savedHost){Set-Item Function:Read-Host $savedHost}else{Remove-Item Function:Read-Host};Set-Item Function:Select-S1EventDevices $savedSelect;Set-Item Function:Show-S1BulkPreview $savedPreview}
  $script:pages.Enqueue('HTTP 401 fixture-event-secret')
  $rejected=Export-S1RawEvents $session $plan (Join-Path $temp 'rejected.json')
  $rejectedText=Get-Content $rejected.Manifest -Raw

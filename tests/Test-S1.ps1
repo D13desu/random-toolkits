@@ -115,6 +115,21 @@ try{
  Assert (([IO.File]::ReadAllText($csv)) -match "'=FORMULA") 'CSV formula-like cells neutralized'
  Assert (Throws {Export-S1Report $report $json JSON}) 'Exports do not overwrite existing files'
 }finally{Remove-Item -LiteralPath $temp -Recurse -Force}
+# Snapshot workflows export fresh data directly and retain partial coverage metadata.
+$savedCache=${function:Get-S1CachedSnapshot};$savedExport=${function:Show-S1Export};$savedReturn=${function:Wait-S1MenuReturn}
+$script:snapshotCalls=[Collections.Generic.List[object]]::new();$script:reports=[Collections.Generic.List[object]]::new()
+function Get-S1CachedSnapshot($Session,$Resource,[switch]$Refresh){
+ $script:snapshotCalls.Add([pscustomobject]@{Resource=$Resource;Refresh=[bool]$Refresh})
+ $raw=if($Resource -eq 'agents'){[pscustomobject]@{id='a';computerName='PC1'}}else{[pscustomobject]@{id='t';threatInfo=[pscustomobject]@{incidentStatus='unresolved';threatName='Fixture'}}}
+ [pscustomobject]@{Origin=$Session.Origin;Records=@($raw);Complete=$false;HasMore=$true;StartedUtc='2026-01-01T00:00:00Z';FinishedUtc='2026-01-01T00:01:00Z';ReportedTotal=2;Pages=1;MaxItems=1;Errors=@('Fixture record cap');Scope='Fixture token-visible scope'}
+}
+function Show-S1Export($Report){$script:reports.Add($Report)}
+function Wait-S1MenuReturn {}
+try{
+ Start-S1SnapshotExport $session Inventory;Start-S1SnapshotExport $session Threats
+ Assert ($script:snapshotCalls.Count -eq 2 -and $script:snapshotCalls[0].Resource -eq 'agents' -and $script:snapshotCalls[1].Resource -eq 'threats' -and @($script:snapshotCalls|Where-Object {-not $_.Refresh}).Count -eq 0) 'Inventory and active-threat exports refresh their API snapshots without opening a diagnostic browser'
+ Assert ($script:reports.Count -eq 2 -and -not $script:reports[0].Complete -and $script:reports[0].HasMore -and $script:reports[0].Records.Count -eq 1 -and $script:reports[1].View -eq 'Threats' -and $script:reports[1].Results[0].IncidentStatus -eq 'unresolved') 'Direct snapshot exports preserve native records, active-threat scope and partial coverage'
+}finally{Set-Item Function:Get-S1CachedSnapshot $savedCache;Set-Item Function:Show-S1Export $savedExport;Set-Item Function:Wait-S1MenuReturn $savedReturn}
 Disconnect-S1Session $session
 
 # Root-menu connection replacement/cancellation and Ctrl+C clear session credentials and cached scope.
@@ -125,8 +140,15 @@ $script:connectSessions=[Collections.Generic.Queue[object]]::new();$script:conne
 $script:rootChoices=[Collections.Generic.Queue[object]]::new()
 foreach($command in @('C','C')){$script:rootChoices.Enqueue([pscustomobject]@{Action='Command';Command=$command})}
 function Connect-S1Console {$script:connectSessions.Dequeue()}
-function Show-PcMenu {if($script:rootChoices.Count){return $script:rootChoices.Dequeue()};throw [OperationCanceledException]::new('Windows Toolkit quit requested.')}
-Start-S1Toolkit
+function Show-PcMenu {param($Title,$Items,$State,$Commands,$HeaderLines);$script:rootItems=$Items;$script:rootCommands=$Commands;if($script:rootChoices.Count){return $script:rootChoices.Dequeue()};throw [OperationCanceledException]::new('Windows Toolkit quit requested.')}
+$script:routes=[Collections.Generic.List[string]]::new()
+foreach($id in @('BulkExport','InventoryExport','ThreatExport')){$script:rootChoices.Enqueue([pscustomobject]@{Action='Select';Item=[pscustomobject]@{Id=$id}})}
+$savedBulk=${function:Start-S1BulkExport};$savedSnapshot=${function:Start-S1SnapshotExport}
+function Start-S1BulkExport($Session){$script:routes.Add('BulkExport')}
+function Start-S1SnapshotExport($Session,$View){$script:routes.Add($View)}
+try{Start-S1Toolkit}finally{Set-Item Function:Start-S1BulkExport $savedBulk;Set-Item Function:Start-S1SnapshotExport $savedSnapshot}
+Assert (($script:rootItems.Id -join ',') -eq 'BulkExport,InventoryExport,ThreatExport' -and ($script:routes -join ',') -eq 'BulkExport,Inventory,Threats') 'Main menu exposes only the three export workflows and routes each selection correctly'
+Assert ($script:rootCommands.ContainsKey('C') -and $script:rootCommands.ContainsKey('D') -and $script:rootCommands.ContainsKey('L') -and $script:rootCommands.ContainsKey('S')) 'Connection, disconnect, snapshot record limit and SDL token controls remain available'
 Assert (-not $first.Connected -and -not $second.Connected -and $first.Cache.Count -eq 0 -and $second.Cache.Count -eq 0) 'Console changes and quit dispose credentials and clear tenant caches'
 Assert ((Get-PcMenuHeading 'Main menu') -like 'SENTINELONE TOOLKIT*') 'Shared menu uses SentinelOne heading without modifying other toolkits'
 

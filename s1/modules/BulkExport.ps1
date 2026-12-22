@@ -147,6 +147,13 @@ function Export-S1RawEvents {
  }
  $summary
 }
+function Show-S1BulkPreview($Session,$Plan) {
+ # Shallow-copy the plan: only the preview row limit changes, never the export plan.
+ $preview=$Plan.PSObject.Copy();$preview.Limit=20
+ Write-Host 'Preview only: up to 20 events from the exact selected scope/filter/time range. The full export plan is unchanged.' -ForegroundColor Cyan
+ $report=Invoke-S1EventSearch $Session $preview
+ Show-S1EventResults $report 'Export query preview (up to 20 events)'
+}
 function Start-S1BulkExport($Session) {
  $devices=Select-S1EventDevices $Session;if(-not $devices.Count){return}
  $expression=Read-Host 'Raw S1QL filter [Enter: all events for selected devices]; B back'
@@ -177,6 +184,10 @@ function Start-S1BulkExport($Session) {
  (Protect-S1EventValue $plan $Session)|ConvertTo-Json -Depth 10|Out-Host
  Write-Host ('Output: '+$path+' | manifest: '+$path+'.manifest.json')
  Write-Host 'Streams full redacted raw records until cursor exhaustion. No row cap; 24h collection budget plus in-flight request/cleanup. Retention/permissions/API limits still apply. Ctrl+C retains partial files. No automatic resume.'
+ $previewChoice=(Read-Host 'Preview up to 20 events before exporting? [y/N]; B back').Trim()
+ if($previewChoice -match '^(?i:b|q)$'){return}
+ if($previewChoice -match '^(?i:y|yes)$'){Show-S1BulkPreview $Session $plan}
+ elseif($previewChoice -and $previewChoice -notmatch '^(?i:n|no)$'){throw 'Choose Y, N or B.'}
  if((Read-Host 'Start raw export? [y/N]') -notmatch '^(?i:y|yes)$'){return}
  Export-S1RawEvents $Session $plan $path|Format-List|Out-Host
  Wait-S1MenuReturn
