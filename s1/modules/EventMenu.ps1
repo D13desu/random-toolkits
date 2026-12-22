@@ -39,7 +39,7 @@ function Read-S1EventPlan($Devices) {
  $text=(Read-Host 'Maximum result rows, 1-10000 [1000]').Trim();$limit=1000;if($text -and (-not [int]::TryParse($text,[ref]$limit) -or $limit -lt 1 -or $limit -gt 10000)){throw 'Choose 1-10000.'}
  New-S1EventPlan -Devices $Devices -Start $start -End $end -Mode $mode -Expression $expression -Limit $limit
 }
-function Show-S1EventResults($Report) {
+function Show-S1EventResults($Report,[string]$Title='Event Search results') {
  $state=@{}
  while($true){
   $items=@(for($i=0;$i -lt $Report.Results.Count;$i++){
@@ -48,7 +48,7 @@ function Show-S1EventResults($Report) {
    else{$label=(@($row.PSObject.Properties|Select-Object -First 3|ForEach-Object {$_.Name+'='+[string]$_.Value}) -join ' | ');$detail='PowerQuery result row (may be aggregated)'}
    [pscustomobject]@{Id=[string]$i;Label=$(if($label){$label}else{'Result '+($i+1)});Detail=$detail;Record=$row;Raw=$Report.Records[$i]}
   })
-  $choice=Show-PcMenu -Title 'Event Search results' -Items $items -State $state -Filterable -Commands @{D='Scope/errors';E='Export'} -HeaderLines @(
+  $choice=Show-PcMenu -Title $Title -Items $items -State $state -Filterable -Commands @{D='Scope/errors';E='Export'} -HeaderLines @(
    ($Report.Console+' | '+$Report.Query.Mode+' | complete within query scope: '+$Report.Complete),('Rows: '+$Report.Results.Count+' | pages: '+$Report.Pages+' | estimated matches: '+$Report.EstimatedMatchCount),
    ($Report.Query.StartUtc+' to '+$Report.Query.EndUtc),('Cleanup: '+($Report.Cleanup -join ', ')+' | errors: '+$Report.Errors.Count+' | warnings: '+$Report.Warnings.Count),'Select: full row/event | D: query/scope/errors | E: JSON/CSV (all loaded rows, including text-filtered-out rows)') -EmptyMessage 'No loaded results; inspect query, permissions, retention and coverage before drawing conclusions.'
   if($choice.Action -eq 'Back'){return}

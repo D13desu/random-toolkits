@@ -1,5 +1,12 @@
 # SentinelOne Toolkit changes
 
+## 0.4.0
+
+- Replace console-style status/browsing entries with three export workflows: raw EDR JSON, endpoint inventory JSON/CSV and active-threat snapshot JSON/CSV. Preserve connection/token controls and internal device discovery; label the MGMT record limit separately from uncapped EDR collection.
+- Fold Event Search browsing into an optional 20-event raw-export preview using an unchanged copy of the exact selected scope/filter/time range. Full export still requires independent confirmation and no destination files are reserved by preview.
+- Refresh inventory/threat snapshots before direct export and preserve native records, active-only filtering, coverage/error metadata, caps, formula-safe CSV and no-overwrite behavior. Retain low-level diagnostic/query helpers for compatibility; no resume/time-splitting/queue features added.
+- Update the site card, documentation and synthetic menu-routing, snapshot-export, preview-isolation and confirmation tests.
+
 ## 0.3.10
 
 - Finalize engine pipeline stops as CANCELLED even when PowerShell bypasses the cancellation catch. Record an explicit interrupted event count and make a best-effort direct-host summary when normal pipeline output is discarded.

@@ -1,8 +1,8 @@
 #requires -Version 7.4
-# SentinelOne Toolkit 0.3.10 - read-only management API diagnostics.
+# SentinelOne Toolkit 0.4.0 - read-only management API diagnostics.
 [CmdletBinding()]
 param([switch]$NoMenu)
-$script:S1ToolkitVersion='0.3.10'
+$script:S1ToolkitVersion='0.4.0'
 $script:PcToolkitVersion=$script:S1ToolkitVersion
 $ErrorActionPreference='Stop'
 # BEGIN S1 MENU ENGINE
@@ -545,7 +545,7 @@ function Get-S1UnknownCount($Snapshot,[string]$View) {
  @($all|Where-Object {$_.ManagementActive -eq 'UNKNOWN' -or $_.UpToDate -eq 'UNKNOWN'}).Count
 }
 function New-S1ExportReport($Snapshot,[string]$View,[object[]]$Rows) {
- [pscustomobject]@{SchemaVersion=1;ToolkitVersion=$script:S1ToolkitVersion;Type='SentinelOneReadOnly';View=$View;Console=$Snapshot.Origin;StartedUtc=$Snapshot.StartedUtc;FinishedUtc=$Snapshot.FinishedUtc;Complete=$Snapshot.Complete;HasMore=$Snapshot.HasMore;LoadedApiRecords=@($Snapshot.Records).Count;DisplayedDiagnosticRows=$Rows.Count;UnknownStatusApiRecords=(Get-S1UnknownCount $Snapshot $View);ReportedTotal=$Snapshot.ReportedTotal;Pages=$Snapshot.Pages;MaxItems=$Snapshot.MaxItems;Scope=$Snapshot.Scope;Errors=@($Snapshot.Errors);Results=@($Rows|Select-Object * -ExcludeProperty Raw);Records=@($Rows|ForEach-Object {$_.Raw});Notes=@('Export includes the diagnostic dataset, including rows hidden by the screen text filter.','Secret-like response fields (including license keys) are redacted; API token/session objects are never exported.','Offline/outdated use reported boolean flags, not guessed versions or last-seen thresholds. Retired agents are excluded only from Offline view.','Isolation flag and network status are separate reported signals; management activity is not network isolation or independent enforcement proof.','Active incidents mean unresolved/in_progress workflow status, not proof of currently running malware; unknown statuses are included for review.')}
+ [pscustomobject]@{SchemaVersion=1;ToolkitVersion=$script:S1ToolkitVersion;Type='SentinelOneReadOnly';View=$View;Console=$Snapshot.Origin;StartedUtc=$Snapshot.StartedUtc;FinishedUtc=$Snapshot.FinishedUtc;Complete=$Snapshot.Complete;HasMore=$Snapshot.HasMore;LoadedApiRecords=@($Snapshot.Records).Count;DisplayedDiagnosticRows=$Rows.Count;UnknownStatusApiRecords=(Get-S1UnknownCount $Snapshot $View);ReportedTotal=$Snapshot.ReportedTotal;Pages=$Snapshot.Pages;MaxItems=$Snapshot.MaxItems;Scope=$Snapshot.Scope;Errors=@($Snapshot.Errors);Results=@($Rows|Select-Object * -ExcludeProperty Raw);Records=@($Rows|ForEach-Object {$_.Raw});Notes=@('Snapshot export includes the loaded API dataset selected by this workflow; inspect record/page caps and errors for coverage.','Secret-like response fields (including license keys) are redacted; API token/session objects are never exported.','Offline/outdated use reported boolean flags, not guessed versions or last-seen thresholds. Retired agents are excluded only from Offline view.','Isolation flag and network status are separate reported signals; management activity is not network isolation or independent enforcement proof.','Active incidents mean unresolved/in_progress workflow status, not proof of currently running malware; unknown statuses are included for review.')}
 }
 function Export-S1Report($Report,[string]$Path,[ValidateSet('JSON','CSV')][string]$Format='JSON') {
  $full=[IO.Path]::GetFullPath($Path)
@@ -909,7 +909,7 @@ function Read-S1EventPlan($Devices) {
  $text=(Read-Host 'Maximum result rows, 1-10000 [1000]').Trim();$limit=1000;if($text -and (-not [int]::TryParse($text,[ref]$limit) -or $limit -lt 1 -or $limit -gt 10000)){throw 'Choose 1-10000.'}
  New-S1EventPlan -Devices $Devices -Start $start -End $end -Mode $mode -Expression $expression -Limit $limit
 }
-function Show-S1EventResults($Report) {
+function Show-S1EventResults($Report,[string]$Title='Event Search results') {
  $state=@{}
  while($true){
   $items=@(for($i=0;$i -lt $Report.Results.Count;$i++){
@@ -918,7 +918,7 @@ function Show-S1EventResults($Report) {
    else{$label=(@($row.PSObject.Properties|Select-Object -First 3|ForEach-Object {$_.Name+'='+[string]$_.Value}) -join ' | ');$detail='PowerQuery result row (may be aggregated)'}
    [pscustomobject]@{Id=[string]$i;Label=$(if($label){$label}else{'Result '+($i+1)});Detail=$detail;Record=$row;Raw=$Report.Records[$i]}
   })
-  $choice=Show-PcMenu -Title 'Event Search results' -Items $items -State $state -Filterable -Commands @{D='Scope/errors';E='Export'} -HeaderLines @(
+  $choice=Show-PcMenu -Title $Title -Items $items -State $state -Filterable -Commands @{D='Scope/errors';E='Export'} -HeaderLines @(
    ($Report.Console+' | '+$Report.Query.Mode+' | complete within query scope: '+$Report.Complete),('Rows: '+$Report.Results.Count+' | pages: '+$Report.Pages+' | estimated matches: '+$Report.EstimatedMatchCount),
    ($Report.Query.StartUtc+' to '+$Report.Query.EndUtc),('Cleanup: '+($Report.Cleanup -join ', ')+' | errors: '+$Report.Errors.Count+' | warnings: '+$Report.Warnings.Count),'Select: full row/event | D: query/scope/errors | E: JSON/CSV (all loaded rows, including text-filtered-out rows)') -EmptyMessage 'No loaded results; inspect query, permissions, retention and coverage before drawing conclusions.'
   if($choice.Action -eq 'Back'){return}
@@ -1087,6 +1087,13 @@ function Export-S1RawEvents {
  }
  $summary
 }
+function Show-S1BulkPreview($Session,$Plan) {
+ # Shallow-copy the plan: only the preview row limit changes, never the export plan.
+ $preview=$Plan.PSObject.Copy();$preview.Limit=20
+ Write-Host 'Preview only: up to 20 events from the exact selected scope/filter/time range. The full export plan is unchanged.' -ForegroundColor Cyan
+ $report=Invoke-S1EventSearch $Session $preview
+ Show-S1EventResults $report 'Export query preview (up to 20 events)'
+}
 function Start-S1BulkExport($Session) {
  $devices=Select-S1EventDevices $Session;if(-not $devices.Count){return}
  $expression=Read-Host 'Raw S1QL filter [Enter: all events for selected devices]; B back'
@@ -1117,6 +1124,10 @@ function Start-S1BulkExport($Session) {
  (Protect-S1EventValue $plan $Session)|ConvertTo-Json -Depth 10|Out-Host
  Write-Host ('Output: '+$path+' | manifest: '+$path+'.manifest.json')
  Write-Host 'Streams full redacted raw records until cursor exhaustion. No row cap; 24h collection budget plus in-flight request/cleanup. Retention/permissions/API limits still apply. Ctrl+C retains partial files. No automatic resume.'
+ $previewChoice=(Read-Host 'Preview up to 20 events before exporting? [y/N]; B back').Trim()
+ if($previewChoice -match '^(?i:b|q)$'){return}
+ if($previewChoice -match '^(?i:y|yes)$'){Show-S1BulkPreview $Session $plan}
+ elseif($previewChoice -and $previewChoice -notmatch '^(?i:n|no)$'){throw 'Choose Y, N or B.'}
  if((Read-Host 'Start raw export? [y/N]') -notmatch '^(?i:y|yes)$'){return}
  Export-S1RawEvents $Session $plan $path|Format-List|Out-Host
  Wait-S1MenuReturn
@@ -1172,36 +1183,17 @@ function Show-S1Export($Report) {
  }
  Write-Host ('Saved: '+(Export-S1Report $Report $path $format)) -ForegroundColor Green
 }
-function Show-S1Diagnostic($Session,[ValidateSet('Inventory','Offline','Threats','Health','Isolation')][string]$View) {
- $resource=if($View -eq 'Threats'){'threats'}else{'agents'};$snapshot=Get-S1CachedSnapshot $Session $resource;$state=@{}
- while($true){
-  $records=Get-S1ViewRows $snapshot $View
-  $rows=@(for($i=0;$i -lt $records.Count;$i++){
-   $row=$records[$i]
-   if($View -eq 'Threats'){$label=$row.Computer+' | '+$row.Threat;$detail=$row.IncidentStatus+' | mitigation '+$row.MitigationStatus+' | '+$row.Classification+' | '+$row.Id}
-   else{
-    $label=$row.Computer+' | '+$row.Site+' | '+$row.AgentVersion
-    $detail=switch($View){'Isolation'{'Quarantine: '+$row.Isolation+' | networkStatus: '+$row.NetworkStatus+' | active: '+$row.ManagementActive} 'Health'{'Active: '+$row.ManagementActive+' | infected: '+$row.Infected+' | threats: '+$row.ActiveThreats+' | state: '+$row.OperationalState+' | actions: '+$row.ActionsNeeded} default{'Active: '+$row.ManagementActive+' | up to date: '+$row.UpToDate+' | last active: '+$row.LastActive+' | retired: '+$row.RetirementStatus}}
-   }
-   [pscustomobject]@{Id=[string]$i;Label=$label;Detail=$detail;Record=$row}
-  })
-  $coverage=if($snapshot.Complete){'API cursor exhausted (token-visible scope)'}else{'PARTIAL / UNKNOWN coverage; inspect D'}
-  $unknown=Get-S1UnknownCount $snapshot $View
-  $choice=Show-PcMenu -Title $View -Items $rows -State $state -Filterable -Commands @{R='Refresh';E='Export';D='Coverage'} -HeaderLines @(
-   ($Session.Origin+' | '+$coverage),('API records: '+@($snapshot.Records).Count+' | view rows: '+$rows.Count+' | reported total: '+$snapshot.ReportedTotal+' | unknown fields/status rows: '+$unknown),
-   ('Collected UTC: '+$snapshot.FinishedUtc+' | '+@($snapshot.Errors).Count+' coverage/error messages'),
-   'R: refresh | D: scope/errors | E: export diagnostic dataset (including text-filtered-out rows).',
-   'Reported flags only. Empty/partial results do not prove no threats, offline agents or isolation.') -EmptyMessage 'No matching loaded records. Check coverage, permissions and unknown fields.'
-  if($choice.Action -eq 'Back'){return}
-  if($choice.Action -eq 'Select'){$choice.Item.Record|ConvertTo-Json -Depth 40|Out-Host;Wait-S1MenuReturn;continue}
-  try{
-   switch($choice.Command){
-    'R'{$snapshot=Get-S1CachedSnapshot $Session $resource -Refresh;if(-not $Session.Connected){return}}
-    'E'{Show-S1Export (New-S1ExportReport $snapshot $View $records);Wait-S1MenuReturn}
-    'D'{$report=New-S1ExportReport $snapshot $View $records;$report|Select-Object Console,View,StartedUtc,FinishedUtc,Complete,HasMore,LoadedApiRecords,DisplayedDiagnosticRows,UnknownStatusApiRecords,ReportedTotal,Pages,MaxItems,Scope,Errors,Notes|ConvertTo-Json -Depth 10|Out-Host;Wait-S1MenuReturn}
-   }
-  }catch [OperationCanceledException]{throw}catch{Write-Warning $_.Exception.Message;Wait-S1MenuReturn}
- }
+function Start-S1SnapshotExport($Session,[ValidateSet('Inventory','Threats')][string]$View) {
+ $resource=if($View -eq 'Threats'){'threats'}else{'agents'}
+ $snapshot=Get-S1CachedSnapshot $Session $resource -Refresh
+ if(-not $Session.Connected){return}
+ $records=Get-S1ViewRows $snapshot $View
+ $report=New-S1ExportReport $snapshot $View $records
+ $report|Select-Object Console,View,StartedUtc,FinishedUtc,Complete,HasMore,LoadedApiRecords,DisplayedDiagnosticRows,ReportedTotal,MaxItems,Scope,Errors|Format-List|Out-Host
+ if($View -eq 'Threats'){Write-Host 'Active incidents only: unresolved/in_progress, plus unknown statuses for review. This is not a full historical threat export.'}
+ Write-Host 'JSON preserves redacted native records and coverage. CSV contains summary rows. Record/page limits may leave this snapshot partial.'
+ Show-S1Export $report
+ Wait-S1MenuReturn
 }
 function Start-S1Toolkit {
  $session=$null;$state=@{}
@@ -1209,9 +1201,11 @@ function Start-S1Toolkit {
   while($true){
    $connected=$session -and $session.Connected
    $items=@(
-    [pscustomobject]@{Id='Inventory';Label='Endpoint inventory'},[pscustomobject]@{Id='Offline';Label='Offline and outdated agents'},[pscustomobject]@{Id='Threats';Label='Active threat incidents and details'},[pscustomobject]@{Id='Health';Label='Agent health signals'},[pscustomobject]@{Id='Isolation';Label='Network isolation status'},[pscustomobject]@{Id='EventSearch';Label='Event Search across devices'},[pscustomobject]@{Id='BulkExport';Label='Export raw event query to JSON (stream all pages)'})
+    [pscustomobject]@{Id='BulkExport';Label='Export raw EDR events to JSON (optional query preview)'},
+    [pscustomobject]@{Id='InventoryExport';Label='Export endpoint inventory (JSON / CSV)'},
+    [pscustomobject]@{Id='ThreatExport';Label='Export active threat data (JSON / CSV)'})
    $connection=if($connected){$session.Origin+' | '+$session.Verification}else{'Not connected | token held only in memory'}
-   $choice=Show-PcMenu -Title 'Main menu | READ ONLY' -Items $items -State $state -Commands @{C='Connect';D='Disconnect';L='Record limit';S='Event Search token'} -HeaderLines @($connection,'C: connect/change console | D: disconnect | L: record limit | S: Event Search token','No actions/remediation. Back keys stay here; Ctrl+C quits and clears the session.')
+   $choice=Show-PcMenu -Title 'Exports | READ ONLY' -Items $items -State $state -Commands @{C='Connect';D='Disconnect';L='Inventory/threat record limit';S='Event Search token'} -HeaderLines @($connection,'C: connect/change console | D: disconnect | L: inventory/threat limit | S: Event Search token','No actions/remediation. Back keys stay here; Ctrl+C quits and clears the session.')
    if($choice.Action -eq 'Back'){continue}
    try{
     if($choice.Action -eq 'Command'){
@@ -1224,7 +1218,7 @@ function Start-S1Toolkit {
     }
     if($choice.Action -eq 'Select'){
      if(-not $connected){$session=Connect-S1Console}
-     if($session -and $session.Connected){if($choice.Item.Id -eq 'EventSearch'){Start-S1EventSearch $session}elseif($choice.Item.Id -eq 'BulkExport'){Start-S1BulkExport $session}else{Show-S1Diagnostic $session $choice.Item.Id}}
+     if($session -and $session.Connected){switch($choice.Item.Id){'BulkExport'{Start-S1BulkExport $session} 'InventoryExport'{Start-S1SnapshotExport $session Inventory} 'ThreatExport'{Start-S1SnapshotExport $session Threats}}}
     }
    }catch [OperationCanceledException]{throw}catch{Write-Warning $_.Exception.Message;Wait-S1MenuReturn}
   }

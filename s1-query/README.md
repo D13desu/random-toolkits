@@ -4,7 +4,7 @@ Browser Workbench → **SentinelOne queries**, or **https://tools.d0xd.com/s1-qu
 
 Choose a category and preset, enter any required parameters, then copy the live query preview into SentinelOne Event Search. Everything runs locally: no tokens, login, API calls, uploads or saved parameters. The page uses a CSP with `connect-src 'none'`. Only an explicit Copy action writes the system clipboard; if unavailable, the query is selected for manual copying.
 
-The `/s1` CLI retains **option 6 — Event Search across devices**, raw details and JSON/CSV exports. Its duplicate query-library menu is removed. You can paste browser-built summaries into CLI PowerQuery TABLE mode, or Events filters into LOG mode. CLI account/device filters intersect with browser filters rather than replacing them.
+The `/s1` CLI focuses on exports: option 1 streams raw EDR events and offers a 20-event preview using the same scope/filter/time range. Raw Events filters from this builder can be used there. Run PowerQuery summaries in SentinelOne's console; the standalone CLI query browser is retired.
 
 ## Templates
 
@@ -72,7 +72,7 @@ This template uses a documented **sql inner join**, retaining all matching pairs
 
 It yields **candidate pairs**, not proof of the same file contents or malicious execution. Multiple downloads/launches can multiply rows. Renames, differing path case, temporary download names, absent origin fields and interpreter-launched scripts can be missed. Use a specific file/path, device UUIDs and a narrow console time range; joins can be expensive. The optional Events-filter view is disabled for this template because an individual-event filter cannot express the relationship; preview text describes pairs rather than event counts.
 
-Device filters chosen on this page are inserted into **both join inputs**. An initial filter added by CLI option 6 does not automatically constrain independent subqueries. When pasting the correlation into the CLI, set device UUIDs here too and choose matching CLI devices/accounts/time. Console/account permissions and retention still apply. The page never runs the query.
+Device filters chosen on this page are inserted into **both join inputs**; independent subqueries need their own scope restrictions. Run this PowerQuery correlation in the SentinelOne console with the intended accounts/devices/time range. CLI raw export accepts LOG filters, not joins. Console/account permissions and retention still apply. The page never runs the query.
 
 **PowerQuery summary** is the default output for ordinary templates; the download/execution template uses **PowerQuery correlation**. It groups matching telemetry, counts events, records min/max `event.time` and sorts descending by count. First/last values retain native units; supplied EDR examples use epoch milliseconds. **Events filter** produces just the underlying S1QL 2.0 filter for individual records.
 
