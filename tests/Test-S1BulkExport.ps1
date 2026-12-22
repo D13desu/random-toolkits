@@ -55,7 +55,7 @@ try{
   Assert ($integrated.Complete -and $integratedRows.Count -eq 1 -and $integratedMeta.CursorExhausted -and $integratedMeta.Pages -eq 2) 'Real page reader waits through unfinished nonempty/empty data and streams final snapshots until cursor exhaustion'
   Assert ($integratedMeta.Performance.TimedResponses -eq 5 -and $integratedMeta.Performance.HttpSeconds -ge 0.1 -and $integratedMeta.Performance.DecodeRedactSeconds -ge 0.025 -and $integratedMeta.Performance.EventsPerSecond -gt 0 -and $integratedMeta.Performance.LocalSeconds -ge 0) 'Bulk manifest aggregates bounded request/decode timings separately from local processing and throughput'
   Assert ($integratedMeta.FirstPageDiagnostics.Polls -eq 2 -and $integratedMeta.FirstPageDiagnostics.Initial.StepsTotal -eq 10 -and $integratedMeta.LastPageDiagnostics.Latest.StepsCompleted -eq 5 -and $integratedMeta.LastPageDiagnostics.Readiness -eq 'DataWithFinishedProgress') 'Manifest preserves bounded first/last page progress evidence'
-  Assert ((Get-Content $integrated.Manifest -Raw) -notmatch 'bulk-ready|bulk-empty|fixture-route|wire-row') 'Page diagnostics contain no job IDs, routing tags or event cursors'
+  Assert ((Get-Content $integrated.Manifest -Raw) -notmatch 'bulk-ready|bulk-empty|fixture-route' -and ($integratedMeta.FirstPageDiagnostics|ConvertTo-Json -Depth 10) -notmatch 'wire-row' -and $integratedMeta.Resume.Cursor -eq 'wire-row') 'Job IDs/routing tags remain absent; the event cursor appears only in the explicit resume checkpoint, not page diagnostics'
   Assert ($wireLaunches.Count -eq 2 -and $wireLaunches[1].Body.log.cursor -eq 'wire-row' -and @($script:wireCalls|Where-Object Operation -eq Delete).Count -eq 2 -and $session.EventQueries.Count -eq 0) 'Integrated export continues with oldest exclusive cursor and cleans both owned jobs'
  }finally{Set-Item Function:Invoke-S1EventWire $originalWire;Set-Item Function:Read-S1QueryPage $mockRead}
  $script:pages.Enqueue((Page @((Event 'old'),(Event 'new')) 3));$script:pages.Enqueue((Page @((Event 'older')) 3));$script:pages.Enqueue((Page @() 3))
@@ -189,6 +189,8 @@ try{Export-S1RawEvents $s $p $Path|Out-Null}finally{Disconnect-S1Session $s}
   $stopped=Get-Content ($stopPath+'.manifest.json') -Raw|ConvertFrom-Json
   $stoppedRows=@(Get-Content $stopPath -Raw|ConvertFrom-Json -ErrorAction Stop)
   Assert ($stopped.State -eq 'CANCELLED' -and -not $stopped.Complete -and -not $stopped.CursorExhausted -and $stopped.JsonClosed -and $stopped.ExportedEvents -eq 1 -and $stoppedRows.Count -eq 1 -and $stopped.Error -match 'Interrupted after 1 events') 'Actual pipeline stop writes valid partial JSON and a cancelled count instead of leaving IN_PROGRESS'
+  $stoppedResume=Read-S1ResumeContext ($stopPath+'.manifest.json')
+  Assert ($stopped.Resume.Eligible -and $stopped.Resume.DataSha256 -and $stoppedResume.TotalEvents -eq 1 -and $stoppedResume.Cursor -eq 'committed') 'Actual engine cancellation leaves a checksummed manifest that the resume validator accepts'
  }finally{if($child.InvocationStateInfo.State -eq 'Running'){$child.Stop()};$child.Dispose()}
  # Interrupt a real stream after writing a separator/record prefix, before its page checkpoint.
  if(-not ('S1PartialWriteFixture' -as [type])){

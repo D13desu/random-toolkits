@@ -1,5 +1,12 @@
 # SentinelOne Toolkit changes
 
+## 0.5.0
+
+- Add manifest-driven resume into a fresh numbered JSON part, preserving original data/manifests. Reconstruct the original console/query/time/device/account/schema/page-size plan and use a new owned API query with the committed event cursor, never a saved query-job ID.
+- Save schema-2 checksummed data/checkpoints, collection identity and per-part/cumulative counts. Validate the full collection, plan fingerprints, immutable manifest/data hashes, strict streamed JSON/count/order/tail evidence and destination collisions before submission; recheck source hashes before/after collection.
+- Support schema-1 imports only with explicit missing-baseline acceptance and persistent integrity uncertainty. Refuse missing/changed/unclosed files, changed plans/consoles, exhausted collections, invalid chains and cursor overlap. API cursor rejection retains a partial new part without automatic fallback.
+- Keep tokens memory-only and require an independently entered console if disconnected, plus separate final resume confirmation. Include resume tests in Linux/Windows PowerShell 7 CI; document backend cursor/retention, integrity and hosting limits.
+
 ## 0.4.0
 
 - Replace console-style status/browsing entries with three export workflows: raw EDR JSON, endpoint inventory JSON/CSV and active-threat snapshot JSON/CSV. Preserve connection/token controls and internal device discovery; label the MGMT record limit separately from uncapped EDR collection.

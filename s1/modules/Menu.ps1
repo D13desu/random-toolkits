@@ -68,6 +68,7 @@ function Start-S1Toolkit {
    $connected=$session -and $session.Connected
    $items=@(
     [pscustomobject]@{Id='BulkExport';Label='Export raw EDR events to JSON (optional query preview)'},
+    [pscustomobject]@{Id='ResumeExport';Label='Resume raw EDR export from manifest'},
     [pscustomobject]@{Id='InventoryExport';Label='Export endpoint inventory (JSON / CSV)'},
     [pscustomobject]@{Id='ThreatExport';Label='Export active threat data (JSON / CSV)'})
    $connection=if($connected){$session.Origin+' | '+$session.Verification}else{'Not connected | token held only in memory'}
@@ -83,6 +84,7 @@ function Start-S1Toolkit {
      };continue
     }
     if($choice.Action -eq 'Select'){
+     if($choice.Item.Id -eq 'ResumeExport'){$session=Start-S1ResumeExport $session;continue}
      if(-not $connected){$session=Connect-S1Console}
      if($session -and $session.Connected){switch($choice.Item.Id){'BulkExport'{Start-S1BulkExport $session} 'InventoryExport'{Start-S1SnapshotExport $session Inventory} 'ThreatExport'{Start-S1SnapshotExport $session Threats}}}
     }

@@ -1,8 +1,8 @@
 #requires -Version 7.4
-# SentinelOne Toolkit 0.4.0 - read-only management API diagnostics.
+# SentinelOne Toolkit 0.5.0 - read-only management API diagnostics.
 [CmdletBinding()]
 param([switch]$NoMenu)
-$script:S1ToolkitVersion='0.4.0'
+$script:S1ToolkitVersion='0.5.0'
 $script:PcToolkitVersion=$script:S1ToolkitVersion
 $ErrorActionPreference='Stop'
 # BEGIN S1 MENU ENGINE
@@ -938,6 +938,171 @@ function Start-S1EventSearch($Session) {
  $report=Invoke-S1EventSearch $Session $plan
  Show-S1EventResults $report
 }
+# Local manifest validation and bounded JSON-array inspection; no API requests here.
+function Get-S1FileDigest([string]$Path) {
+ $file=[IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+ try{[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($file))}finally{$file.Dispose()}
+}
+function Get-S1PlanFingerprint([string]$Origin,$Plan) {
+ $value=[ordered]@{Console=(ConvertTo-S1Origin $Origin);Query=[string]$Plan.Query;StartMs=[string]$Plan.StartMs;EndMs=[string]$Plan.EndMs;AccountIds=@($Plan.AccountIds);DeviceUuids=@($Plan.DeviceUuids);Schema=[string]$Plan.Schema;Limit=[int]$Plan.Limit}
+ [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($value|ConvertTo-Json -Depth 5 -Compress))))
+}
+function Get-S1PartName([string]$Root,[int]$Number) {
+ if(-not $Root -or $Root -in @('.','..') -or $Root -match '[\\/\x00-\x1f\x7f]' -or [IO.Path]::GetFileName($Root) -cne $Root){throw 'Invalid collection filename.'}
+ if($Number -eq 1){return $Root}
+ [IO.Path]::GetFileNameWithoutExtension($Root)+'.part'+$Number.ToString('D3')+'.json'
+}
+function Read-S1LocalManifest([string]$Path) {
+ $info=[IO.FileInfo]::new($Path)
+ if(-not $info.Exists -or $info.Length -gt 2MB){throw 'Manifest missing or larger than the 2 MiB metadata limit.'}
+ $m=[IO.File]::ReadAllText($info.FullName)|ConvertFrom-Json -Depth 48 -ErrorAction Stop
+ if($m.Type -cne 'SentinelOneRawEventExport' -or $m.SchemaVersion -notin @(1,2)){throw 'Unsupported raw-export manifest.'}
+ $m
+}
+function ConvertTo-S1ResumePlan($Saved) {
+ if($Saved.Mode -cne 'LOG' -or $Saved.ExportKind -cne 'StreamingRawJSON' -or $Saved.Schema -notin @('AllData','EDR')){throw 'Manifest is not a supported raw LOG plan.'}
+ $uuids=@($Saved.DeviceUuids);$accounts=@($Saved.AccountIds)
+ if($uuids.Count -lt 1 -or $uuids.Count -gt 20 -or $accounts.Count -lt 1 -or $accounts.Count -gt $uuids.Count){throw 'Invalid saved device/account scope.'}
+ foreach($id in $uuids){if($id -isnot [string] -or $id -notmatch '\A[A-Za-z0-9._:-]{1,256}\z'){throw 'Invalid saved device UUID.'}}
+ foreach($id in $accounts){if($id -isnot [string] -or $id -notmatch '\A\d{1,32}\z'){throw 'Invalid saved account ID.'}}
+ $scope='('+((@($uuids|ForEach-Object {'agent.uuid = "'+$_+'"'})) -join ' OR ')+')'
+ $query=[string]$Saved.Query;$expression=''
+ if($query -cne $scope){
+  $suffix=' AND '+$scope
+  if(-not $query.EndsWith($suffix,[StringComparison]::Ordinal)){throw 'Saved query does not match the saved UUID restriction.'}
+  $leading=$query.Substring(0,$query.Length-$suffix.Length)
+  if(-not $leading.StartsWith('(') -or -not $leading.EndsWith(')')){throw 'Invalid saved filter structure.'}
+  $expression=$leading.Substring(1,$leading.Length-2)
+ }
+ $start=if($Saved.StartUtc -is [DateTimeOffset]){$Saved.StartUtc}elseif($Saved.StartUtc -is [datetime]){[DateTimeOffset]::new($Saved.StartUtc)}else{[DateTimeOffset]::Parse([string]$Saved.StartUtc,[Globalization.CultureInfo]::InvariantCulture)}
+ $end=if($Saved.EndUtc -is [DateTimeOffset]){$Saved.EndUtc}elseif($Saved.EndUtc -is [datetime]){[DateTimeOffset]::new($Saved.EndUtc)}else{[DateTimeOffset]::Parse([string]$Saved.EndUtc,[Globalization.CultureInfo]::InvariantCulture)}
+ if($start.ToUnixTimeMilliseconds().ToString() -cne [string]$Saved.StartMs -or $end.ToUnixTimeMilliseconds().ToString() -cne [string]$Saved.EndMs){throw 'Saved UTC and millisecond time bounds disagree.'}
+ $devices=@(for($i=0;$i -lt $uuids.Count;$i++){[pscustomobject]@{uuid=$uuids[$i];accountId=$accounts[$i%$accounts.Count];computerName=$uuids[$i]}})
+ $plan=New-S1BulkPlan $devices $start $end $expression $Saved.Schema ([int]$Saved.Limit)
+ if($plan.Query -cne $query -or ($plan.AccountIds -join ',') -cne ($accounts -join ',') -or ($plan.DeviceUuids -join ',') -cne ($uuids -join ',')){throw 'Saved plan could not be reconstructed exactly.'}
+ $plan
+}
+function Initialize-S1ExportScanner {
+ if('S1ExportScanner' -as [type]){return}
+ Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Text.Json;
+using System.Globalization;
+using System.Collections.Generic;
+using System.Security.Cryptography;
+public sealed class S1ExportScanner : IDisposable {
+ readonly FileStream file; readonly byte[] buffer=new byte[65536]; int index,length;
+ readonly IncrementalHash hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+ readonly Queue<string> tail=new Queue<string>(); readonly HashSet<string> recent=new HashSet<string>(StringComparer.Ordinal);
+ readonly long start,end; bool first=true,done; long? last;
+ public long Count {get;private set;} public string LastCursor {get;private set;}
+ public string LastTimestampNs {get {return last.HasValue?last.Value.ToString(CultureInfo.InvariantCulture):null;}}
+ public string NewestTimestampNs {get;private set;} public string Digest {get;private set;}
+ public long Bytes {get {return file.Length;}} public string[] Tail {get {return tail.ToArray();}}
+ public S1ExportScanner(string path,long from,long to) {file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);start=from;end=to;try{if(White()!=91)throw new InvalidDataException("Export must be a JSON array.");}catch{file.Dispose();hash.Dispose();throw;}}
+ int Byte() {if(index==length){length=file.Read(buffer,0,buffer.Length);index=0;if(length==0)return -1;hash.AppendData(buffer,0,length);}return buffer[index++];}
+ int White() {int b;do{b=Byte();}while(b==32||b==9||b==10||b==13);return b;}
+ void Finish() {if(White()!=-1)throw new InvalidDataException("Trailing data after JSON array.");done=true;Digest=Convert.ToHexString(hash.GetHashAndReset());}
+ public bool ReadBatch(int maximum) {
+  for(int n=0;n<maximum&&!done;n++){
+   int b=White();if(first&&b==93){Finish();break;}if(b!=123)throw new InvalidDataException("Expected event object; unfinished/trailing-comma JSON is not resumable.");
+   using(var record=new MemoryStream()){
+    record.WriteByte((byte)b);int depth=1;bool quoted=false,escaped=false;
+    while(depth>0){b=Byte();if(b<0)throw new InvalidDataException("Unfinished event JSON.");record.WriteByte((byte)b);if(record.Length>8388608)throw new InvalidDataException("Event exceeds the 8 MiB validation limit.");
+     if(quoted){if(escaped)escaped=false;else if(b==92)escaped=true;else if(b==34)quoted=false;}
+     else {if(b==34)quoted=true;else if(b==123||b==91)depth++;else if(b==125||b==93)depth--;if(depth>64)throw new InvalidDataException("Event nesting exceeds validation limit.");}
+    }
+    using(var doc=JsonDocument.Parse(record.ToArray(),new JsonDocumentOptions{MaxDepth=64})){
+     JsonElement c,t;var root=doc.RootElement;
+     if(!root.TryGetProperty("cursor",out c)||c.ValueKind!=JsonValueKind.String||!root.TryGetProperty("timestamp",out t))throw new InvalidDataException("Event lacks cursor/timestamp.");
+     var cursor=c.GetString();if(string.IsNullOrEmpty(cursor)||cursor.Length>8192)throw new InvalidDataException("Invalid event cursor.");foreach(char ch in cursor)if(ch<32||ch==127)throw new InvalidDataException("Invalid event cursor.");
+     long stamp;if(!long.TryParse(t.ValueKind==JsonValueKind.String?t.GetString():t.GetRawText(),NumberStyles.Integer,CultureInfo.InvariantCulture,out stamp)||stamp<start||stamp>end||(last.HasValue&&stamp>last.Value))throw new InvalidDataException("Event timestamps exceed the fixed range or newest-first order.");
+     if(!recent.Add(cursor))throw new InvalidDataException("Repeated event cursor in checkpoint tail.");tail.Enqueue(cursor);if(tail.Count>5000)recent.Remove(tail.Dequeue());
+     if(Count==0)NewestTimestampNs=stamp.ToString(CultureInfo.InvariantCulture);Count++;LastCursor=cursor;last=stamp;
+    }
+   }
+   first=false;b=White();if(b==93)Finish();else if(b!=44)throw new InvalidDataException("Invalid event-array separator.");
+  }
+  return !done;
+ }
+ public void Dispose(){file.Dispose();hash.Dispose();}
+}
+'@
+}
+function Read-S1ResumeContext {
+ param([string]$ManifestPath,[switch]$AllowLegacy)
+ $path=[IO.Path]::GetFullPath($ManifestPath)
+ if(-not $path.EndsWith('.manifest.json',[StringComparison]::OrdinalIgnoreCase)){throw 'Choose the export .manifest.json file.'}
+ $dir=[IO.Path]::GetDirectoryName($path);$m=Read-S1LocalManifest $path
+ if($m.CursorExhausted -eq $true){throw 'This collection already reached cursor exhaustion; there is nothing to resume.'}
+ if($m.JsonClosed -ne $true -or $m.State -notin @('CANCELLED','PARTIAL','IN_PROGRESS')){throw 'Only closed, incomplete exports can be resumed. Unfinished/process-killed files require a new export.'}
+ $origin=ConvertTo-S1Origin ([string]$m.Console);$plan=ConvertTo-S1ResumePlan $m.Query;$fingerprint=Get-S1PlanFingerprint $origin $plan
+ $dataName=[IO.Path]::GetFileName($path).Substring(0,[IO.Path]::GetFileName($path).Length-14)
+ $legacy=($m.SchemaVersion -eq 1)
+ if($legacy -and -not $AllowLegacy){throw 'Legacy manifest has no baseline checksum. Explicit legacy acceptance is required.'}
+ $number=if($legacy){1}else{[int]$m.PartNumber};$root=if($legacy){$dataName}else{[string]$m.RootDataFile}
+ if($number -lt 1 -or $number -ge 1000 -or (Get-S1PartName $root $number) -cne $dataName){throw 'Part filename/number does not match the collection.'}
+ $id=if($legacy){Get-S1FileDigest $path}else{[string]$m.CollectionId}
+ if($id -notmatch '\A[A-Fa-f0-9]{32,64}\z'){throw 'Invalid collection identity.'}
+ if(-not $legacy -and $m.Resume.PlanFingerprint -cne $fingerprint){throw 'Saved query/scope fingerprint has changed.'}
+ if(-not $legacy -and $m.Resume.Eligible -ne $true){throw 'This manifest has no eligible verified resume checkpoint.'}
+ $refs=@(if(-not $legacy){@($m.Parts|Where-Object {[int]$_.Number -lt $number})})
+ if($refs.Count -ne $number-1){throw 'Collection part list is incomplete.'}
+ $refs+=@([pscustomobject]@{Number=$number;DataFile=$dataName;ManifestFile=[IO.Path]::GetFileName($path);ManifestSha256=(Get-S1FileDigest $path)})
+ Initialize-S1ExportScanner
+ $verified=[Collections.Generic.List[object]]::new();$sources=[Collections.Generic.List[object]]::new();$total=0L;$lastCursor='';$lastNs=$null;$tail=@();$order='Ascending';$estimated=$null;$sequence=0
+ foreach($ref in $refs){
+  $sequence++
+  if([int]$ref.Number -ne $sequence -or [string]$ref.DataFile -cne (Get-S1PartName $root $sequence) -or [string]$ref.ManifestFile -cne ([string]$ref.DataFile+'.manifest.json')){throw 'Invalid collection part sequence/path.'}
+  $mp=Join-Path $dir $ref.ManifestFile;$dp=Join-Path $dir $ref.DataFile
+  $mh=Get-S1FileDigest $mp
+  if($ref.ManifestSha256 -isnot [string] -or $ref.ManifestSha256 -notmatch '\A[A-F0-9]{64}\z' -or $mh -cne $ref.ManifestSha256){throw 'A manifest checksum is missing or has changed.'}
+  $part=Read-S1LocalManifest $mp;$partPlan=ConvertTo-S1ResumePlan $part.Query
+  if((Get-S1PlanFingerprint (ConvertTo-S1Origin ([string]$part.Console)) $partPlan) -cne $fingerprint -or $part.JsonClosed -ne $true){throw 'Part scope/time/console or closure evidence differs.'}
+  if($part.SchemaVersion -eq 1){$legacy=$true;if(-not $AllowLegacy){throw 'Collection includes a legacy part without a baseline checksum; explicit acceptance required.'};if($part.RangeVerified -ne $true){throw 'Legacy range evidence is unverified.'}}
+  elseif($part.CollectionId -cne $id -or [int]$part.PartNumber -ne $sequence -or $part.Resume.PlanFingerprint -cne $fingerprint -or $part.Resume.PrefixRangeVerified -ne $true){throw 'Part collection/checkpoint evidence differs.'}
+  $scan=[S1ExportScanner]::new($dp,([long]([decimal]$plan.StartMs*1000000)),([long]([decimal]$plan.EndMs*1000000)))
+  try{
+   while($scan.ReadBatch(256)){}
+   if($scan.Count -ne [long]$part.ExportedEvents){throw 'Data event count differs from the manifest.'}
+   if($lastNs -and $scan.NewestTimestampNs -and [long]$scan.NewestTimestampNs -gt [long]$lastNs){throw 'Parts move forward across a continuation boundary.'}
+   if($part.SchemaVersion -eq 2 -and ($scan.Digest -cne [string]$part.Resume.DataSha256 -or $scan.Bytes -ne [long]$part.Resume.DataBytes)){throw 'Export data checksum/length has changed.'}
+   if($sequence -lt $number -and ($ref.DataSha256 -cne $scan.Digest -or [long]$ref.DataBytes -ne $scan.Bytes -or [long]$ref.Events -ne $scan.Count)){throw 'Shared part metadata differs from the verified file.'}
+   if($scan.Count){$lastCursor=$scan.LastCursor;$lastNs=$scan.LastTimestampNs;$tail=@(@($tail)+@($scan.Tail)|Select-Object -Last 5000)}
+   if($part.SchemaVersion -eq 2 -and ($part.Resume.Cursor -cne $lastCursor -or [string]$part.Resume.TimestampNs -cne [string]$lastNs -or [long]$part.Resume.TotalEvents -ne $total+$scan.Count)){throw 'Saved cursor/count does not match the committed data.'}
+   if($sequence -eq 1){$estimated=$part.EstimatedMatchCount}
+   if($part.SchemaVersion -eq 2 -and $part.Resume.Order -in @('Ascending','Descending')){$order=$part.Resume.Order}elseif($part.LastPageOrdering.TieOrder -in @('Ascending','Descending')){$order=$part.LastPageOrdering.TieOrder}
+   $total+=$scan.Count
+   $verified.Add([pscustomobject]@{Number=$sequence;DataFile=[string]$ref.DataFile;ManifestFile=[string]$ref.ManifestFile;ManifestSha256=$mh;DataSha256=$scan.Digest;DataBytes=$scan.Bytes;Events=$scan.Count})
+   $sources.Add([pscustomobject]@{Path=$mp;Sha256=$mh});$sources.Add([pscustomobject]@{Path=$dp;Sha256=$scan.Digest})
+  }finally{$scan.Dispose()}
+ }
+ if(-not $lastCursor){throw 'No committed event cursor exists; start a new export.'}
+ $next=Join-Path $dir (Get-S1PartName $root ($number+1))
+ if([IO.File]::Exists($next) -or [IO.File]::Exists($next+'.manifest.json')){throw 'The next part already exists. Select its latest manifest; existing files will not be overwritten.'}
+ [pscustomobject]@{Origin=$origin;Plan=$plan;Fingerprint=$fingerprint;CollectionId=$id;RootDataFile=$root;PartNumber=($number+1);Parts=$verified.ToArray();Sources=$sources.ToArray();TotalEvents=$total;Cursor=$lastCursor;TimestampNs=$lastNs;PreviousCursors=$tail;Order=$order;EstimatedTotal=$estimated;Legacy=$legacy;Path=$next}
+}
+function Start-S1ResumeExport($Session) {
+ $newSession=$false;$handedBack=$false
+ try{
+  $path=(Read-Host 'Export manifest filename (.manifest.json); B back').Trim()
+  if($path -match '^(?i:b|q)$'){$handedBack=$true;return $Session}
+  Write-Host 'Validating manifest, data files, counts and checksums; no API query is submitted yet.' -ForegroundColor Cyan
+  $header=Read-S1LocalManifest ([IO.Path]::GetFullPath($path));$allowLegacy=($header.SchemaVersion -eq 1 -or $header.Resume.LegacyBaseline -eq $true)
+  if($allowLegacy){Write-Warning 'Legacy data has no original checksum. Structure/count/cursor can be verified now, but earlier changes cannot be ruled out.';if((Read-Host 'Accept legacy integrity uncertainty? [y/N]') -notmatch '^(?i:y|yes)$'){$handedBack=$true;return $Session}}
+  $resume=Read-S1ResumeContext $path -AllowLegacy:$allowLegacy
+  Write-Host ('Saved console: '+$resume.Origin+' | verified prior events: '+$resume.TotalEvents+' | next part: '+$resume.Path)
+  if(-not $Session -or -not $Session.Connected){Write-Host 'Connect by entering the console origin independently; it must match the saved console.';$Session=Connect-S1Console;$newSession=$true}
+  if(-not $Session){$handedBack=$true;return $null}
+  if($Session.Origin -cne $resume.Origin){throw 'Connected console differs from the saved console. Reconnect using C; no query was submitted.'}
+  if(-not $Session.EventToken -and -not (Set-S1EventCredential $Session)){$handedBack=$true;return $Session}
+  (Protect-S1EventValue $resume.Plan $Session)|ConvertTo-Json -Depth 10|Out-Host
+  Write-Host 'Original files remain unchanged. A new read query starts at the saved event cursor. Retention and current token visibility still apply; an expired cursor stops without fallback.'
+  if((Read-Host 'Resume into the new part? [y/N]') -match '^(?i:y|yes)$'){Export-S1RawEvents $Session $resume.Plan $resume.Path -ResumeContext $resume|Format-List|Out-Host;Wait-S1MenuReturn}
+  $handedBack=$true;return $Session
+ }finally{if($newSession -and -not $handedBack -and $Session){Disconnect-S1Session $Session}}
+}
 # Streaming raw LOG export. Never accumulates the event dataset in memory.
 function New-S1BulkPlan {
  param($Devices,[DateTimeOffset]$Start,[DateTimeOffset]$End,[string]$Expression='',[ValidateSet('AllData','EDR')][string]$Schema='AllData',[ValidateRange(1,5000)][int]$PageSize=1000)
@@ -958,16 +1123,27 @@ function Write-S1BulkManifest($Stream,$Manifest,$Session) {
  $Stream.Position=0;$Stream.SetLength(0);$Stream.Write($bytes,0,$bytes.Length);$Stream.Flush($true)
 }
 function Export-S1RawEvents {
- param($Session,$Plan,[string]$Path,[ValidateRange(1,168)][int]$MaxHours=24)
+ param($Session,$Plan,[string]$Path,[ValidateRange(1,168)][int]$MaxHours=24,$ResumeContext=$null)
  if($Plan.Mode -ne 'LOG' -or $Plan.ExportKind -ne 'StreamingRawJSON'){throw 'Use a raw bulk export plan.'}
  if($Session.EventQueries.Count){throw 'Resolve unconfirmed query cleanup before exporting.'}
  if(-not $Session.EventToken){throw 'Configure the Event Search service token first.'}
  $full=[IO.Path]::GetFullPath($Path);$manifestPath=$full+'.manifest.json'
+ if($ResumeContext){
+  if($Session.Origin -cne $ResumeContext.Origin -or $full -cne $ResumeContext.Path -or (Get-S1PlanFingerprint $Session.Origin $Plan) -cne $ResumeContext.Fingerprint){throw 'Resume console, destination or plan differs from the verified checkpoint.'}
+  foreach($source in $ResumeContext.Sources){if((Get-S1FileDigest $source.Path) -cne $source.Sha256){throw 'A source file changed after resume validation; no query submitted.'}}
+ }
  $data=$null;$meta=$null;$writer=$null;$first=$true;$closed=$false;$cursor='';$previous=@();$boundaries=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
  $watch=[Diagnostics.Stopwatch]::StartNew();$lastRangeVerified=$true;$equalOrder='Ascending';$cursorTime=$null
  $requestedStart=[decimal]$Plan.StartMs*1000000;$requestedEnd=[decimal]$Plan.EndMs*1000000
  $manifest=[pscustomobject]@{SchemaVersion=1;ToolkitVersion=$script:S1ToolkitVersion;Type='SentinelOneRawEventExport';State='IN_PROGRESS';Complete=$false;CursorExhausted=$false;JsonClosed=$false;StartedUtc=[datetime]::UtcNow.ToString('o');FinishedUtc=$null;Console=$Session.Origin;Query=$Plan;ExportedEvents=0L;Pages=0L;EstimatedMatchCount=$null;ResolvedTimeRange=$null;RangeVerified=$true;Error='';Warnings=@();Notes=@('Raw API LogEvent objects; credential/secret-field redaction and existing nesting limits apply. Not a byte-for-byte forensic image.','Newest-first, fixed anchored time range. No interactive 10000-row or 50-page cap.','Cursor exhaustion concerns only token-visible retained telemetry in selected accounts/devices. Not an atomic snapshot or proof of all historical activity.','EDR means field-name validation only, not product/data-source selection. No metadata-derived source filter is injected. AllData omits schema validation.','Files are never overwritten. Partial data is retained. No automatic resume or ambiguous-launch retry. Runtime/disk/API/permission limits can stop collection.')}
  $manifest|Add-Member CursorRangePages 0L
+ $collectionId=if($ResumeContext){$ResumeContext.CollectionId}else{[guid]::NewGuid().ToString('N')}
+ $partNumber=if($ResumeContext){$ResumeContext.PartNumber}else{1};$rootName=if($ResumeContext){$ResumeContext.RootDataFile}else{[IO.Path]::GetFileName($full)}
+ $priorEvents=if($ResumeContext){[long]$ResumeContext.TotalEvents}else{0L};$priorParts=if($ResumeContext){@($ResumeContext.Parts)}else{@()}
+ $manifest.SchemaVersion=2;$manifest|Add-Member CollectionId $collectionId;$manifest|Add-Member PartNumber $partNumber;$manifest|Add-Member RootDataFile $rootName;$manifest|Add-Member Parts @()
+ $saved=[pscustomobject]@{Eligible=$false;PlanFingerprint=(Get-S1PlanFingerprint $Session.Origin $Plan);Cursor='';TimestampNs=$null;Order='Ascending';PrefixRangeVerified=$true;DataSha256=$null;DataBytes=0L;PriorEvents=$priorEvents;TotalEvents=$priorEvents;LegacyBaseline=($ResumeContext -and $ResumeContext.Legacy)}
+ $manifest|Add-Member Resume $saved
+ if($ResumeContext){$cursor=$ResumeContext.Cursor;$cursorTime=[decimal]$ResumeContext.TimestampNs;$equalOrder=$ResumeContext.Order;$previous=@($ResumeContext.PreviousCursors)}
  $performance=[pscustomobject]@{QueryReadSeconds=0.0;HttpSeconds=0.0;DecodeRedactSeconds=0.0;PollWaitSeconds=0.0;CleanupSeconds=0.0;LocalSeconds=0.0;PacingSeconds=0.0;ElapsedSeconds=0.0;EventsPerSecond=0.0;TimedResponses=0}
  $manifest|Add-Member Performance $performance
  $localWatch=$null;$checkpoint=$null
@@ -977,7 +1153,7 @@ function Export-S1RawEvents {
   try{$data=New-S1ExportFile $full}catch{$meta.Dispose();$meta=$null;[IO.File]::Delete($manifestPath);throw}
   $writer=[IO.StreamWriter]::new($data,[Text.UTF8Encoding]::new($false),65536,$true)
   $writer.WriteLine('[');$writer.Flush()
-  $checkpoint=[pscustomobject]@{Length=$data.Position;Events=0L}
+  $checkpoint=[pscustomobject]@{Length=$data.Position;Events=0L;Cursor=$cursor;TimestampNs=$(if($null -ne $cursorTime){$cursorTime.ToString([Globalization.CultureInfo]::InvariantCulture)}else{$null});Order=$equalOrder;RangeVerified=$lastRangeVerified}
   Write-S1BulkManifest $meta $manifest $Session
   while($true){
    if($watch.Elapsed.TotalHours -ge $MaxHours){throw 'Export runtime limit reached; partial output retained.'}
@@ -1030,6 +1206,9 @@ function Export-S1RawEvents {
     if(-not $key -or $key.Length -gt 8192 -or $key -match '[\x00-\x1f\x7f]'){throw 'Missing/invalid event cursor; cannot page safely.'}
     if(-not $current.Add($key) -or $previous.Contains($key)){throw 'Repeated event cursor despite exclusive paging; output is partial.'}
    }
+   $next=[string]$events[-1].cursor
+   $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($next)))
+   if($next -eq $cursor -or -not $boundaries.Add($hash)){throw 'Cursor paging made no progress or cycled.'}
    # Serialize the bounded page once, before writing any separator. Strip only the outer
    # array brackets to append its elements to the single exported JSON array.
    $pageJson=ConvertTo-Json -InputObject @($events) -Depth 64 -Compress -WarningAction Stop
@@ -1037,18 +1216,15 @@ function Export-S1RawEvents {
    $writer.Flush()
    # Publish length/count together only after the whole page is flushed. Cancellation
    # before publication discards that page, including any separator or partial writes.
-   $checkpoint=[pscustomobject]@{Length=$data.Position;Events=($checkpoint.Events+$events.Count)}
+   $checkpoint=[pscustomobject]@{Length=$data.Position;Events=($checkpoint.Events+$events.Count);Cursor=$next;TimestampNs=$ordered.OldestTimestampNs.ToString([Globalization.CultureInfo]::InvariantCulture);Order=$equalOrder;RangeVerified=$lastRangeVerified}
    $manifest.ExportedEvents=$checkpoint.Events
-   $next=[string]$events[-1].cursor
-   $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($next)))
-   if($next -eq $cursor -or -not $boundaries.Add($hash)){throw 'Cursor paging made no progress or cycled.'}
    $cursor=$next;$previous=$current;$cursorTime=$ordered.OldestTimestampNs
    # Always request the next cursor, including after a short page. Only an empty page exhausts it.
    $localWatch.Stop();$performance.LocalSeconds+=$localWatch.Elapsed.TotalSeconds
    $performance.ElapsedSeconds=$watch.Elapsed.TotalSeconds;$performance.EventsPerSecond=$manifest.ExportedEvents/[math]::Max(0.001,$performance.ElapsedSeconds)
    $manifest.RangeVerified=$lastRangeVerified;Write-S1BulkManifest $meta $manifest $Session
    $phase=if($timing -and $timing.TimedResponses){'requests '+[math]::Round($timing.HttpMilliseconds/1000,1)+'s, decode '+[math]::Round($timing.DecodeMilliseconds/1000,1)+'s, poll wait '+[math]::Round($timing.PollWaitMilliseconds/1000,1)+'s'}else{'query/read '+[math]::Round($queryWatch.Elapsed.TotalSeconds,1)+'s'}
-   Write-Host ('Exported '+$manifest.ExportedEvents+' events | pages '+$manifest.Pages+' | '+[math]::Round($performance.EventsPerSecond,1)+' events/s | page: '+$phase+', local '+[math]::Round($localWatch.Elapsed.TotalSeconds,1)+'s') -ForegroundColor Cyan
+   Write-Host ('Exported '+$manifest.ExportedEvents+' events'+$(if($ResumeContext){' in this part; collection '+($priorEvents+$manifest.ExportedEvents)}else{''})+' | pages '+$manifest.Pages+' | '+[math]::Round($performance.EventsPerSecond,1)+' events/s | page: '+$phase+', local '+[math]::Round($localWatch.Elapsed.TotalSeconds,1)+'s') -ForegroundColor Cyan
    $pause=[Diagnostics.Stopwatch]::StartNew();try{Wait-S1EventPoll}finally{$performance.PacingSeconds+=$pause.Elapsed.TotalSeconds}
   }
   $manifest.State='FINISHED'
@@ -1075,14 +1251,23 @@ function Export-S1RawEvents {
   $manifest.JsonClosed=$closed;$manifest.RangeVerified=$lastRangeVerified;$manifest.FinishedUtc=[datetime]::UtcNow.ToString('o')
   if(-not $lastRangeVerified){$manifest.Warnings+=@('Resolved-range or event-boundary evidence is missing/invalid; completeness is UNKNOWN.')}
   if($manifest.State -eq 'FINISHED' -and $manifest.ExportedEvents -eq 0){$manifest.Warnings+=@('API returned zero events. Verify the same exact UTC range, account scope and UUID in the console, and confirm service-token Event Search visibility/retention. This does not establish that the device had no activity.')}
-  if($null -ne $manifest.EstimatedMatchCount -and [double]$manifest.EstimatedMatchCount -ne $manifest.ExportedEvents){$manifest.Warnings+=@('Estimated matches differ from exported events; completeness is uncertain.')}
+  $saved.TotalEvents=$priorEvents+$manifest.ExportedEvents
+  if($checkpoint){$saved.Cursor=$checkpoint.Cursor;$saved.TimestampNs=$checkpoint.TimestampNs;$saved.Order=$checkpoint.Order;$saved.PrefixRangeVerified=$checkpoint.RangeVerified}
+  $estimate=if($ResumeContext){$ResumeContext.EstimatedTotal}else{$manifest.EstimatedMatchCount}
+  if($null -ne $estimate -and [double]$estimate -ne $saved.TotalEvents){$manifest.Warnings+=@('Estimated matches differ from exported events; completeness is uncertain.')}
+  if($saved.LegacyBaseline){$manifest.Warnings+=@('Legacy source had no original checksum; earlier integrity cannot be established.')}
+  if($closed){
+   try{$saved.DataSha256=Get-S1FileDigest $full;$saved.DataBytes=([IO.FileInfo]::new($full)).Length;$saved.Eligible=($saved.Cursor -and -not $manifest.CursorExhausted -and $saved.PrefixRangeVerified)}catch{$manifest.Warnings+=@('Could not establish a data checksum; resume is unavailable.')}
+  }
+  if($ResumeContext){foreach($source in $ResumeContext.Sources){try{if((Get-S1FileDigest $source.Path) -cne $source.Sha256){$manifest.Warnings+=@('A prior collection file changed during export; collection integrity is uncertain.');$saved.Eligible=$false}}catch{$manifest.Warnings+=@('A prior collection file is unavailable; collection integrity is uncertain.');$saved.Eligible=$false}}}
+  $manifest.Parts=@($priorParts)+@([pscustomobject]@{Number=$partNumber;DataFile=[IO.Path]::GetFileName($full);ManifestFile=[IO.Path]::GetFileName($manifestPath);ManifestSha256=$null;DataSha256=$saved.DataSha256;DataBytes=$saved.DataBytes;Events=$manifest.ExportedEvents})
   $manifest.Complete=($manifest.State -eq 'FINISHED' -and $manifest.CursorExhausted -and $closed -and $lastRangeVerified -and -not $manifest.Warnings.Count)
   if($meta){try{Write-S1BulkManifest $meta $manifest $Session}finally{$meta.Dispose()}}
   if($manifest.State -eq 'CANCELLED'){
    # Pipeline output is discarded on Ctrl+C; direct host output is best effort.
    try{$Host.UI.WriteLine(('Export interrupted after '+$manifest.ExportedEvents+' events. Complete: False. JSON closed: '+$closed+'.'));$Host.UI.WriteLine(('Partial output: '+$full+' | Manifest: '+$manifestPath))}catch{}
   }
-  $summary=[pscustomobject]@{Path=$full;Manifest=$manifestPath;Events=$manifest.ExportedEvents;Complete=$manifest.Complete;State=$manifest.State;Warnings=@($manifest.Warnings);Error=(Protect-S1EventValue $manifest.Error $Session)}
+  $summary=[pscustomobject]@{Path=$full;Manifest=$manifestPath;Events=$manifest.ExportedEvents;CollectionEvents=$saved.TotalEvents;ResumeAvailable=$saved.Eligible;Complete=$manifest.Complete;State=$manifest.State;Warnings=@($manifest.Warnings);Error=(Protect-S1EventValue $manifest.Error $Session)}
   if($manifest.Error -match 'HTTP 401'){if($Session.EventToken){$Session.EventToken.Dispose();$Session.EventToken=$null};$Session.EventQueries.Clear()}
  }
  $summary
@@ -1202,6 +1387,7 @@ function Start-S1Toolkit {
    $connected=$session -and $session.Connected
    $items=@(
     [pscustomobject]@{Id='BulkExport';Label='Export raw EDR events to JSON (optional query preview)'},
+    [pscustomobject]@{Id='ResumeExport';Label='Resume raw EDR export from manifest'},
     [pscustomobject]@{Id='InventoryExport';Label='Export endpoint inventory (JSON / CSV)'},
     [pscustomobject]@{Id='ThreatExport';Label='Export active threat data (JSON / CSV)'})
    $connection=if($connected){$session.Origin+' | '+$session.Verification}else{'Not connected | token held only in memory'}
@@ -1217,6 +1403,7 @@ function Start-S1Toolkit {
      };continue
     }
     if($choice.Action -eq 'Select'){
+     if($choice.Item.Id -eq 'ResumeExport'){$session=Start-S1ResumeExport $session;continue}
      if(-not $connected){$session=Connect-S1Console}
      if($session -and $session.Connected){switch($choice.Item.Id){'BulkExport'{Start-S1BulkExport $session} 'InventoryExport'{Start-S1SnapshotExport $session Inventory} 'ThreatExport'{Start-S1SnapshotExport $session Threats}}}
     }

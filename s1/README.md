@@ -1,4 +1,4 @@
-# SentinelOne Toolkit v0.4.0
+# SentinelOne Toolkit v0.5.0
 
 Read-only SentinelOne export workflows in PowerShell 7.4+, using your console URL and API token. Export raw EDR events through SDL Long Running Query and endpoint/active-threat snapshots through MGMT API v2.1. No SDK, browser login, backend proxy or dependency installation is required.
 
@@ -22,19 +22,20 @@ HTTPS uses system certificate validation. Redirects and cookies are disabled: if
 
 ## Export menu and controls
 
-The main menu contains three workflows:
+The main menu contains four workflows:
 
 | Entry | Output and limits |
 | --- | --- |
 | 1 — Export raw EDR events to JSON | Stream cursor pages across a fixed interval; optional preview of up to 20 events uses the exact same query, selected UUIDs/accounts and time range. Default lookback is 400 hours. Preview does not establish full-export coverage or create the output files. A separate final confirmation starts the export. |
-| 2 — Export endpoint inventory | Refresh token-visible agents, show collection coverage, then export JSON with native redacted records or CSV summaries. This is a bounded MGMT snapshot, subject to the inventory/threat record limit and collection page cap. |
-| 3 — Export active threat data | Refresh unresolved/in_progress incidents and retain unknown statuses for review. Export JSON details/coverage or CSV summaries. This does not collect resolved historical incidents and is subject to the same snapshot limits. |
+| 2 — Resume raw EDR export | Select the latest collection manifest, validate prior parts and continue into a new numbered JSON part. Old files remain unchanged; legacy checksum uncertainty requires explicit acceptance. See [resume workflow](RESUME.md). |
+| 3 — Export endpoint inventory | Refresh token-visible agents, show collection coverage, then export JSON with native redacted records or CSV summaries. This is a bounded MGMT snapshot, subject to the inventory/threat record limit and collection page cap. |
+| 4 — Export active threat data | Refresh unresolved/in_progress incidents and retain unknown statuses for review. Export JSON details/coverage or CSV summaries. This does not collect resolved historical incidents and is subject to the same snapshot limits. |
 
 Standalone offline/outdated, health, isolation, inventory browsing and threat-detail browsing menus have been removed. Device discovery remains available inside raw export; reported health/isolation fields can still be present in inventory records. The shared renderer continues to support arrows/Enter and typed selection. B/Q/Esc/Backspace return; at the main menu they stay there. **Ctrl+C** quits. **C** connects/changes console, **D** disconnects, **S** configures the SDL service token, and **L** sets the MGMT inventory/threat record limit (100–50,000; default 10,000). That limit does not cap raw EDR exports.
 
 Snapshot exports refresh their API collection on each run. Console, collection time, row count, partial coverage and errors are shown before choosing JSON/CSV and a destination. JSON retains native redacted records; CSV contains summary rows. Reported flags remain evidence rather than independent health or isolation verification. Active workflow status is not proof of currently running malware.
 
-Resumable exports, automatic time splitting and multi-device queues are future workflows, not implemented entries. There is no automatic resume or append to an existing file.
+Resume is an explicit, confirmed workflow using the latest manifest; it never appends to existing data or automatically restarts a failed query. Time splitting and multi-device queues remain future additions.
 
 ## Browser query builder
 
@@ -67,6 +68,7 @@ Secret-like response fields (tokens/passwords/credentials/license/recovery/priva
 - `modules/Api.ps1`: origin/token/GET boundary, redaction, retries and collection pagination.
 - `modules/Views.ps1`: strict reported-field interpretation, diagnostics and non-overwriting exports.
 - `modules/Events.ps1` / `modules/EventMenu.ps1`: SDL query lifecycle, multi-device builder and event/table browsing; see the [query contract and limits](EVENT-SEARCH.md).
+- `modules/Resume.ps1`: streamed local validation, checksum/plan verification, part-chain reconstruction and resume UI; see [resume requirements](RESUME.md).
 - `modules/Menu.ps1`: export-focused shared menu, connection/cache lifecycle and snapshot export workflows.
 - `S1-Toolkit.ps1`: assembled release with the existing Windows menu engine embedded; no runtime source imports.
 - `Launch-S1.ps1` / `index.html`: matching launcher with pinned release hash.
