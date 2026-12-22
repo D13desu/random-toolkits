@@ -1,5 +1,10 @@
 # SentinelOne Toolkit changes
 
+## 0.5.1
+
+- Base the finished zero-events warning on cumulative committed collection events rather than the current part. An empty resume that establishes cursor exhaustion can complete a nonempty verified collection.
+- Add a regression that cancels after three saved events and resumes with an empty final page, expecting Events=0, CollectionEvents=3 and Complete=true when all other checks pass. Preserve genuine zero-collection and integrity/coverage warnings.
+
 ## 0.5.0
 
 - Add manifest-driven resume into a fresh numbered JSON part, preserving original data/manifests. Reconstruct the original console/query/time/device/account/schema/page-size plan and use a new owned API query with the committed event cursor, never a saved query-job ID.
