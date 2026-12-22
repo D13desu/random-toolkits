@@ -138,16 +138,18 @@ $second=New-S1Session 'https://second.example.test' (ConvertTo-SecureString $sec
 $first.Cache['agents']='first tenant data';$second.Cache['agents']='second tenant data'
 $script:connectSessions=[Collections.Generic.Queue[object]]::new();$script:connectSessions.Enqueue($first);$script:connectSessions.Enqueue($second)
 $script:rootChoices=[Collections.Generic.Queue[object]]::new()
+$script:rootChoices.Enqueue([pscustomobject]@{Action='Select';Item=[pscustomobject]@{Id='ResumeExport'}})
 foreach($command in @('C','C')){$script:rootChoices.Enqueue([pscustomobject]@{Action='Command';Command=$command})}
 function Connect-S1Console {$script:connectSessions.Dequeue()}
 function Show-PcMenu {param($Title,$Items,$State,$Commands,$HeaderLines);$script:rootItems=$Items;$script:rootCommands=$Commands;if($script:rootChoices.Count){return $script:rootChoices.Dequeue()};throw [OperationCanceledException]::new('Windows Toolkit quit requested.')}
 $script:routes=[Collections.Generic.List[string]]::new()
 foreach($id in @('BulkExport','InventoryExport','ThreatExport')){$script:rootChoices.Enqueue([pscustomobject]@{Action='Select';Item=[pscustomobject]@{Id=$id}})}
-$savedBulk=${function:Start-S1BulkExport};$savedSnapshot=${function:Start-S1SnapshotExport}
+$savedBulk=${function:Start-S1BulkExport};$savedSnapshot=${function:Start-S1SnapshotExport};$savedResume=${function:Start-S1ResumeExport}
+function Start-S1ResumeExport($Session){if($null -ne $Session){throw 'Resume should receive the disconnected session before automatic connection'};$script:routes.Add('ResumeExport');return $Session}
 function Start-S1BulkExport($Session){$script:routes.Add('BulkExport')}
 function Start-S1SnapshotExport($Session,$View){$script:routes.Add($View)}
-try{Start-S1Toolkit}finally{Set-Item Function:Start-S1BulkExport $savedBulk;Set-Item Function:Start-S1SnapshotExport $savedSnapshot}
-Assert (($script:rootItems.Id -join ',') -eq 'BulkExport,InventoryExport,ThreatExport' -and ($script:routes -join ',') -eq 'BulkExport,Inventory,Threats') 'Main menu exposes only the three export workflows and routes each selection correctly'
+try{Start-S1Toolkit}finally{Set-Item Function:Start-S1BulkExport $savedBulk;Set-Item Function:Start-S1SnapshotExport $savedSnapshot;Set-Item Function:Start-S1ResumeExport $savedResume}
+Assert (($script:rootItems.Id -join ',') -eq 'BulkExport,ResumeExport,InventoryExport,ThreatExport' -and ($script:routes -join ',') -eq 'ResumeExport,BulkExport,Inventory,Threats') 'Main menu routes resume before connection and preserves the three existing export workflows'
 Assert ($script:rootCommands.ContainsKey('C') -and $script:rootCommands.ContainsKey('D') -and $script:rootCommands.ContainsKey('L') -and $script:rootCommands.ContainsKey('S')) 'Connection, disconnect, snapshot record limit and SDL token controls remain available'
 Assert (-not $first.Connected -and -not $second.Connected -and $first.Cache.Count -eq 0 -and $second.Cache.Count -eq 0) 'Console changes and quit dispose credentials and clear tenant caches'
 Assert ((Get-PcMenuHeading 'Main menu') -like 'SENTINELONE TOOLKIT*') 'Shared menu uses SentinelOne heading without modifying other toolkits'
@@ -156,6 +158,6 @@ Assert ((Get-PcMenuHeading 'Main menu') -like 'SENTINELONE TOOLKIT*') 'Shared me
 $root=Join-Path $PSScriptRoot '../s1';$source=[IO.File]::ReadAllText((Join-Path $root 'S1-Toolkit.ps1'));$launcher=[IO.File]::ReadAllText((Join-Path $root 'Launch-S1.ps1'))
 Assert ((Get-FileHash (Join-Path $root 'Launch-S1.ps1')).Hash -eq (Get-FileHash (Join-Path $root 'index.html')).Hash) 'Published launcher matches source'
 Assert ($launcher.Contains((Get-FileHash (Join-Path $root 'S1-Toolkit.ps1')).Hash)) 'Launcher pins exact toolkit SHA-256'
-foreach($module in @('Api','Views','Events','EventMenu','BulkExport','Menu')){Assert ($source.Contains(([IO.File]::ReadAllText((Join-Path $root ('modules/'+$module+'.ps1')))).TrimEnd())) ('Assembled toolkit embeds '+$module+' source')}
+foreach($module in @('Api','Views','Events','EventMenu','Resume','BulkExport','Menu')){Assert ($source.Contains(([IO.File]::ReadAllText((Join-Path $root ('modules/'+$module+'.ps1')))).TrimEnd())) ('Assembled toolkit embeds '+$module+' source')}
 Assert ($source -notmatch 'Install-Module|Set-ExecutionPolicy|SkipCertificateCheck|Method\]::Post') 'Toolkit installs no dependencies or TLS bypass; endpoint actions remain unavailable'
 Write-Output 'All SentinelOne tests passed; HTTP uses synthetic handlers/responses, no live console contacted.'
