@@ -1,4 +1,4 @@
-# SentinelOne Toolkit v0.5.0
+# SentinelOne Toolkit v0.5.1
 
 Read-only SentinelOne export workflows in PowerShell 7.4+, using your console URL and API token. Export raw EDR events through SDL Long Running Query and endpoint/active-threat snapshots through MGMT API v2.1. No SDK, browser login, backend proxy or dependency installation is required.
 

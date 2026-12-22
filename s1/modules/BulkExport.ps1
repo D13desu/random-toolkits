@@ -145,8 +145,8 @@ function Export-S1RawEvents {
   $performance.ElapsedSeconds=$watch.Elapsed.TotalSeconds;$performance.EventsPerSecond=$manifest.ExportedEvents/[math]::Max(0.001,$performance.ElapsedSeconds)
   $manifest.JsonClosed=$closed;$manifest.RangeVerified=$lastRangeVerified;$manifest.FinishedUtc=[datetime]::UtcNow.ToString('o')
   if(-not $lastRangeVerified){$manifest.Warnings+=@('Resolved-range or event-boundary evidence is missing/invalid; completeness is UNKNOWN.')}
-  if($manifest.State -eq 'FINISHED' -and $manifest.ExportedEvents -eq 0){$manifest.Warnings+=@('API returned zero events. Verify the same exact UTC range, account scope and UUID in the console, and confirm service-token Event Search visibility/retention. This does not establish that the device had no activity.')}
   $saved.TotalEvents=$priorEvents+$manifest.ExportedEvents
+  if($manifest.State -eq 'FINISHED' -and $saved.TotalEvents -eq 0){$manifest.Warnings+=@('API returned zero events. Verify the same exact UTC range, account scope and UUID in the console, and confirm service-token Event Search visibility/retention. This does not establish that the device had no activity.')}
   if($checkpoint){$saved.Cursor=$checkpoint.Cursor;$saved.TimestampNs=$checkpoint.TimestampNs;$saved.Order=$checkpoint.Order;$saved.PrefixRangeVerified=$checkpoint.RangeVerified}
   $estimate=if($ResumeContext){$ResumeContext.EstimatedTotal}else{$manifest.EstimatedMatchCount}
   if($null -ne $estimate -and [double]$estimate -ne $saved.TotalEvents){$manifest.Warnings+=@('Estimated matches differ from exported events; completeness is uncertain.')}

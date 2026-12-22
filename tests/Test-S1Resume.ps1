@@ -31,6 +31,16 @@ try{
  Assert (Throws {Read-S1ResumeContext $second.Manifest}) 'Cursor-exhausted collections cannot be resumed even if another completeness flag is uncertain'
  Assert (Throws {Read-S1ResumeContext $first.Manifest}) 'Selecting an older manifest refuses an existing next part instead of overwriting or branching silently'
 
+ # Stop after the last nonempty page, then resume solely to establish exhaustion.
+ $lastPagePath=Join-Path $temp 'last-data-page.json';$savedPause=${function:Wait-S1EventPoll}
+ function Wait-S1EventPoll {throw [OperationCanceledException]::new('Fixture stop after final data page')}
+ try{$script:pages.Enqueue((Page @((Row 'last3' 3),(Row 'last2' 2),(Row 'last1' 1))));Assert (Throws {Export-S1RawEvents $session $plan $lastPagePath}) 'Final-data-page cancellation leaves three committed events for an exhaustion-only resume'}
+ finally{Set-Item Function:Wait-S1EventPoll $savedPause}
+ $lastCtx=Read-S1ResumeContext ($lastPagePath+'.manifest.json');$emptyFinal=Page @();$emptyFinal.Result.data.estimatedMatchCount=0;$script:pages.Enqueue($emptyFinal)
+ $exhausted=Export-S1RawEvents $session $lastCtx.Plan $lastCtx.Path -ResumeContext $lastCtx
+ $exhaustedManifest=Read-S1LocalManifest $exhausted.Manifest
+ Assert ($exhausted.Events -eq 0 -and $exhausted.CollectionEvents -eq 3 -and $exhausted.Complete -and $exhaustedManifest.CursorExhausted -and $exhaustedManifest.JsonClosed -and $exhausted.Warnings.Count -eq 0) 'Empty final resume completes a verified three-event collection without a false zero-results warning'
+
  $retry=Source 'retry';$retryCtx=Read-S1ResumeContext $retry.Manifest
  $script:pages.Enqueue('Fixture HTTP 400 expired cursor')
  $failed=Export-S1RawEvents $session $retryCtx.Plan $retryCtx.Path -ResumeContext $retryCtx
