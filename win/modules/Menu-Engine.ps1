@@ -52,11 +52,11 @@ function Get-PcMenuHeading {
     return "WINDOWS TOOLKIT $Version | $Title"
 }
 function Get-PcMenuPageSize {
-    param([int]$WindowHeight,[ValidateRange(0,3)][int]$DetailLines=1,[ValidateRange(1,100)][int]$Maximum=100)
+    param([int]$WindowHeight,[ValidateRange(0,3)][int]$DetailLines=1,[ValidateRange(1,100)][int]$Maximum=100,[ValidateRange(0,2147483647)][int]$ExtraRows=0)
     # Header, filter, page/status lines, controls and selection prompt use about six rows.
     # Keep three additional rows for wrapping and terminal variance without wasting a third of the viewport.
     $reservedRows=9
-    return [int][math]::Max(1,[math]::Min($Maximum,[math]::Floor(($WindowHeight-$reservedRows)/[double]($DetailLines+1))))
+    return [int][math]::Max(1,[math]::Min($Maximum,[math]::Floor(($WindowHeight-$reservedRows-$ExtraRows)/[double]($DetailLines+1))))
 }
 function Write-PcMenuSegments {
     param([object[]]$Segments,[string]$Prefix='',[int]$Width=100,[string]$FallbackColor='Gray')
@@ -151,8 +151,10 @@ function Show-PcMenu {
         for($i=0;$i -lt $rows.Count;$i++){if([string]$rows[$i].Id -eq $State.SelectedId){$selected=$i;break}}
         if($rows.Count){$State.SelectedId=[string]$rows[$selected].Id}
         $size=$PageSize;$width=100;$cursorControl=$false;$menuDetailLines=if($Compact){0}else{$DetailLines}
+        # Reserve header/command rows before converting remaining rows to item slots.
+        $extraRows=$HeaderLines.Count+$Commands.Count+[int][bool]$Description
         if($keyboard){
-            try{$size=Get-PcMenuPageSize $Host.UI.RawUI.WindowSize.Height $menuDetailLines $PageSize;$width=[math]::Max(20,$Host.UI.RawUI.WindowSize.Width-1);$size=[math]::Max(1,$size-$HeaderLines.Count-$Commands.Count)}catch{}
+            try{$size=Get-PcMenuPageSize $Host.UI.RawUI.WindowSize.Height $menuDetailLines $PageSize $extraRows;$width=[math]::Max(20,$Host.UI.RawUI.WindowSize.Width-1)}catch{}
             $cursorControl=Test-PcMenuCursorControl
             Clear-Host
         }
@@ -213,7 +215,7 @@ function Show-PcMenu {
             $newPage=if($rows.Count){[int][math]::Floor($selected/[double]$size)}else{0}
             $layoutMatches=$false
             if($cursorControl -and -not $ExpandedPreview -and $navigated -and $newPage -eq $page){
-                try{$layoutMatches=([math]::Max(20,$Host.UI.RawUI.WindowSize.Width-1) -eq $width -and ([math]::Max(1,(Get-PcMenuPageSize $Host.UI.RawUI.WindowSize.Height $menuDetailLines $PageSize)-$HeaderLines.Count-$Commands.Count)) -eq $size)}catch{}
+                try{$layoutMatches=([math]::Max(20,$Host.UI.RawUI.WindowSize.Width-1) -eq $width -and (Get-PcMenuPageSize $Host.UI.RawUI.WindowSize.Height $menuDetailLines $PageSize $extraRows) -eq $size)}catch{}
             }
             if($layoutMatches){
                 try{

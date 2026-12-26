@@ -197,7 +197,7 @@ function Show-PcRecentChanges($Snapshot) {
  while($true){
   $rows=@(foreach($record in $Snapshot.Results){New-PcChangeMenuRow $record})
   $counts=(@($Snapshot.Results|Group-Object Category|ForEach-Object {$_.Name+': '+$_.Count}) -join ' | ')
-  $choice=Show-PcMenu -Title 'Recent changes timeline (read only)' -Items $rows -State $state -Filterable -DetailLines 2 -HeaderLines @("UTC window: $($Snapshot.StartUtc) to $($Snapshot.EndUtc)","Loaded events: $($rows.Count) | Coverage complete: $($Snapshot.Complete)",$counts,'Green: installed | Yellow: change/restart | Red: failure/problem | Magenta: removal. Colors describe events, not security verdicts.','Selected logs only. R: coverage and limits; E: export; T: refresh same lookback.') -Commands @{E='Export JSON/CSV';R='Coverage';T='Refresh'}
+  $choice=Show-PcMenu -Title 'Recent changes timeline (read only)' -Items $rows -State $state -Filterable -DetailLines 1 -HeaderLines @("UTC window: $($Snapshot.StartUtc) to $($Snapshot.EndUtc)","Loaded events: $($rows.Count) | Coverage complete: $($Snapshot.Complete)",$counts,'Green: installed | Yellow: change/restart | Red: failure/problem | Magenta: removal. Colors describe events, not security verdicts.','Selected logs only. R: coverage and limits; E: export; T: refresh same lookback.') -Commands @{E='Export JSON/CSV';R='Coverage';T='Refresh'}
   switch($choice.Action){
    'Back'{return}
    'Select'{Show-PcChangeDetails $choice.Item.Record}
