@@ -40,6 +40,11 @@ try{
     Assert $failed 'Oversized profile files are refused before JSON parsing'
     $relativeFailed=$false;try{Assert-PcBrowserLocalPath 'relative/path' $root}catch{$relativeFailed=$true};Assert $relativeFailed 'Relative source paths are rejected'
     $uncFailed=$false;try{Assert-PcBrowserLocalPath '\\server\share\prefs' $root}catch{$uncFailed=$true};Assert $uncFailed 'UNC sources are rejected'
+    $script:ExistenceProbes=0
+    function Test-Path {param($LiteralPath,$ErrorAction);$script:ExistenceProbes++;throw 'Unexpected filesystem probe'}
+    $failed=$false;try{Test-PcBrowserSourceExists '\\server\share\prefs' $root}catch{$failed=$true}
+    Remove-Item Function:\Test-Path
+    Assert ($failed -and $script:ExistenceProbes -eq 0) 'UNC sources are rejected before probing their existence'
     $junction=Join-Path $root 'linked-profile'
     $kind=if([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT){'Junction'}else{'SymbolicLink'}
     $null=New-Item -ItemType $kind -Path $junction -Target $chrome -ErrorAction Stop

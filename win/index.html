@@ -5255,14 +5255,22 @@ function Assert-PcBrowserLocalPath([string]$Path,[string]$Root) {
     $full=[IO.Path]::GetFullPath($Path);$boundary=[IO.Path]::GetFullPath($Root).TrimEnd([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar)
     if($full -ine $boundary -and -not $full.StartsWith($boundary+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw 'Path is outside the stated inspection root.'}
     # Check every existing ancestor; do not follow junctions/symlinks to other users or network locations.
-    $cursor=$full
+    $cursor=$full;$chain=[Collections.Generic.List[string]]::new()
     while($cursor){
-        $item=Get-Item -LiteralPath $cursor -Force -ErrorAction SilentlyContinue -ErrorVariable pathErrors
-        if($pathErrors -and $pathErrors[0].CategoryInfo.Category -ne 'ObjectNotFound'){throw $pathErrors[0]}
-        if($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Reparse-point paths are not inspected.'}
+        $chain.Add($cursor)
         $parent=[IO.Path]::GetDirectoryName($cursor);if($parent -eq $cursor){break};$cursor=$parent
     }
+    # Inspect ancestors first so even metadata reads do not traverse a junction below the root.
+    for($i=$chain.Count-1;$i -ge 0;$i--){
+        $item=Get-Item -LiteralPath $chain[$i] -Force -ErrorAction SilentlyContinue -ErrorVariable pathErrors
+        if($pathErrors -and $pathErrors[0].CategoryInfo.Category -ne 'ObjectNotFound'){throw $pathErrors[0]}
+        if($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Reparse-point paths are not inspected.'}
+    }
     return $full
+}
+function Test-PcBrowserSourceExists([string]$Path,[string]$Root) {
+    $null=Assert-PcBrowserLocalPath $Path $Root
+    Test-Path -LiteralPath $Path -ErrorAction Stop
 }
 function Read-PcBrowserText($Snapshot,[string]$Path,[string]$Root) {
     Test-PcBrowserBudget $Snapshot
@@ -5324,7 +5332,7 @@ function Read-PcChromiumProfile($Snapshot,[string]$Browser,[string]$Profile,[str
     foreach($file in @('Preferences','Secure Preferences')){
         $path=Join-Path $Profile $file
         try{
-            if(-not (Test-Path -LiteralPath $path)){Add-PcBrowserCoverage $Snapshot $path 'NOT FOUND' 'No file at this default profile location.';continue}
+            if(-not (Test-PcBrowserSourceExists $path $Root)){Add-PcBrowserCoverage $Snapshot $path 'NOT FOUND' 'No file at this default profile location.';continue}
             $json=Read-PcBrowserJson $Snapshot $path $Root
             foreach($setting in @('homepage','homepage_is_newtabpage','session.restore_on_startup','session.startup_urls','default_search_provider.name','default_search_provider.search_url','default_search_provider.enabled','default_search_provider_data.template_url_data.short_name','default_search_provider_data.template_url_data.url','profile.default_content_setting_values.notifications')){
                 $value=Get-PcBrowserField $json $setting
@@ -5348,7 +5356,7 @@ function Read-PcChromiumProfile($Snapshot,[string]$Browser,[string]$Profile,[str
     }
     $extensionsPath=Join-Path $Profile 'Extensions'
     try{
-        if(-not (Test-Path -LiteralPath $extensionsPath)){Add-PcBrowserCoverage $Snapshot $extensionsPath 'NOT FOUND' 'No standard extension directory.';return}
+        if(-not (Test-PcBrowserSourceExists $extensionsPath $Root)){Add-PcBrowserCoverage $Snapshot $extensionsPath 'NOT FOUND' 'No standard extension directory.';return}
         foreach($extension in @(Get-PcBrowserChildren $Snapshot $extensionsPath $Root 200|Where-Object PSIsContainer)){
             foreach($version in @(Get-PcBrowserChildren $Snapshot $extension.FullName $Root 10|Where-Object PSIsContainer)){
                 $path=Join-Path $version.FullName 'manifest.json'
@@ -5374,14 +5382,14 @@ function Read-PcFirefoxProfile($Snapshot,[string]$Profile,[string]$Root) {
     foreach($filename in @('prefs.js','user.js')){
         $path=Join-Path $Profile $filename
         try{
-            if(-not (Test-Path -LiteralPath $path)){Add-PcBrowserCoverage $Snapshot $path 'NOT FOUND' 'No preference file.';continue}
+            if(-not (Test-PcBrowserSourceExists $path $Root)){Add-PcBrowserCoverage $Snapshot $path 'NOT FOUND' 'No preference file.';continue}
             $text=Read-PcBrowserText $Snapshot $path $Root
             foreach($pref in @(ConvertFrom-PcFirefoxPreferences $text)){Add-PcBrowserFinding $Snapshot 'Firefox' $name 'Setting' $pref.Name $pref.Value $path 'INFO' $(if($filename -eq 'user.js'){'Startup override file; effective runtime value is not verified.'}else{'Stored preference; policies or extensions may override it.'})}
         }catch{Add-PcBrowserCoverage $Snapshot $path 'UNKNOWN' $_.Exception.Message}
     }
     $path=Join-Path $Profile 'extensions.json'
     try{
-        if(Test-Path -LiteralPath $path){
+        if(Test-PcBrowserSourceExists $path $Root){
             $json=Read-PcBrowserJson $Snapshot $path $Root
             foreach($addon in @($json.addons|Select-Object -First 201)){
                 Add-PcBrowserFinding $Snapshot 'Firefox' $name 'Extension preference' $addon.id ([ordered]@{Name=$addon.defaultLocale.name;Version=$addon.version;Type=$addon.type;Active=$addon.active;UserDisabled=$addon.userDisabled;AppDisabled=$addon.appDisabled;SignedState=$addon.signedState;Path=$addon.path;Permissions=$addon.userPermissions}) $path 'INFO' 'Stored add-on metadata; signedState is reported without certifying signature validity or safety.'
@@ -5434,7 +5442,7 @@ function Get-PcBrowserShortcuts($Snapshot,[string[]]$Roots) {
     foreach($root in $Roots){
         $pending=[Collections.Generic.Queue[object]]::new();$pending.Enqueue([pscustomobject]@{Path=$root;Depth=0});$count=0
         try{
-            if(-not (Test-Path -LiteralPath $root)){Add-PcBrowserCoverage $Snapshot $root 'NOT FOUND' 'Shortcut folder absent.';continue}
+            if(-not (Test-PcBrowserSourceExists $root $root)){Add-PcBrowserCoverage $Snapshot $root 'NOT FOUND' 'Shortcut folder absent.';continue}
             while($pending.Count){
                 $folder=$pending.Dequeue()
                 foreach($item in @(Get-PcBrowserChildren $Snapshot $folder.Path $root 200)){
@@ -5463,7 +5471,7 @@ function Get-PcBrowserInspection {
     foreach($browser in @(@('Chrome','Google/Chrome/User Data'),@('Edge','Microsoft/Edge/User Data'))){
         $path=Join-Path $LocalRoot $browser[1]
         try{
-            if(-not (Test-Path -LiteralPath $path)){Add-PcBrowserCoverage $snapshot $path 'NOT FOUND' 'Default browser data directory absent. Portable/custom roots are not searched.';continue}
+            if(-not (Test-PcBrowserSourceExists $path $UserRoot)){Add-PcBrowserCoverage $snapshot $path 'NOT FOUND' 'Default browser data directory absent. Portable/custom roots are not searched.';continue}
             foreach($profile in @(Get-PcBrowserChildren $snapshot $path $UserRoot 30|Where-Object {$_.PSIsContainer -and ($_.Name -eq 'Default' -or $_.Name -match '^Profile \d+$')})){
                 Read-PcChromiumProfile $snapshot $browser[0] $profile.FullName $UserRoot
             }
@@ -5471,7 +5479,7 @@ function Get-PcBrowserInspection {
     }
     $firefoxRoot=Join-Path $RoamingRoot 'Mozilla/Firefox';$ini=Join-Path $firefoxRoot 'profiles.ini'
     try{
-        if(Test-Path -LiteralPath $ini){
+        if(Test-PcBrowserSourceExists $ini $UserRoot){
             $text=Read-PcBrowserText $snapshot $ini $UserRoot;$profiles=@();$section=@{}
             foreach($line in @(($text -split '\r?\n')+'[END]')){
                 if($line -match '^\s*\['){if($section.Path){$profiles+=,$section};$section=@{}}
