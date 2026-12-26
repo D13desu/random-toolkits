@@ -70,6 +70,10 @@ jobs:
       - name: Test local browser tools
         run: node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs tests/Test-BrowserFileDiff.mjs tests/Test-Subnet.mjs
 
+      - name: Test read-only browser inspection (synthetic profiles)
+        shell: pwsh
+        run: ./tests/Test-BrowserInspection.ps1
+
       - name: Test lock finder and recent changes timeline
         shell: pwsh
         run: ./tests/Test-LocksTimeline.ps1

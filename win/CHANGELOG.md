@@ -1,5 +1,11 @@
 # Windows Toolkit changelog
 
+## 0.36.0
+
+- Add read-only Browser inspection under Windows Security (11): current-account Chrome/Edge extension files and metadata, homepage/startup/search preferences, notification exceptions, Firefox profiles/preferences/add-ons, browser policies and current/public Desktop/Start Menu shortcuts.
+- Preserve source paths, read timestamps, incomplete coverage and review explanations; reuse filterable menus, full details and non-overwriting JSON/CSV exports. No browsers/extensions are launched, settings changed or dependencies installed.
+- Bound file reads, profile/extension counts, shortcut traversal and collection duration; skip network/out-of-scope/reparse-point paths. Explicitly report unsupported Firefox notification/search databases, installation policies and custom browser roots instead of a clean verdict.
+
 ## 0.35.2
 
 - Fix menu pagination to reserve header, description and command rows before calculating visible entries, including after terminal resizing.
