@@ -1,5 +1,10 @@
 # Windows Toolkit changelog
 
+## 0.35.2
+
+- Fix menu pagination to reserve header, description and command rows before calculating visible entries, including after terminal resizing.
+- Compact Recent changes timeline entries to two lines: UTC/category/action and subject/change. Full source identifiers, messages and XML remain available on selection and in exports.
+
 ## 0.35.1
 
 - Move the copy-only SQL Server query library to `/sql-query/` in Browser Workbench; remove its embedded code and main-menu entry from the Windows launcher.

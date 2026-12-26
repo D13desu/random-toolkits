@@ -59,6 +59,13 @@ Assert ((Get-PcMenuPageSize 29 1 12) -eq 10) 'A 29-row two-line browser uses ten
 Assert ((Get-PcMenuPageSize 49 1 100) -eq 20) 'Tall terminals are not artificially capped at twelve items'
 Assert ((Get-PcMenuPageSize 29 3 20) -eq 5) 'Expanded previews account for all detail lines'
 Assert ((Get-PcMenuPageSize 12 1 12) -eq 1) 'Very short terminals retain at least one item'
+Assert ((Get-PcMenuPageSize 40 2 100 8) -eq 7) 'Header and command rows are subtracted before dividing into three-line items'
+foreach($case in @(@(30,6),@(40,11),@(50,16))){
+ Assert ((Get-PcMenuPageSize $case[0] 1 100 8) -eq $case[1]) 'Compact timeline reserves five header and three command rows'
+}
+Assert ((Get-PcMenuPageSize 40 1 100 9) -eq 11) 'An optional description also consumes a physical row'
+Assert ((Get-PcMenuPageSize 12 1 100 8) -eq 1) 'Extra headers cannot reduce short terminals below one item'
+Assert ((Get-PcMenuPageSize 100 1 5 8) -eq 5) 'Explicit page maximum still applies'
 $script:Output.Clear()
 Write-PcMenuSegments @([pscustomobject]@{Text='binary.exe';Color='Cyan'},[pscustomobject]@{Text=' C:\long\path';Color='Gray'}) '> [1] ' 18 'White'
 Assert ((($script:Output -join '').Length -eq 18) -and (($script:Output -join '') -match '\.\.\.$')) 'Segmented coloured rows remain bounded'
@@ -111,7 +118,7 @@ try{$null=Read-PcMenuInput $true}catch [OperationCanceledException]{$quitRaised=
 Assert $quitRaised 'Ctrl+C quits immediately when the console supplies it as a key event'
 
 # Keep this cursor-repaint fixture independent of the test host viewport (CI may report height 0).
-function Get-PcMenuPageSize {param($WindowHeight,$DetailLines,$Maximum) return 10}
+function Get-PcMenuPageSize {param($WindowHeight,$DetailLines,$Maximum,$ExtraRows) return 10}
 $script:IncrementalAnswers=New-Object 'Collections.Generic.Queue[string]'
 foreach($answer in @('Down','Up','B')){$script:IncrementalAnswers.Enqueue($answer)}
 $script:IncrementalClears=0;$script:IncrementalMoves=0

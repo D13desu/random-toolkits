@@ -97,3 +97,17 @@ Assert ($p.Color -eq 'Red' -and $p.Action -eq 'Install failed' -and $p.Subject -
 $unknown=[pscustomobject]@{Provider='Unknown';EventId=11707;Message='Unknown provider evidence';Xml='<bad'}
 $p=Get-PcChangePresentation $unknown
 Assert ($p.Action -eq 'Event recorded' -and $p.Color -eq 'Gray' -and $p.Subject -eq 'Unknown provider evidence') 'Unknown events and malformed XML remain neutral rather than inventing a change'
+
+# A compact row keeps all evidence and opens the original record on Enter.
+$script:TimelineCalls=0;$script:TimelineRecord=$null
+function Show-PcMenu {
+ param($Title,$Items,$State,[switch]$Filterable,$DetailLines,$HeaderLines,$Commands)
+ Assert ($DetailLines -eq 1 -and $Items[0].Detail.Count -eq 2) 'Timeline renders one summary line while retaining searchable source identifiers'
+ Assert ($Items[0].Record.Xml -eq $service.Xml) 'Compact timeline retains complete event XML'
+ $script:TimelineCalls++
+ if($script:TimelineCalls -eq 1){return [pscustomobject]@{Action='Select';Item=$Items[0]}}
+ return [pscustomobject]@{Action='Back'}
+}
+function Show-PcChangeDetails($Record){$script:TimelineRecord=$Record}
+Show-PcRecentChanges ([pscustomobject]@{Results=@($service);StartUtc=$service.TimeUtc;EndUtc=$service.TimeUtc;Complete=$true})
+Assert ([object]::ReferenceEquals($script:TimelineRecord,$service)) 'Selecting a compact entry opens its original full record'
