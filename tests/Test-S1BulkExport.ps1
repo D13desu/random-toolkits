@@ -3,7 +3,9 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot '../s1/S1-Toolkit.ps1') -NoMenu
 function Assert($Value,$Message){if(-not $Value){throw ('FAIL: '+$Message)};Write-Output ('PASS: '+$Message)}
 function Throws([scriptblock]$Action){try{& $Action|Out-Null;$false}catch{$true}}
-$end=[DateTimeOffset]::UtcNow;$devices=@([pscustomobject]@{computerName='PC1';uuid='fa80aac6bf4d42919cd42f5e861f6937';accountId='123'})
+# Keep the request window aligned with the fixed synthetic event timestamps below.
+# A rolling wall-clock window eventually excludes these fixtures and fails unrelated CI runs.
+$end=[DateTimeOffset]::Parse('2026-12-21T12:00:00Z');$devices=@([pscustomobject]@{computerName='PC1';uuid='fa80aac6bf4d42919cd42f5e861f6937';accountId='123'})
 $script:plan=New-S1BulkPlan $devices $end.AddHours(-400) $end
 Assert (([long]$plan.EndMs-[long]$plan.StartMs) -eq 400L*3600000 -and $plan.Query.Contains('agent.uuid = "fa80aac6bf4d42919cd42f5e861f6937"')) '400-hour export anchors exact device/account/time scope'
 $body=New-S1EventBody $plan
@@ -172,7 +174,7 @@ $ErrorActionPreference='Stop'
 . $Toolkit -NoMenu
 $s=New-S1Session 'https://console.example.test' (ConvertTo-SecureString 'fixture-secret' -AsPlainText -Force)
 $s.EventToken=ConvertTo-SecureString 'fixture-event' -AsPlainText -Force
-$end=[DateTimeOffset]::UtcNow
+$end=[DateTimeOffset]::Parse('2026-12-21T12:00:00Z')
 $p=New-S1BulkPlan @([pscustomobject]@{computerName='PC1';uuid='fixture';accountId='123'}) $end.AddHours(-400) $end
 function Read-S1QueryPage {
  param($Session,$Body,$Watch,$BudgetSeconds)
