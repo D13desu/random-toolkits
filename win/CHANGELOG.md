@@ -1,5 +1,11 @@
 # Windows Toolkit changelog
 
+## 0.38.0
+
+- Add read-only Hyper-V menu options 4–6: Test-VHD disk usability, guest integration services, and VM networking (adapters, attached switches, VLANs and standard adapter ACLs).
+- Reuse VM selection, disk/checkpoint root discovery and JSON/CSV reports. Preserve native Boolean test results, protocol/state context, exact adapter/switch identities and partial per-source failures; no guest IP probes or configuration changes.
+- Bound native usability tests to 64 distinct local roots and a separate 30-second budget, integration/adapter inventory to 128 entries, standard ACLs to 128 per adapter, and networking to a 30-second/2,000-finding budget checked between calls. Missing commands, unsupported paths and in-use/access errors stay explicit UNKNOWN coverage.
+
 ## 0.37.0
 
 - Add Hyper-V troubleshooting (main menu 20): filterable arrow-key VM selection, VMMS/Worker failure evidence, disk/checkpoint parent chains and containing-volume free space, with JSON/CSV reports and partial coverage.

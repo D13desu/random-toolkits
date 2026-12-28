@@ -120,7 +120,37 @@ function Read-PcHyperVDiskChain($Report,[string]$Path,[string]$Origin,$Watch) {
         }
     }
 }
-function Get-PcHyperVDiskReport([guid]$Id) {
+function Test-PcHyperVReadBudget($Report,$Watch,[string]$Source) {
+    if($Watch.Elapsed.TotalSeconds -ge 30 -or $Report.Results.Count -ge 2000){Add-PcHyperVCoverage $Report $Source 'LIMIT' '30-second budget or 2,000 findings reached; checked between native calls.';return $false}
+    return $true
+}
+function Read-PcHyperVVhdTests($Report,$Roots) {
+    if(-not (Get-Command Test-VHD -ErrorAction SilentlyContinue)){Add-PcHyperVCoverage $Report 'Test-VHD' 'UNKNOWN' 'Test-VHD is unavailable; metadata findings are retained. Nothing was installed.';return}
+    $watch=[Diagnostics.Stopwatch]::StartNew();$seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    try{
+        foreach($root in $Roots){
+            if(-not (Test-PcHyperVReadBudget $Report $watch 'Test-VHD')){return}
+            try{$full=Get-PcHyperVDiskPath $root.Path}catch{Add-PcHyperVCoverage $Report ([string]$root.Path) 'UNKNOWN' $_.Exception.Message;continue}
+            if($seen.Contains($full)){continue}
+            if($seen.Count -ge 64){Add-PcHyperVCoverage $Report 'Test-VHD' 'LIMIT' 'Usability testing capped at 64 distinct active/checkpoint disk roots.';return}
+            $null=$seen.Add($full)
+            try{
+                # Test leaf roots once; the cmdlet determines usability of their disk chains.
+                $result=@(Test-VHD -Path $full -ComputerName (Get-PcHyperVHost) -ErrorAction Stop)
+                if($result.Count -ne 1 -or $result[0] -isnot [bool]){throw 'Test-VHD did not return one Boolean result; usability is unknown.'}
+                $status=if($result[0]){'INFO'}else{'FAIL'}
+                Add-PcHyperVEvidence $Report 'Disk usability' $status ('Test-VHD | '+$root.Origin) $full ([ordered]@{NativeResult=$result[0];Host=(Get-PcHyperVHost);Origin=$root.Origin}) $(if($result[0]){'Test-VHD returned true: usable under these test conditions. This does not certify guest filesystem integrity or safe repair/merge.'}else{'Test-VHD returned false: not usable under these test conditions. This does not by itself identify corruption or its cause.'})
+                Add-PcHyperVCoverage $Report $full 'READ' 'Native Test-VHD completed; no mounting, repair, persistent-reservation test or VM state change requested.'
+            }catch{
+                Add-PcHyperVEvidence $Report 'Disk usability' 'UNKNOWN' ('Test-VHD | '+$root.Origin) $full $null $_.Exception.Message
+                Add-PcHyperVCoverage $Report $full 'UNKNOWN' 'Test-VHD could not complete. In-use, access, availability and metadata errors require investigation; no Boolean result was inferred.'
+            }
+        }
+        if(-not $seen.Count){Add-PcHyperVCoverage $Report 'Test-VHD' 'UNKNOWN' 'No eligible local VHD paths were available for usability testing.'}
+    }finally{$watch.Stop()}
+}
+function Get-PcHyperVDiskReport {
+    param([guid]$Id,[switch]$TestUsability)
     $vm=Get-PcHyperVSelectedVm $Id;$report=New-PcHyperVReport $vm 'Disk and checkpoint inspection';$watch=[Diagnostics.Stopwatch]::StartNew();$roots=[Collections.Generic.List[object]]::new()
     Assert-PcHyperVCommands @('Get-VMHardDiskDrive','Get-VMSnapshot','Get-VHD')
     try{
@@ -150,7 +180,80 @@ function Get-PcHyperVDiskReport([guid]$Id) {
         Add-PcHyperVCoverage $report 'Checkpoints' 'READ' ('Loaded checkpoints: '+$checkpoints.Count)
     }catch{Add-PcHyperVCoverage $report 'Checkpoints' 'UNKNOWN' $_.Exception.Message}
     foreach($root in $roots){Read-PcHyperVDiskChain $report $root.Path $root.Origin $watch}
-    $watch.Stop();$report
+    $watch.Stop()
+    if($TestUsability){$report.Kind='Virtual disk usability test';Read-PcHyperVVhdTests $report $roots}
+    $report
+}
+function Get-PcHyperVIntegrationReport([guid]$Id) {
+    $vm=Get-PcHyperVSelectedVm $Id;$report=New-PcHyperVReport $vm 'Guest integration services'
+    Add-PcHyperVEvidence $report 'VM' 'INFO' $vm.Name 'Get-VM' ($vm|Select-Object Id,Name,State,Status,Generation,Version) 'Guest service readiness depends on VM state and guest support; host-side observations do not establish guest health.'
+    try{
+        Assert-PcHyperVCommands @('Get-VMIntegrationService')
+        $services=@(Get-VMIntegrationService -VM $vm -ErrorAction Stop|Select-Object -First 129)
+        if($services.Count -gt 128){Add-PcHyperVCoverage $report 'Get-VMIntegrationService' 'LIMIT' 'Integration service inventory capped at 128 entries.'}
+        foreach($service in @($services|Select-Object -First 128)){
+            $status=if([string]$service.SecondaryOperationalStatus -eq 'ProtocolMismatch'){'WARNING'}else{'INFO'}
+            Add-PcHyperVEvidence $report 'Integration service' $status $service.Name 'Get-VMIntegrationService' ($service|Select-Object Id,Name,Enabled,PrimaryOperationalStatus,SecondaryOperationalStatus,PrimaryStatusDescription,SecondaryStatusDescription) ('Reported host-side status only. Disabled services may be intentional. VM state: '+[string]$vm.State+'. A stopped/saved VM may not provide live guest readiness.')
+        }
+        if(-not $services.Count){Add-PcHyperVCoverage $report 'Get-VMIntegrationService' 'UNKNOWN' 'No integration services returned; check guest support, permissions and VM state. No healthy status inferred.'}
+        else{Add-PcHyperVCoverage $report 'Get-VMIntegrationService' 'READ' ('Loaded services: '+[math]::Min(128,$services.Count)+'. Localized status descriptions are preserved; ProtocolMismatch is an operational enum value, not a message-text match.')}
+    }catch{Add-PcHyperVCoverage $report 'Get-VMIntegrationService' 'UNKNOWN' $_.Exception.Message}
+    $report
+}
+function Read-PcHyperVAdapterSettings($Report,$Adapter,[ValidateSet('VLAN','ACL')][string]$Kind,$Watch) {
+    $source=$Kind+' | Adapter ID: '+[string]$Adapter.Id
+    if(-not (Test-PcHyperVReadBudget $Report $Watch $source)){return}
+    try{
+        if($Kind -eq 'VLAN'){
+            Assert-PcHyperVCommands @('Get-VMNetworkAdapterVlan')
+            $rows=@(Get-VMNetworkAdapterVlan -VMNetworkAdapter $Adapter -ErrorAction Stop|Select-Object -First 2)
+            if($rows.Count -ne 1){throw 'Expected one VLAN configuration for this adapter; configuration is unknown.'}
+            Add-PcHyperVEvidence $Report 'VLAN' 'INFO' $Adapter.Name $source ($rows[0]|Select-Object OperationMode,AccessVlanId,NativeVlanId,AllowedVlanIdList,PrivateVlanMode,PrimaryVlanId,SecondaryVlanId,SecondaryVlanIdList) 'Configured host-side VLAN settings; physical switch trunk/access configuration is not verified.'
+        }else{
+            Assert-PcHyperVCommands @('Get-VMNetworkAdapterAcl')
+            $rows=@(Get-VMNetworkAdapterAcl -VMNetworkAdapter $Adapter -ErrorAction Stop|Select-Object -First 129)
+            if($rows.Count -gt 128){Add-PcHyperVCoverage $Report $source 'LIMIT' 'Standard adapter ACLs capped at 128 entries.'}
+            foreach($row in @($rows|Select-Object -First 128)){
+                if(-not (Test-PcHyperVReadBudget $Report $Watch $source)){return}
+                Add-PcHyperVEvidence $Report 'Adapter ACL' 'INFO' $Adapter.Name $source ($row|Select-Object Direction,Action,LocalAddress,RemoteAddress,AclType) 'Standard adapter ACL observation only. No effective filtering/allow verdict is inferred.'
+            }
+            if(-not $rows.Count){Add-PcHyperVEvidence $Report 'Adapter ACL' 'INFO' $Adapter.Name $source ([ordered]@{StandardAclEntries=0}) 'No standard adapter ACL entries returned. Extended ACLs, switch extensions and host/guest/upstream firewalls are outside this query.'}
+        }
+        Add-PcHyperVCoverage $Report $source 'READ' 'Queried the selected adapter object, not an adapter-name/wildcard lookup.'
+    }catch{Add-PcHyperVCoverage $Report $source 'UNKNOWN' $_.Exception.Message}
+}
+function Get-PcHyperVNetworkReport([guid]$Id) {
+    $vm=Get-PcHyperVSelectedVm $Id;$report=New-PcHyperVReport $vm 'VM networking';$watch=[Diagnostics.Stopwatch]::StartNew();$switches=[Collections.Generic.HashSet[guid]]::new()
+    Add-PcHyperVEvidence $report 'VM' 'INFO' $vm.Name 'Get-VM' ($vm|Select-Object Id,Name,State,Status) 'Host-side configuration snapshot. Guest-reported IPs are not actively probed or validated.'
+    try{
+        Assert-PcHyperVCommands @('Get-VMNetworkAdapter')
+        $adapters=@(Get-VMNetworkAdapter -VM $vm -ErrorAction Stop|Select-Object -First 129)
+        if($adapters.Count -gt 128){Add-PcHyperVCoverage $report 'Get-VMNetworkAdapter' 'LIMIT' 'VM adapter inventory capped at 128 entries.'}
+        if(-not $adapters.Count){Add-PcHyperVEvidence $report 'Network adapter' 'INFO' 'No adapters returned' 'Get-VMNetworkAdapter' ([ordered]@{ReturnedAdapters=0}) 'No VM adapters returned by this host query; review intended VM configuration. No guest connectivity verdict is inferred.'}
+        foreach($adapter in @($adapters|Select-Object -First 128)){
+            if(-not (Test-PcHyperVReadBudget $report $watch 'VM networking')){break}
+            $adapterVm=[guid]::Empty
+            if(-not [guid]::TryParse([string]$adapter.VMId,[ref]$adapterVm) -or $adapterVm -ne $Id){Add-PcHyperVCoverage $report ([string]$adapter.Id) 'UNKNOWN' 'Adapter VM identity is missing or differs from selected VM; child queries skipped.';continue}
+            $source='Adapter ID: '+[string]$adapter.Id
+            Add-PcHyperVEvidence $report 'Network adapter' 'INFO' $adapter.Name $source ($adapter|Select-Object Id,VMId,VMName,Name,SwitchId,SwitchName,Connected,Status,MacAddress,DynamicMacAddressEnabled,IPAddresses,IsLegacy,IsManagementOs) 'Reported guest IPs can be stale/unavailable. Adapter status and switch attachment do not prove end-to-end connectivity.'
+            Read-PcHyperVAdapterSettings $report $adapter VLAN $watch
+            Read-PcHyperVAdapterSettings $report $adapter ACL $watch
+            if(-not (Test-PcHyperVReadBudget $report $watch $source)){break}
+            $switchId=[guid]::Empty
+            if(-not [guid]::TryParse([string]$adapter.SwitchId,[ref]$switchId) -or $switchId -eq [guid]::Empty){
+                Add-PcHyperVEvidence $report 'Virtual switch' 'WARNING' $adapter.Name $source ([ordered]@{SwitchId=[string]$adapter.SwitchId;SwitchName=$adapter.SwitchName}) 'No usable switch ID was reported. Adapter may be disconnected or switch information unavailable; detachment may be intentional.';continue
+            }
+            if(-not $switches.Add($switchId)){continue}
+            try{
+                Assert-PcHyperVCommands @('Get-VMSwitch')
+                $found=@(Get-VMSwitch -Id $switchId -ComputerName (Get-PcHyperVHost) -ErrorAction Stop)
+                if($found.Count -ne 1 -or [guid]$found[0].Id -ne $switchId){throw 'Expected exactly the attached switch ID on this host.'}
+                Add-PcHyperVEvidence $report 'Virtual switch' 'INFO' $found[0].Name ('Switch ID: '+$switchId) ($found[0]|Select-Object Id,Name,SwitchType,NetAdapterInterfaceDescription,NetAdapterInterfaceDescriptions,NetAdapterInterfaceGuid,IovEnabled,EmbeddedTeamingEnabled) 'Switch metadata only. Physical uplink health, extensions, host/guest firewalls and upstream configuration are not tested.'
+            }catch{Add-PcHyperVCoverage $report ('Switch ID: '+$switchId) 'UNKNOWN' $_.Exception.Message}
+        }
+        Add-PcHyperVCoverage $report 'Get-VMNetworkAdapter' 'READ' ('Loaded VM adapters: '+[math]::Min(128,$adapters.Count)+'. No guest IP probes, scans or configuration changes performed.')
+    }catch{Add-PcHyperVCoverage $report 'Get-VMNetworkAdapter' 'UNKNOWN' $_.Exception.Message}finally{$watch.Stop()}
+    $report
 }
 function Invoke-PcHyperVRemoveSavedState {
     [CmdletBinding(SupportsShouldProcess=$true,ConfirmImpact='Medium')]
@@ -183,20 +286,20 @@ function Show-PcHyperVReport($Report) {
                 LabelParts=@([pscustomobject]@{Text=($row.Status+' | ');Color=$(switch($row.Status){'FAIL'{'Red'}'WARNING'{'Yellow'}'UNKNOWN'{'DarkGray'}default{'Cyan'}})},[pscustomobject]@{Text=(ConvertTo-PcBrowserDisplayText ($row.Kind+' | '+$row.Name));Color='White'})
             }
         })
-        $choice=Show-PcMenu -Title ('Hyper-V > '+$Report.Kind) -Items $items -State $state -Filterable -HeaderLines @("Host: $($Report.Host) | VM: $($Report.VMName) | ID: $($Report.VMId)","Complete collection: $($Report.Complete) | Findings: $($items.Count)",'Historical errors and accessible disk metadata do not establish the current root cause.') -Commands @{E='Export JSON/CSV';C='Coverage and limitations'}
+        $choice=Show-PcMenu -Title ('Hyper-V > '+$Report.Kind) -Items $items -State $state -Filterable -HeaderLines @("Host: $($Report.Host) | VM: $($Report.VMName) | ID: $($Report.VMId)","Complete collection: $($Report.Complete) | Findings: $($items.Count)",'Reported status/configuration is not a definitive root cause or proof of guest health.') -Commands @{E='Export JSON/CSV';C='Coverage and limitations'}
         switch($choice.Action){'Back'{return}'Select'{Show-PcBrowserEvidence $choice.Item.Data 'Hyper-V evidence'}'Command'{switch($choice.Command){'E'{try{Export-PcSearchResults $Report}catch{Write-Warning $_.Exception.Message};Wait-PcMenuReturn}'C'{Show-PcBrowserEvidence ([pscustomobject]@{Note=$Report.Note;Coverage=($Report.Coverage|ConvertTo-Json -Depth 4)}) 'Hyper-V coverage'}}}}
     }
 }
 function Start-PcHyperVMenu {
     $state=@{}
     while($true){
-        $menu=@(New-PcMenuItem '1' 'VM failure diagnostics' 'Check' 'VMMS/Worker events and VM status; last 24 hours';New-PcMenuItem '2' 'Disk and checkpoint-chain inspection' 'Check' 'Read-only metadata, parent chains and free space';New-PcMenuItem '3' 'Remove saved state' 'Change' 'Discards unsaved guest work; VM ID and native confirmation required')
+        $menu=@(New-PcMenuItem '1' 'VM failure diagnostics' 'Check' 'VMMS/Worker events and VM status; last 24 hours';New-PcMenuItem '2' 'Disk and checkpoint-chain inspection' 'Check' 'Read-only metadata, parent chains and free space';New-PcMenuItem '3' 'Remove saved state' 'Change' 'Discards unsaved guest work; VM ID and native confirmation required';New-PcMenuItem '4' 'Virtual disk usability test (Test-VHD)' 'Check' 'Read-only native usability checks; not a guest filesystem test';New-PcMenuItem '5' 'Guest integration services' 'Check' 'Reported service, protocol and VM-state context';New-PcMenuItem '6' 'VM networking report' 'Check' 'Adapters, switches, VLANs and standard ACLs; no IP probes')
         $answer=Read-PcCategoryMenu 'Windows > Hyper-V' $menu $state 'Local host only. Diagnostics plus explicitly confirmed saved-state removal; no VM lifecycle or checkpoint controls.'
         if($null -eq $answer -or $answer -in @('B','0')){return}
         try{
-            if($answer -notin @('1','2','3')){continue}
+            if($answer -notin @('1','2','3','4','5','6')){continue}
             $vm=Select-PcHyperVVm -SavedOnly:($answer -eq '3');if(-not $vm){continue}
-            switch($answer){'1'{Show-PcHyperVReport (Get-PcHyperVFailureReport ([guid]$vm.Id))}'2'{Show-PcHyperVReport (Get-PcHyperVDiskReport ([guid]$vm.Id))}'3'{Invoke-PcHyperVRemoveSavedState -Id ([guid]$vm.Id)|Format-List *|Out-Host;Wait-PcMenuReturn}}
+            switch($answer){'1'{Show-PcHyperVReport (Get-PcHyperVFailureReport ([guid]$vm.Id))}'2'{Show-PcHyperVReport (Get-PcHyperVDiskReport ([guid]$vm.Id))}'3'{Invoke-PcHyperVRemoveSavedState -Id ([guid]$vm.Id)|Format-List *|Out-Host;Wait-PcMenuReturn}'4'{Show-PcHyperVReport (Get-PcHyperVDiskReport ([guid]$vm.Id) -TestUsability)}'5'{Show-PcHyperVReport (Get-PcHyperVIntegrationReport ([guid]$vm.Id))}'6'{Show-PcHyperVReport (Get-PcHyperVNetworkReport ([guid]$vm.Id))}}
         }catch [System.Management.Automation.PipelineStoppedException]{throw}catch [OperationCanceledException]{throw}catch{Write-Warning $_.Exception.Message;Wait-PcMenuReturn}
     }
 }
