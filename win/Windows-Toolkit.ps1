@@ -6392,7 +6392,11 @@ function Get-PcHyperVIntegrationReport([guid]$Id) {
             $parsed=Get-PcHyperVIntegrationInterpretation $service ([string]$vm.State)
             $findings.Add($parsed)
             $raw=$service|Select-Object Id,Name,Enabled,@{Name='PrimaryOperationalStatus';Expression={[string]$_.PrimaryOperationalStatus}},@{Name='SecondaryOperationalStatus';Expression={[string]$_.SecondaryOperationalStatus}},PrimaryStatusDescription,SecondaryStatusDescription
-            Add-PcHyperVEvidence $report 'Integration service' $parsed.Status $service.Name 'Get-VMIntegrationService' ([ordered]@{Reported=$raw;NativePrimaryOperationalStatus=$service.PrimaryOperationalStatus;NativeSecondaryOperationalStatus=$service.SecondaryOperationalStatus;Interpretation=$parsed;VMState=[string]$vm.State}) ($parsed.Meaning+' VM state: '+[string]$vm.State)
+            $raw|Add-Member NoteProperty NativePrimaryOperationalStatus $service.PrimaryOperationalStatus
+            $raw|Add-Member NoteProperty NativeSecondaryOperationalStatus $service.SecondaryOperationalStatus
+            $raw|Add-Member NoteProperty Interpretation $parsed
+            $raw|Add-Member NoteProperty VMState ([string]$vm.State)
+            Add-PcHyperVEvidence $report 'Integration service' $parsed.Status $service.Name 'Get-VMIntegrationService' $raw ($parsed.Meaning+' VM state: '+[string]$vm.State)
             $row=$report.Results[$report.Results.Count-1]
             $row|Add-Member NoteProperty Summary $parsed.Summary
             $row|Add-Member NoteProperty NextCheck $parsed.NextCheck
@@ -6495,7 +6499,11 @@ function Show-PcHyperVReport($Report) {
             }
         })
         $headers=@("Host: $($Report.Host) | VM: $($Report.VMName) | ID: $($Report.VMId)","Complete collection: $($Report.Complete) | Findings: $($items.Count)",'Reported status/configuration is not a definitive root cause or proof of guest health.')
-        if($Report.PSObject.Properties['IntegrationSummary']){$s=$Report.IntegrationSummary;$headers+=("Services: $($s.Reported) | OK: $($s.Pass) | Warning: $($s.Warning) | Error: $($s.Fail) | Unknown: $($s.Unknown) | Disabled: $($s.Disabled) | Not assessed: $($s.NotAssessed)")}
+        if($Report.PSObject.Properties['IntegrationSummary']){
+            $s=$Report.IntegrationSummary
+            $headers+=("Services: $($s.Reported) | OK: $($s.Pass) | Warning: $($s.Warning) | Error: $($s.Fail) | Unknown: $($s.Unknown)")
+            $headers+=("Disabled: $($s.Disabled) | Not assessed: $($s.NotAssessed) | Unknown sources: $($s.UnknownSources) | VM: $($s.VMState)")
+        }
         $choice=Show-PcMenu -Title ('Hyper-V > '+$Report.Kind) -Items $items -State $state -Filterable -HeaderLines $headers -Commands @{E='Export JSON/CSV';C='Coverage and limitations'}
         switch($choice.Action){'Back'{return}'Select'{Show-PcBrowserEvidence $choice.Item.Data 'Hyper-V evidence'}'Command'{switch($choice.Command){'E'{try{Export-PcSearchResults $Report}catch{Write-Warning $_.Exception.Message};Wait-PcMenuReturn}'C'{Show-PcBrowserEvidence ([pscustomobject]@{Note=$Report.Note;Coverage=($Report.Coverage|ConvertTo-Json -Depth 4)}) 'Hyper-V coverage'}}}}
     }

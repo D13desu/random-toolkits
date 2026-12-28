@@ -245,14 +245,14 @@ try{
     $script:ViewCalls=0;$script:ViewedRow=$null
     function Show-PcMenu {
         param($Title,$Items,$State,[switch]$Filterable,$HeaderLines,$Commands)
-        Assert ($HeaderLines.Count -eq 4 -and ($HeaderLines -join '|') -match 'Warning: 1') 'Integration view shows interpreted service counts in its header'
+        Assert ($HeaderLines.Count -eq 5 -and ($HeaderLines -join '|') -match 'Warning: 1') 'Integration view shows interpreted service counts in its header'
         $item=@($Items|Where-Object {$_.Data.Kind -eq 'Integration service' -and $_.Data.Status -eq 'WARNING'})[0]
         Assert ($item.Detail -match 'Host/guest protocol mismatch' -and $item.Detail -match 'servicing') 'Menu rows show interpretation and next check without opening raw JSON'
         $script:ViewCalls++;if($script:ViewCalls -eq 1){[pscustomobject]@{Action='Select';Item=$item}}else{[pscustomobject]@{Action='Back'}}
     }
     function Show-PcBrowserEvidence($Row,$Title){$script:ViewedRow=$Row}
     Show-PcHyperVReport $integration
-    Assert ($script:ViewedRow.Data -match 'Reported' -and $script:ViewedRow.NextCheck) 'Selecting parsed evidence retains the original report values and next check'
+    Assert (($script:ViewedRow.Data|ConvertFrom-Json).PrimaryStatusDescription -eq 'Localized status' -and $script:ViewedRow.NextCheck) 'Selecting parsed evidence retains the original report values and next check'
 
     $source=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../win/modules/HyperV-Troubleshooting.ps1'))
     $published=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../win/Windows-Toolkit.ps1'))
