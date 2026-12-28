@@ -193,7 +193,7 @@ function Get-PcHyperVIntegrationReport([guid]$Id) {
         if($services.Count -gt 128){Add-PcHyperVCoverage $report 'Get-VMIntegrationService' 'LIMIT' 'Integration service inventory capped at 128 entries.'}
         foreach($service in @($services|Select-Object -First 128)){
             $status=if([string]$service.SecondaryOperationalStatus -eq 'ProtocolMismatch'){'WARNING'}else{'INFO'}
-            Add-PcHyperVEvidence $report 'Integration service' $status $service.Name 'Get-VMIntegrationService' ($service|Select-Object Id,Name,Enabled,PrimaryOperationalStatus,SecondaryOperationalStatus,PrimaryStatusDescription,SecondaryStatusDescription) ('Reported host-side status only. Disabled services may be intentional. VM state: '+[string]$vm.State+'. A stopped/saved VM may not provide live guest readiness.')
+            Add-PcHyperVEvidence $report 'Integration service' $status $service.Name 'Get-VMIntegrationService' ($service|Select-Object Id,Name,Enabled,@{Name='PrimaryOperationalStatus';Expression={[string]$_.PrimaryOperationalStatus}},@{Name='SecondaryOperationalStatus';Expression={[string]$_.SecondaryOperationalStatus}},PrimaryStatusDescription,SecondaryStatusDescription) ('Reported host-side status only. Disabled services may be intentional. VM state: '+[string]$vm.State+'. A stopped/saved VM may not provide live guest readiness.')
         }
         if(-not $services.Count){Add-PcHyperVCoverage $report 'Get-VMIntegrationService' 'UNKNOWN' 'No integration services returned; check guest support, permissions and VM state. No healthy status inferred.'}
         else{Add-PcHyperVCoverage $report 'Get-VMIntegrationService' 'READ' ('Loaded services: '+[math]::Min(128,$services.Count)+'. Localized status descriptions are preserved; ProtocolMismatch is an operational enum value, not a message-text match.')}
@@ -208,14 +208,14 @@ function Read-PcHyperVAdapterSettings($Report,$Adapter,[ValidateSet('VLAN','ACL'
             Assert-PcHyperVCommands @('Get-VMNetworkAdapterVlan')
             $rows=@(Get-VMNetworkAdapterVlan -VMNetworkAdapter $Adapter -ErrorAction Stop|Select-Object -First 2)
             if($rows.Count -ne 1){throw 'Expected one VLAN configuration for this adapter; configuration is unknown.'}
-            Add-PcHyperVEvidence $Report 'VLAN' 'INFO' $Adapter.Name $source ($rows[0]|Select-Object OperationMode,AccessVlanId,NativeVlanId,AllowedVlanIdList,PrivateVlanMode,PrimaryVlanId,SecondaryVlanId,SecondaryVlanIdList) 'Configured host-side VLAN settings; physical switch trunk/access configuration is not verified.'
+            Add-PcHyperVEvidence $Report 'VLAN' 'INFO' $Adapter.Name $source ($rows[0]|Select-Object @{Name='OperationMode';Expression={[string]$_.OperationMode}},AccessVlanId,NativeVlanId,AllowedVlanIdList,@{Name='PrivateVlanMode';Expression={[string]$_.PrivateVlanMode}},PrimaryVlanId,SecondaryVlanId,SecondaryVlanIdList) 'Configured host-side VLAN settings; physical switch trunk/access configuration is not verified.'
         }else{
             Assert-PcHyperVCommands @('Get-VMNetworkAdapterAcl')
             $rows=@(Get-VMNetworkAdapterAcl -VMNetworkAdapter $Adapter -ErrorAction Stop|Select-Object -First 129)
             if($rows.Count -gt 128){Add-PcHyperVCoverage $Report $source 'LIMIT' 'Standard adapter ACLs capped at 128 entries.'}
             foreach($row in @($rows|Select-Object -First 128)){
                 if(-not (Test-PcHyperVReadBudget $Report $Watch $source)){return}
-                Add-PcHyperVEvidence $Report 'Adapter ACL' 'INFO' $Adapter.Name $source ($row|Select-Object Direction,Action,LocalAddress,RemoteAddress,AclType) 'Standard adapter ACL observation only. No effective filtering/allow verdict is inferred.'
+                Add-PcHyperVEvidence $Report 'Adapter ACL' 'INFO' $Adapter.Name $source ($row|Select-Object @{Name='Direction';Expression={[string]$_.Direction}},@{Name='Action';Expression={[string]$_.Action}},LocalAddress,RemoteAddress,@{Name='AclType';Expression={[string]$_.AclType}}) 'Standard adapter ACL observation only. No effective filtering/allow verdict is inferred.'
             }
             if(-not $rows.Count){Add-PcHyperVEvidence $Report 'Adapter ACL' 'INFO' $Adapter.Name $source ([ordered]@{StandardAclEntries=0}) 'No standard adapter ACL entries returned. Extended ACLs, switch extensions and host/guest/upstream firewalls are outside this query.'}
         }
@@ -248,7 +248,7 @@ function Get-PcHyperVNetworkReport([guid]$Id) {
                 Assert-PcHyperVCommands @('Get-VMSwitch')
                 $found=@(Get-VMSwitch -Id $switchId -ComputerName (Get-PcHyperVHost) -ErrorAction Stop)
                 if($found.Count -ne 1 -or [guid]$found[0].Id -ne $switchId){throw 'Expected exactly the attached switch ID on this host.'}
-                Add-PcHyperVEvidence $report 'Virtual switch' 'INFO' $found[0].Name ('Switch ID: '+$switchId) ($found[0]|Select-Object Id,Name,SwitchType,NetAdapterInterfaceDescription,NetAdapterInterfaceDescriptions,NetAdapterInterfaceGuid,IovEnabled,EmbeddedTeamingEnabled) 'Switch metadata only. Physical uplink health, extensions, host/guest firewalls and upstream configuration are not tested.'
+                Add-PcHyperVEvidence $report 'Virtual switch' 'INFO' $found[0].Name ('Switch ID: '+$switchId) ($found[0]|Select-Object Id,Name,@{Name='SwitchType';Expression={[string]$_.SwitchType}},NetAdapterInterfaceDescription,NetAdapterInterfaceDescriptions,NetAdapterInterfaceGuid,IovEnabled,EmbeddedTeamingEnabled) 'Switch metadata only. Physical uplink health, extensions, host/guest firewalls and upstream configuration are not tested.'
             }catch{Add-PcHyperVCoverage $report ('Switch ID: '+$switchId) 'UNKNOWN' $_.Exception.Message}
         }
         Add-PcHyperVCoverage $report 'Get-VMNetworkAdapter' 'READ' ('Loaded VM adapters: '+[math]::Min(128,$adapters.Count)+'. No guest IP probes, scans or configuration changes performed.')

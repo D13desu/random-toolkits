@@ -138,17 +138,19 @@ try{
     Assert (-not $malformed.Complete -and @($malformed.Results|Where-Object {$_.Kind -eq 'Disk usability' -and $_.Status -eq 'UNKNOWN'}).Count -eq 2) 'A string False cannot be coerced into a successful native Boolean test'
     $script:VhdTestMode='Mixed'
 
+    Add-Type -TypeDefinition 'namespace ToolkitHyperVFixture { public enum ServiceStatus { Ok=2, ProtocolMismatch=32775, NoContact=32769, None=0 } public enum VlanMode { Access=1, Trunk=2 } public enum AclAction { Allow=1, Deny=2 } public enum AclDirection { Inbound=1, Outbound=2 } public enum SwitchType { External=2, Internal=1, Private=0 } }'
     $script:IntegrationEmpty=$false;$script:IntegrationDenied=$false
     function Get-VMIntegrationService {
         [CmdletBinding()]param($VM)
         Assert ($VM.Id -eq $script:VmId) 'Integration services are queried using the selected VM object'
         if($script:IntegrationDenied){throw 'Synthetic integration access denied'}
         if($script:IntegrationEmpty){return}
-        [pscustomobject]@{Id='heartbeat';Name='Localized heartbeat name';Enabled=$true;PrimaryOperationalStatus='Ok';PrimaryStatusDescription='Localized status';SecondaryOperationalStatus='ProtocolMismatch';SecondaryStatusDescription='Localized protocol mismatch'}
+        [pscustomobject]@{Id='heartbeat';Name='Localized heartbeat name';Enabled=$true;PrimaryOperationalStatus=[ToolkitHyperVFixture.ServiceStatus]::Ok;PrimaryStatusDescription='Localized status';SecondaryOperationalStatus=[ToolkitHyperVFixture.ServiceStatus]::ProtocolMismatch;SecondaryStatusDescription='Localized protocol mismatch'}
         [pscustomobject]@{Id='guest-service';Name='Guest service';Enabled=$false;PrimaryOperationalStatus='NoContact';PrimaryStatusDescription='Localized no contact';SecondaryOperationalStatus='None'}
     }
     $integration=Get-PcHyperVIntegrationReport $script:VmId
     Assert (@($integration.Results|Where-Object {$_.Kind -eq 'Integration service' -and $_.Status -eq 'WARNING'}).Count -eq 1) 'Integration protocol mismatch is a reviewable operational enum, independent of localized descriptions'
+    Assert (($integration.Results|Where-Object Status -eq 'WARNING').Data -match '"SecondaryOperationalStatus":"ProtocolMismatch"') 'Operational enum names remain readable in JSON evidence'
     Assert (@($integration.Results|Where-Object {$_.Kind -eq 'Integration service' -and $_.Status -eq 'INFO' -and $_.Data -match '"Enabled":false'}).Count -eq 1) 'Disabled service configuration is preserved without assuming a guest failure'
     Assert (($integration.Results|Where-Object Kind -eq 'Integration service')[0].Detail -match 'SavedCritical') 'Integration evidence includes the current non-running VM state'
     $script:IntegrationEmpty=$true;$emptyIntegration=Get-PcHyperVIntegrationReport $script:VmId
@@ -167,7 +169,7 @@ try{
     function Get-VMNetworkAdapterVlan {
         [CmdletBinding()]param($VMNetworkAdapter)
         $script:AdapterQueries.Add('VLAN:'+ $VMNetworkAdapter.Id)
-        [pscustomobject]@{OperationMode='Trunk';NativeVlanId=20;AllowedVlanIdList='20,30';AccessVlanId=0}
+        [pscustomobject]@{OperationMode=[ToolkitHyperVFixture.VlanMode]::Trunk;NativeVlanId=20;AllowedVlanIdList='20,30';AccessVlanId=0}
     }
     function Get-VMNetworkAdapterAcl {
         [CmdletBinding()]param($VMNetworkAdapter)
@@ -175,18 +177,19 @@ try{
         if($script:AclDenied -and $VMNetworkAdapter.Id -eq 'nic-two'){throw 'Synthetic ACL access denied'}
         if($VMNetworkAdapter.Id -eq 'nic-detached'){return}
         if($script:AclMany){foreach($i in 1..129){[pscustomobject]@{Direction='Inbound';Action='Allow';RemoteAddress=('192.0.2.'+$i);AclType='IPv4'}};return}
-        [pscustomobject]@{Direction='Inbound';Action='Deny';LocalAddress='Any';RemoteAddress='192.0.2.0/24';AclType='IPv4'}
+        [pscustomobject]@{Direction=[ToolkitHyperVFixture.AclDirection]::Inbound;Action=[ToolkitHyperVFixture.AclAction]::Deny;LocalAddress='Any';RemoteAddress='192.0.2.0/24';AclType='IPv4'}
     }
     function Get-VMSwitch {
         [CmdletBinding()]param([guid]$Id,$ComputerName)
         Assert ($Id -eq $script:SwitchId -and $ComputerName -eq 'HV-FIXTURE') 'Switch lookup uses its exact ID on the selected local host'
-        $script:SwitchCalls++;[pscustomobject]@{Id=$(if($script:WrongSwitch){$script:OtherId}else{$Id});Name='Switch [literal]';SwitchType='External';NetAdapterInterfaceDescription='Synthetic uplink';EmbeddedTeamingEnabled=$true}
+        $script:SwitchCalls++;[pscustomobject]@{Id=$(if($script:WrongSwitch){$script:OtherId}else{$Id});Name='Switch [literal]';SwitchType=[ToolkitHyperVFixture.SwitchType]::External;NetAdapterInterfaceDescription='Synthetic uplink';EmbeddedTeamingEnabled=$true}
     }
     $network=Get-PcHyperVNetworkReport $script:VmId
     Assert (@($network.Results|Where-Object Kind -eq 'Network adapter').Count -eq 3 -and @($network.Results|Where-Object Kind -eq VLAN).Count -eq 3) 'Networking report retains each adapter and VLAN configuration even with duplicate adapter names'
     Assert ($script:AdapterQueries -contains 'VLAN:nic-one' -and $script:AdapterQueries -contains 'VLAN:nic-two' -and $script:AdapterQueries -contains 'ACL:nic-detached') 'VLAN/ACL queries use individual adapter objects rather than ambiguous names'
     Assert ($script:SwitchCalls -eq 1 -and @($network.Results|Where-Object {$_.Kind -eq 'Virtual switch' -and $_.Status -eq 'WARNING'}).Count -eq 1) 'Shared switches are read once and disconnected adapters remain explicit observations'
     Assert (@($network.Results|Where-Object {$_.Kind -eq 'Adapter ACL' -and $_.Data -match 'StandardAclEntries'}).Count -eq 1) 'Zero standard ACL entries are preserved without claiming that all filtering is absent'
+    Assert (@($network.Results|Where-Object {$_.Kind -eq 'Adapter ACL' -and $_.Data -match '"Action":"Deny"' -and $_.Data -match '"Direction":"Inbound"'}).Count -eq 2 -and @($network.Results|Where-Object {$_.Kind -eq 'VLAN' -and $_.Data -match '"OperationMode":"Trunk"'}).Count -eq 3) 'ACL actions/directions and VLAN modes retain readable enum names'
     $script:AclDenied=$true;$partialNetwork=Get-PcHyperVNetworkReport $script:VmId
     Assert (-not $partialNetwork.Complete -and @($partialNetwork.Results|Where-Object Kind -eq VLAN).Count -eq 3) 'Per-adapter ACL denial does not discard other network evidence'
     $script:AclDenied=$false;$script:ForeignAdapter=$true;$script:AdapterQueries.Clear();$foreign=Get-PcHyperVNetworkReport $script:VmId
