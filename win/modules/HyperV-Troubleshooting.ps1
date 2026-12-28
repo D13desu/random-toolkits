@@ -184,20 +184,73 @@ function Get-PcHyperVDiskReport {
     if($TestUsability){$report.Kind='Virtual disk usability test';Read-PcHyperVVhdTests $report $roots}
     $report
 }
+function ConvertTo-PcHyperVIntegrationStatusNames($Value) {
+    # Enum member names are invariant; localized description text is never used for classification.
+    # Bare numbers/unknown deserialized values are retained, not mapped using guessed vendor codes.
+    foreach($item in @($Value)){
+        foreach($part in ([string]$item -split ',')){if($part.Trim()){$part.Trim()}}
+    }
+}
+function Get-PcHyperVIntegrationInterpretation($Service,[string]$VmState) {
+    $primary=@(ConvertTo-PcHyperVIntegrationStatusNames $Service.PrimaryOperationalStatus)
+    $secondary=@(ConvertTo-PcHyperVIntegrationStatusNames $Service.SecondaryOperationalStatus)
+    $all=@($primary)+@($secondary);$enabled=$null
+    if($Service.Enabled -is [bool]){$enabled=[bool]$Service.Enabled}
+    elseif($Service.Enabled -is [string]){$parsed=$false;if([bool]::TryParse($Service.Enabled.Trim(),[ref]$parsed)){$enabled=$parsed}}
+    $result=[pscustomobject]@{Status='UNKNOWN';Summary='Cannot interpret status';Meaning='The reported fields do not establish this service readiness.';NextCheck='Inspect the original operational values and host/guest support; re-query using the supported Hyper-V PowerShell module.';Enabled=$enabled;Assessed=$false;Primary=$primary;Secondary=$secondary}
+    if($null -eq $enabled){$result.Summary='Enabled state unavailable';return $result}
+    if(-not $enabled){$result.Status='INFO';$result.Summary='Disabled in host configuration';$result.Meaning='This integration capability is disabled for this VM; that may be intentional, not a guest failure.';$result.NextCheck='Review whether this capability is needed and supported before changing its configuration.';return $result}
+    if($VmState -in @('Off','Saved','SavedCritical','Paused','PausedCritical')){
+        $result.Status='INFO';$result.Summary=('Not assessed - VM '+$VmState);$result.Meaning='Live guest readiness is not assessed while the VM is stopped, saved or paused. Reported status may be stale.';$result.NextCheck='If live readiness is needed, collect again when the VM is intentionally running.';return $result
+    }
+    if($VmState -in @('Starting','Stopping','Saving','Pausing','Resuming','Reset','FastSaved','FastSaving','ForceShutdown','ForceReboot')){
+        $result.Status='INFO';$result.Summary=('Not assessed - VM transitioning ('+$VmState+')');$result.Meaning='The VM is changing state; integration status during the transition is not a stable readiness result.';$result.NextCheck='Wait for the intended VM state transition to finish, then collect again.';return $result
+    }
+    if($VmState -eq 'RunningCritical'){$result.Status='WARNING';$result.Summary='VM reports RunningCritical';$result.Meaning='The VM has a critical running state; service values are retained without certifying readiness.';$result.NextCheck='Review VM failure diagnostics and VMMS/Worker events before interpreting service readiness.';return $result}
+    if($VmState -ne 'Running'){$result.Summary=('VM state not assessed ('+$VmState+')');return $result}
+    $result.Assessed=$true
+    if(@($all|Where-Object {$_ -in @('Error','NonRecoverableError','SupportingEntityInError','Aborted')}).Count){
+        $result.Status='FAIL';$result.Summary='Service reports an error';$result.Meaning='The host reports an error for this enabled integration channel on a running VM; it does not identify a root cause.';$result.NextCheck='Review the raw primary/secondary status and VMMS/Worker events, then inspect the corresponding component inside the guest.';return $result
+    }
+    if($all -contains 'ProtocolMismatch'){
+        $result.Status='WARNING';$result.Summary='Host/guest protocol mismatch';$result.Meaning='The reported integration protocol is incompatible or out of date between host and guest.';$result.NextCheck='Check supported host/guest versions and guest integration-component servicing/update state; re-query after approved maintenance.';return $result
+    }
+    if(@($all|Where-Object {$_ -in @('NoContact','LostCommunication','CommunicationTimedOut')}).Count){
+        $result.Status='WARNING';$result.Summary='No reliable guest contact';$result.Meaning='This enabled channel is not communicating normally while the VM reports Running; this alone does not prove that the guest is hung.';$result.NextCheck='Check guest boot progress and its integration component/service, then review VMMS/Worker events.';return $result
+    }
+    if(@($all|Where-Object {$_ -in @('Degraded','Stressed','PredictiveFailure')}).Count){$result.Status='WARNING';$result.Summary='Service reports degraded operation';$result.Meaning='The host reports reduced service operation or a warning condition.';$result.NextCheck='Inspect the original status descriptions, guest resource/service state and related Hyper-V events.';return $result}
+    if(@($all|Where-Object {$_ -in @('Starting','Stopping','Stopped','InService','Dormant','NotApplicable')}).Count){$result.Status='WARNING';$result.Summary='Service not reporting stable readiness';$result.Meaning='The enabled channel is transitional, stopped or otherwise not reporting a stable OK result.';$result.NextCheck='Review whether this state is expected for the guest and capability; collect again after any intended transition.';return $result}
+    if($primary.Count -and @($primary|Where-Object {$_ -ne 'Ok'}).Count -eq 0 -and @($secondary|Where-Object {$_ -notin @('Ok','None')}).Count -eq 0){
+        $result.Status='PASS';$result.Summary='Reported OK';$result.Meaning='The host reports OK for this enabled integration channel on a running VM at collection time. No guest operation or end-to-end health test was performed.';$result.NextCheck='If symptoms persist, inspect the affected guest operation and related Hyper-V events; this status alone does not clear the guest.'
+    }
+    $result
+}
 function Get-PcHyperVIntegrationReport([guid]$Id) {
     $vm=Get-PcHyperVSelectedVm $Id;$report=New-PcHyperVReport $vm 'Guest integration services'
+    $findings=[Collections.Generic.List[object]]::new()
     Add-PcHyperVEvidence $report 'VM' 'INFO' $vm.Name 'Get-VM' ($vm|Select-Object Id,Name,State,Status,Generation,Version) 'Guest service readiness depends on VM state and guest support; host-side observations do not establish guest health.'
     try{
         Assert-PcHyperVCommands @('Get-VMIntegrationService')
         $services=@(Get-VMIntegrationService -VM $vm -ErrorAction Stop|Select-Object -First 129)
         if($services.Count -gt 128){Add-PcHyperVCoverage $report 'Get-VMIntegrationService' 'LIMIT' 'Integration service inventory capped at 128 entries.'}
         foreach($service in @($services|Select-Object -First 128)){
-            $status=if([string]$service.SecondaryOperationalStatus -eq 'ProtocolMismatch'){'WARNING'}else{'INFO'}
-            Add-PcHyperVEvidence $report 'Integration service' $status $service.Name 'Get-VMIntegrationService' ($service|Select-Object Id,Name,Enabled,@{Name='PrimaryOperationalStatus';Expression={[string]$_.PrimaryOperationalStatus}},@{Name='SecondaryOperationalStatus';Expression={[string]$_.SecondaryOperationalStatus}},PrimaryStatusDescription,SecondaryStatusDescription) ('Reported host-side status only. Disabled services may be intentional. VM state: '+[string]$vm.State+'. A stopped/saved VM may not provide live guest readiness.')
+            $parsed=Get-PcHyperVIntegrationInterpretation $service ([string]$vm.State)
+            $findings.Add($parsed)
+            $raw=$service|Select-Object Id,Name,Enabled,@{Name='PrimaryOperationalStatus';Expression={[string]$_.PrimaryOperationalStatus}},@{Name='SecondaryOperationalStatus';Expression={[string]$_.SecondaryOperationalStatus}},PrimaryStatusDescription,SecondaryStatusDescription
+            Add-PcHyperVEvidence $report 'Integration service' $parsed.Status $service.Name 'Get-VMIntegrationService' ([ordered]@{Reported=$raw;NativePrimaryOperationalStatus=$service.PrimaryOperationalStatus;NativeSecondaryOperationalStatus=$service.SecondaryOperationalStatus;Interpretation=$parsed;VMState=[string]$vm.State}) ($parsed.Meaning+' VM state: '+[string]$vm.State)
+            $row=$report.Results[$report.Results.Count-1]
+            $row|Add-Member NoteProperty Summary $parsed.Summary
+            $row|Add-Member NoteProperty NextCheck $parsed.NextCheck
+            if($parsed.Status -eq 'UNKNOWN'){Add-PcHyperVCoverage $report ([string]$service.Id) 'UNKNOWN' ('Service interpretation unavailable: '+$parsed.Summary+'. Original values retained.')}
         }
         if(-not $services.Count){Add-PcHyperVCoverage $report 'Get-VMIntegrationService' 'UNKNOWN' 'No integration services returned; check guest support, permissions and VM state. No healthy status inferred.'}
-        else{Add-PcHyperVCoverage $report 'Get-VMIntegrationService' 'READ' ('Loaded services: '+[math]::Min(128,$services.Count)+'. Localized status descriptions are preserved; ProtocolMismatch is an operational enum value, not a message-text match.')}
+        else{Add-PcHyperVCoverage $report 'Get-VMIntegrationService' 'READ' ('Loaded services: '+[math]::Min(128,$services.Count)+'. Interpretation uses VM/configured state and invariant operational names, not localized descriptions. Unrecognized numeric/status values are not guessed.')}
     }catch{Add-PcHyperVCoverage $report 'Get-VMIntegrationService' 'UNKNOWN' $_.Exception.Message}
+    $summary=[pscustomobject]@{Reported=$findings.Count;Pass=@($findings|Where-Object Status -eq PASS).Count;Warning=@($findings|Where-Object Status -eq WARNING).Count;Fail=@($findings|Where-Object Status -eq FAIL).Count;Unknown=@($findings|Where-Object Status -eq UNKNOWN).Count;Info=@($findings|Where-Object Status -eq INFO).Count;Disabled=@($findings|Where-Object {$_.Enabled -eq $false}).Count;NotAssessed=@($findings|Where-Object {-not $_.Assessed}).Count;UnknownSources=@($report.Coverage|Where-Object Status -eq UNKNOWN).Count;VMState=[string]$vm.State}
+    $report|Add-Member NoteProperty IntegrationSummary $summary
+    Add-PcHyperVEvidence $report 'Integration summary' $(if(-not $findings.Count){'UNKNOWN'}else{'INFO'}) 'Collected service findings' 'Get-VMIntegrationService' $summary 'Counts summarize collected service interpretations, not overall VM health. Review partial coverage and original values.'
+    # ConvertTo-Csv derives its columns from the first row; use the same schema for every row.
+    foreach($row in $report.Results){if(-not $row.PSObject.Properties['Summary']){$row|Add-Member NoteProperty Summary '';$row|Add-Member NoteProperty NextCheck ''}}
     $report
 }
 function Read-PcHyperVAdapterSettings($Report,$Adapter,[ValidateSet('VLAN','ACL')][string]$Kind,$Watch) {
@@ -282,11 +335,13 @@ function Show-PcHyperVReport($Report) {
     while($true){
         $items=@(for($i=0;$i -lt $Report.Results.Count;$i++){
             $row=$Report.Results[$i];[pscustomobject]@{
-                Id=[string]$i;Label=(ConvertTo-PcBrowserDisplayText ($row.Status+' | '+$row.Kind+' | '+$row.Name));Detail=(ConvertTo-PcBrowserDisplayText $row.Source);SearchText=($row.Data+' '+$row.Detail);Data=$row
-                LabelParts=@([pscustomobject]@{Text=($row.Status+' | ');Color=$(switch($row.Status){'FAIL'{'Red'}'WARNING'{'Yellow'}'UNKNOWN'{'DarkGray'}default{'Cyan'}})},[pscustomobject]@{Text=(ConvertTo-PcBrowserDisplayText ($row.Kind+' | '+$row.Name));Color='White'})
+                Id=[string]$i;Label=(ConvertTo-PcBrowserDisplayText ($row.Status+' | '+$row.Kind+' | '+$row.Name));Detail=(ConvertTo-PcBrowserDisplayText $(if($row.PSObject.Properties['Summary'] -and $row.Summary){$row.Summary+' | '+$row.NextCheck}else{$row.Source}));SearchText=($row.Data+' '+$row.Detail);Data=$row
+                LabelParts=@([pscustomobject]@{Text=($row.Status+' | ');Color=$(switch($row.Status){'PASS'{'Green'}'FAIL'{'Red'}'WARNING'{'Yellow'}'UNKNOWN'{'DarkGray'}default{'Cyan'}})},[pscustomobject]@{Text=(ConvertTo-PcBrowserDisplayText ($row.Kind+' | '+$row.Name));Color='White'})
             }
         })
-        $choice=Show-PcMenu -Title ('Hyper-V > '+$Report.Kind) -Items $items -State $state -Filterable -HeaderLines @("Host: $($Report.Host) | VM: $($Report.VMName) | ID: $($Report.VMId)","Complete collection: $($Report.Complete) | Findings: $($items.Count)",'Reported status/configuration is not a definitive root cause or proof of guest health.') -Commands @{E='Export JSON/CSV';C='Coverage and limitations'}
+        $headers=@("Host: $($Report.Host) | VM: $($Report.VMName) | ID: $($Report.VMId)","Complete collection: $($Report.Complete) | Findings: $($items.Count)",'Reported status/configuration is not a definitive root cause or proof of guest health.')
+        if($Report.PSObject.Properties['IntegrationSummary']){$s=$Report.IntegrationSummary;$headers+=("Services: $($s.Reported) | OK: $($s.Pass) | Warning: $($s.Warning) | Error: $($s.Fail) | Unknown: $($s.Unknown) | Disabled: $($s.Disabled) | Not assessed: $($s.NotAssessed)")}
+        $choice=Show-PcMenu -Title ('Hyper-V > '+$Report.Kind) -Items $items -State $state -Filterable -HeaderLines $headers -Commands @{E='Export JSON/CSV';C='Coverage and limitations'}
         switch($choice.Action){'Back'{return}'Select'{Show-PcBrowserEvidence $choice.Item.Data 'Hyper-V evidence'}'Command'{switch($choice.Command){'E'{try{Export-PcSearchResults $Report}catch{Write-Warning $_.Exception.Message};Wait-PcMenuReturn}'C'{Show-PcBrowserEvidence ([pscustomobject]@{Note=$Report.Note;Coverage=($Report.Coverage|ConvertTo-Json -Depth 4)}) 'Hyper-V coverage'}}}}
     }
 }

@@ -1,5 +1,11 @@
 # Windows Toolkit changelog
 
+## 0.38.1
+
+- Parse Hyper-V integration-service results into readable service findings with scoped PASS/WARNING/FAIL/INFO/UNKNOWN states, explanations and suggested next checks. Account for configured disabled state, stopped/saved/paused and transitional VMs, protocol mismatch, contact loss and reported errors.
+- Show interpreted counts in the report header and exports, plus per-service summaries directly in menu rows. Preserve original values/descriptions and native status data; unknown status names/numbers and unavailable sources never become a green OK result.
+- Keep collection read-only; parsing does not enable services, update guests, restart VMs or change saved-state removal.
+
 ## 0.38.0
 
 - Add read-only Hyper-V menu options 4–6: Test-VHD disk usability, guest integration services, and VM networking (adapters, attached switches, VLANs and standard adapter ACLs).
