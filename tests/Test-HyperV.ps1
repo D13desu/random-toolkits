@@ -139,6 +139,31 @@ try{
     $script:VhdTestMode='Mixed'
 
     Add-Type -TypeDefinition 'namespace ToolkitHyperVFixture { public enum ServiceStatus { Ok=2, ProtocolMismatch=32775, NoContact=32769, None=0 } public enum VlanMode { Access=1, Trunk=2 } public enum AclAction { Allow=1, Deny=2 } public enum AclDirection { Inbound=1, Outbound=2 } public enum SwitchType { External=2, Internal=1, Private=0 } }'
+    function New-TestIntegrationStatus($Enabled,$Primary,$Secondary){[pscustomobject]@{Enabled=$Enabled;PrimaryOperationalStatus=$Primary;SecondaryOperationalStatus=$Secondary;PrimaryStatusDescription='Localized description, not a status token';SecondaryStatusDescription='Localized secondary description'}}
+    $healthy=New-TestIntegrationStatus $true ([ToolkitHyperVFixture.ServiceStatus]::Ok) ([ToolkitHyperVFixture.ServiceStatus]::None)
+    $parsed=Get-PcHyperVIntegrationInterpretation $healthy Running
+    Assert ($parsed.Status -eq 'PASS' -and $parsed.Summary -eq 'Reported OK' -and $parsed.NextCheck -match 'symptoms persist') 'Enabled host-reported OK on a running VM has a scoped interpretation and follow-up'
+    foreach($vmState in @('Off','Saved','SavedCritical','Paused','PausedCritical')){
+        $parsed=Get-PcHyperVIntegrationInterpretation (New-TestIntegrationStatus $true 'NoContact' 'None') $vmState
+        Assert ($parsed.Status -eq 'INFO' -and -not $parsed.Assessed -and $parsed.Summary -match 'Not assessed') 'Stopped/saved/paused VM contact is not mislabelled as guest failure'
+    }
+    Assert ((Get-PcHyperVIntegrationInterpretation $healthy Starting).Summary -match 'transitioning') 'VM transitions receive a wait-and-recheck explanation'
+    Assert ((Get-PcHyperVIntegrationInterpretation $healthy RunningCritical).Status -eq 'WARNING') 'Critical VM state never receives a healthy-service verdict'
+    Assert ((Get-PcHyperVIntegrationInterpretation $healthy 'UnrecognizedVmState').Status -eq 'UNKNOWN') 'Unrecognized VM states are not guessed'
+    $parsed=Get-PcHyperVIntegrationInterpretation (New-TestIntegrationStatus 'False' 'Error' 'None') Running
+    Assert ($parsed.Status -eq 'INFO' -and $parsed.Summary -eq 'Disabled in host configuration') 'String False is parsed as configured disabled rather than a truthy enabled flag'
+    Assert ((Get-PcHyperVIntegrationInterpretation (New-TestIntegrationStatus $null 'Ok' 'None') Running).Status -eq 'UNKNOWN') 'Missing enabled state cannot be labelled OK'
+    Assert ((Get-PcHyperVIntegrationInterpretation (New-TestIntegrationStatus $true 'Ok' 'ProtocolMismatch') Running).Summary -eq 'Host/guest protocol mismatch') 'Protocol mismatch explains host/guest integration compatibility'
+    Assert ((Get-PcHyperVIntegrationInterpretation (New-TestIntegrationStatus $true @('Ok','LostCommunication') 'None') Running).Status -eq 'WARNING') 'Multi-valued operational status cannot hide lost communication behind OK'
+    Assert ((Get-PcHyperVIntegrationInterpretation (New-TestIntegrationStatus $true 'Error' 'ProtocolMismatch') Running).Status -eq 'FAIL') 'An explicit service error takes precedence over a protocol warning'
+    Assert ((Get-PcHyperVIntegrationInterpretation (New-TestIntegrationStatus $true 'Degraded' 'None') Running).Status -eq 'WARNING') 'Degraded operation receives a review explanation'
+    foreach($unknownStatus in @('UnknownVendorStatus','32775')){
+        Assert ((Get-PcHyperVIntegrationInterpretation (New-TestIntegrationStatus $true 'Ok' $unknownStatus) Running).Status -eq 'UNKNOWN') 'Unrecognized secondary names/codes block a green OK result'
+    }
+    Assert ((Get-PcHyperVIntegrationInterpretation (New-TestIntegrationStatus $true 2 0) Running).Status -eq 'UNKNOWN') 'Bare numeric status values are preserved rather than mapped using undocumented vendor codes'
+    $onlyDescription=New-TestIntegrationStatus $true $null $null;$onlyDescription.PrimaryStatusDescription='OK'
+    Assert ((Get-PcHyperVIntegrationInterpretation $onlyDescription Running).Status -eq 'UNKNOWN') 'English OK description text is never used as a substitute for missing operational values'
+    $script:VmState='Running'
     $script:IntegrationEmpty=$false;$script:IntegrationDenied=$false
     function Get-VMIntegrationService {
         [CmdletBinding()]param($VM)
@@ -152,11 +177,15 @@ try{
     Assert (@($integration.Results|Where-Object {$_.Kind -eq 'Integration service' -and $_.Status -eq 'WARNING'}).Count -eq 1) 'Integration protocol mismatch is a reviewable operational enum, independent of localized descriptions'
     Assert (($integration.Results|Where-Object Status -eq 'WARNING').Data -match '"SecondaryOperationalStatus":"ProtocolMismatch"') 'Operational enum names remain readable in JSON evidence'
     Assert (@($integration.Results|Where-Object {$_.Kind -eq 'Integration service' -and $_.Status -eq 'INFO' -and $_.Data -match '"Enabled":false'}).Count -eq 1) 'Disabled service configuration is preserved without assuming a guest failure'
-    Assert (($integration.Results|Where-Object Kind -eq 'Integration service')[0].Detail -match 'SavedCritical') 'Integration evidence includes the current non-running VM state'
+    Assert (($integration.Results|Where-Object Kind -eq 'Integration service')[0].Detail -match 'Running') 'Integration evidence includes the current VM state'
+    Assert ($integration.IntegrationSummary.Reported -eq 2 -and $integration.IntegrationSummary.Warning -eq 1 -and $integration.IntegrationSummary.Disabled -eq 1) 'Structured summary distinguishes protocol warnings from intentionally disabled services'
+    $finding=($integration.Results|Where-Object Kind -eq 'Integration service')[0]
+    Assert ($finding.Summary -eq 'Host/guest protocol mismatch' -and $finding.NextCheck -match 'servicing' -and $finding.Data -match 'Localized protocol mismatch' -and $finding.Data -match 'NativeSecondaryOperationalStatus') 'Readable summary and next check preserve original descriptions and native status values'
     $script:IntegrationEmpty=$true;$emptyIntegration=Get-PcHyperVIntegrationReport $script:VmId
     Assert (-not $emptyIntegration.Complete) 'An empty integration inventory is unknown rather than healthy'
     $script:IntegrationEmpty=$false;$script:IntegrationDenied=$true;$deniedIntegration=Get-PcHyperVIntegrationReport $script:VmId
     Assert (-not $deniedIntegration.Complete -and $deniedIntegration.Coverage[0].Detail -match 'access denied') 'Integration access failure retains VM context with partial coverage'
+    Assert ($deniedIntegration.IntegrationSummary.Reported -eq 0 -and $deniedIntegration.IntegrationSummary.UnknownSources -eq 1) 'A failed source cannot become an all-OK zero-service summary'
     $script:IntegrationDenied=$false
 
     $script:SwitchId=[guid]'22222222-3333-4444-5555-666666666666';$script:SwitchCalls=0;$script:ForeignAdapter=$false;$script:AclDenied=$false;$script:AclMany=$false;$script:WrongSwitch=$false
@@ -208,9 +237,22 @@ try{
     $script:Choices.Clear();foreach($value in @('4','5','6','B')){$script:Choices.Enqueue($value)}
     $script:SavedOnlyFlags=[Collections.Generic.List[bool]]::new();$script:ReportKinds=[Collections.Generic.List[string]]::new()
     function Select-PcHyperVVm([switch]$SavedOnly){$script:SavedOnlyFlags.Add([bool]$SavedOnly);Get-PcHyperVSelectedVm $script:VmId}
+    $originalReportViewer=${function:Show-PcHyperVReport}
     function Show-PcHyperVReport($Report){$script:ReportKinds.Add($Report.Kind)}
     $before=$script:Removed;Start-PcHyperVMenu
     Assert (($script:ReportKinds -join '|') -eq 'Virtual disk usability test|Guest integration services|VM networking' -and $script:SavedOnlyFlags -notcontains $true -and $script:Removed -eq $before) 'Options 4–6 route to the read-only reports with normal VM selection and no saved-state action'
+    Set-Item Function:Show-PcHyperVReport $originalReportViewer
+    $script:ViewCalls=0;$script:ViewedRow=$null
+    function Show-PcMenu {
+        param($Title,$Items,$State,[switch]$Filterable,$HeaderLines,$Commands)
+        Assert ($HeaderLines.Count -eq 5 -and ($HeaderLines -join '|') -match 'Warning: 1') 'Integration view shows interpreted service counts in its header'
+        $item=@($Items|Where-Object {$_.Data.Kind -eq 'Integration service' -and $_.Data.Status -eq 'WARNING'})[0]
+        Assert ($item.Detail -match 'Host/guest protocol mismatch' -and $item.Detail -match 'servicing') 'Menu rows show interpretation and next check without opening raw JSON'
+        $script:ViewCalls++;if($script:ViewCalls -eq 1){[pscustomobject]@{Action='Select';Item=$item}}else{[pscustomobject]@{Action='Back'}}
+    }
+    function Show-PcBrowserEvidence($Row,$Title){$script:ViewedRow=$Row}
+    Show-PcHyperVReport $integration
+    Assert (($script:ViewedRow.Data|ConvertFrom-Json).PrimaryStatusDescription -eq 'Localized status' -and $script:ViewedRow.NextCheck) 'Selecting parsed evidence retains the original report values and next check'
 
     $source=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../win/modules/HyperV-Troubleshooting.ps1'))
     $published=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../win/Windows-Toolkit.ps1'))
@@ -230,6 +272,13 @@ try{
     $out=Join-Path $root 'report.json';$script:ExportInputs.Enqueue('JSON');$script:ExportInputs.Enqueue($out);Export-PcSearchResults $missing
     $saved=[IO.File]::ReadAllText($out)|ConvertFrom-Json
     Assert ($saved.VMId -eq $script:VmId.ToString() -and -not $saved.Complete -and $saved.Results.Count -eq $missing.Results.Count -and $saved.Coverage.Count -eq $missing.Coverage.Count) 'Shared JSON export preserves target identity, diagnostic evidence and partial coverage'
+    $out=Join-Path $root 'integration.json';$script:ExportInputs.Enqueue('JSON');$script:ExportInputs.Enqueue($out);Export-PcSearchResults $integration
+    $saved=[IO.File]::ReadAllText($out)|ConvertFrom-Json
+    Assert ($saved.IntegrationSummary.Warning -eq 1 -and @($saved.Results|Where-Object Summary -eq 'Host/guest protocol mismatch').Count -eq 1) 'JSON export preserves structured counts, parsed explanations and native evidence'
+    $out=Join-Path $root 'integration.csv';$script:ExportInputs.Enqueue('CSV');$script:ExportInputs.Enqueue($out);Export-PcSearchResults $integration
+    $saved=@(Import-Csv -LiteralPath $out)
+    Assert (@($saved|Where-Object Kind -eq 'Integration summary').Count -eq 1) 'CSV retains a summary row even though top-level report metadata is JSON-only'
+    Assert (@($saved|Where-Object {$_.Summary -eq 'Host/guest protocol mismatch' -and $_.NextCheck -match 'servicing'}).Count -eq 1) 'CSV exports parsed summary/next-check columns even when its first row is VM context'
     function Get-Command {param($Name,$ErrorAction);$null}
     $missingTest=New-PcHyperVReport ([pscustomobject]@{Id=$script:VmId;Name='Fixture'}) Fixture
     Read-PcHyperVVhdTests $missingTest @([pscustomobject]@{Path=$active;Origin='Active'})
