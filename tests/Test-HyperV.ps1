@@ -112,6 +112,106 @@ try{
     Read-PcHyperVDiskChain $unknown '\\server\share\disk.vhdx' Active ([Diagnostics.Stopwatch]::StartNew())
     Assert (-not $unknown.Complete -and @($unknown.Coverage|Where-Object Status -eq UNKNOWN).Count -eq 1) 'SMB disk paths are reported unknown rather than incorrectly missing'
 
+    $script:DiskMap[$active].ParentPath=$base;$script:VhdTestMode='Mixed';$script:VhdTestPaths=[Collections.Generic.List[string]]::new()
+    function Test-VHD {
+        [CmdletBinding()]param($Path,$ComputerName)
+        Assert ($ComputerName -eq 'HV-FIXTURE') 'Test-VHD explicitly targets the selected local host'
+        $script:VhdTestPaths.Add($Path)
+        if($script:VhdTestMode -eq 'InUse'){throw 'Synthetic in-use/access error'}
+        if($script:VhdTestMode -eq 'Malformed'){return 'False'}
+        return ($Path -eq $active)
+    }
+    $usability=Get-PcHyperVDiskReport $script:VmId -TestUsability
+    $checks=@($usability.Results|Where-Object Kind -eq 'Disk usability')
+    Assert ($checks.Count -eq 2 -and @($checks|Where-Object Status -eq FAIL).Count -eq 1 -and ($checks|Where-Object Status -eq INFO).Data -match '"NativeResult":true') 'Native true/false usability results are distinct and retain the actual Boolean value'
+    Assert ($script:VhdTestPaths.Count -eq 2 -and $usability.Kind -eq 'Virtual disk usability test') 'Dedicated usability option tests only the active/checkpoint leaf roots'
+    $duplicate=New-PcHyperVReport (Get-PcHyperVSelectedVm $script:VmId) Fixture
+    $script:VhdTestPaths.Clear();Read-PcHyperVVhdTests $duplicate @([pscustomobject]@{Path=$active;Origin='Active'},[pscustomobject]@{Path=$active;Origin='Checkpoint'})
+    Assert ($script:VhdTestPaths.Count -eq 1) 'The same disk root is tested only once even when referenced more than once'
+    $manyRoots=@(for($i=0;$i -lt 65;$i++){[pscustomobject]@{Path=(Join-Path $root ('test-root-'+$i+'.vhdx'));Origin='Fixture'}})
+    $boundedTests=New-PcHyperVReport (Get-PcHyperVSelectedVm $script:VmId) Fixture;$script:VhdTestPaths.Clear()
+    Read-PcHyperVVhdTests $boundedTests $manyRoots
+    Assert ($script:VhdTestPaths.Count -eq 64 -and -not $boundedTests.Complete -and $boundedTests.Coverage[-1].Status -eq 'LIMIT') 'Native usability calls stop at the distinct-root cap with explicit partial coverage'
+    $script:VhdTestMode='InUse';$inUse=Get-PcHyperVDiskReport $script:VmId -TestUsability
+    Assert (-not $inUse.Complete -and @($inUse.Results|Where-Object {$_.Kind -eq 'Disk usability' -and $_.Status -eq 'UNKNOWN'}).Count -eq 2) 'In-use/access exceptions remain unknown rather than fabricated false results'
+    $script:VhdTestMode='Malformed';$malformed=Get-PcHyperVDiskReport $script:VmId -TestUsability
+    Assert (-not $malformed.Complete -and @($malformed.Results|Where-Object {$_.Kind -eq 'Disk usability' -and $_.Status -eq 'UNKNOWN'}).Count -eq 2) 'A string False cannot be coerced into a successful native Boolean test'
+    $script:VhdTestMode='Mixed'
+
+    Add-Type -TypeDefinition 'namespace ToolkitHyperVFixture { public enum ServiceStatus { Ok=2, ProtocolMismatch=32775, NoContact=32769, None=0 } public enum VlanMode { Access=1, Trunk=2 } public enum AclAction { Allow=1, Deny=2 } public enum AclDirection { Inbound=1, Outbound=2 } public enum SwitchType { External=2, Internal=1, Private=0 } }'
+    $script:IntegrationEmpty=$false;$script:IntegrationDenied=$false
+    function Get-VMIntegrationService {
+        [CmdletBinding()]param($VM)
+        Assert ($VM.Id -eq $script:VmId) 'Integration services are queried using the selected VM object'
+        if($script:IntegrationDenied){throw 'Synthetic integration access denied'}
+        if($script:IntegrationEmpty){return}
+        [pscustomobject]@{Id='heartbeat';Name='Localized heartbeat name';Enabled=$true;PrimaryOperationalStatus=[ToolkitHyperVFixture.ServiceStatus]::Ok;PrimaryStatusDescription='Localized status';SecondaryOperationalStatus=[ToolkitHyperVFixture.ServiceStatus]::ProtocolMismatch;SecondaryStatusDescription='Localized protocol mismatch'}
+        [pscustomobject]@{Id='guest-service';Name='Guest service';Enabled=$false;PrimaryOperationalStatus='NoContact';PrimaryStatusDescription='Localized no contact';SecondaryOperationalStatus='None'}
+    }
+    $integration=Get-PcHyperVIntegrationReport $script:VmId
+    Assert (@($integration.Results|Where-Object {$_.Kind -eq 'Integration service' -and $_.Status -eq 'WARNING'}).Count -eq 1) 'Integration protocol mismatch is a reviewable operational enum, independent of localized descriptions'
+    Assert (($integration.Results|Where-Object Status -eq 'WARNING').Data -match '"SecondaryOperationalStatus":"ProtocolMismatch"') 'Operational enum names remain readable in JSON evidence'
+    Assert (@($integration.Results|Where-Object {$_.Kind -eq 'Integration service' -and $_.Status -eq 'INFO' -and $_.Data -match '"Enabled":false'}).Count -eq 1) 'Disabled service configuration is preserved without assuming a guest failure'
+    Assert (($integration.Results|Where-Object Kind -eq 'Integration service')[0].Detail -match 'SavedCritical') 'Integration evidence includes the current non-running VM state'
+    $script:IntegrationEmpty=$true;$emptyIntegration=Get-PcHyperVIntegrationReport $script:VmId
+    Assert (-not $emptyIntegration.Complete) 'An empty integration inventory is unknown rather than healthy'
+    $script:IntegrationEmpty=$false;$script:IntegrationDenied=$true;$deniedIntegration=Get-PcHyperVIntegrationReport $script:VmId
+    Assert (-not $deniedIntegration.Complete -and $deniedIntegration.Coverage[0].Detail -match 'access denied') 'Integration access failure retains VM context with partial coverage'
+    $script:IntegrationDenied=$false
+
+    $script:SwitchId=[guid]'22222222-3333-4444-5555-666666666666';$script:SwitchCalls=0;$script:ForeignAdapter=$false;$script:AclDenied=$false;$script:AclMany=$false;$script:WrongSwitch=$false
+    $script:AdapterQueries=[Collections.Generic.List[string]]::new()
+    function Get-VMNetworkAdapter {
+        [CmdletBinding()]param($VM)
+        Assert ($VM.Id -eq $script:VmId) 'Network inventory is scoped to the selected VM object'
+        foreach($nic in @('nic-one','nic-two','nic-detached')){[pscustomobject]@{Id=$nic;VMId=$(if($script:ForeignAdapter -and $nic -eq 'nic-one'){$script:OtherId}else{$script:VmId});VMName='VM [literal]';Name='Duplicate adapter name';SwitchId=$(if($nic -eq 'nic-detached'){[guid]::Empty}else{$script:SwitchId});SwitchName='Switch [literal]';Status='Reported status';MacAddress='001122334455';IPAddresses=@('192.0.2.10')}}
+    }
+    function Get-VMNetworkAdapterVlan {
+        [CmdletBinding()]param($VMNetworkAdapter)
+        $script:AdapterQueries.Add('VLAN:'+ $VMNetworkAdapter.Id)
+        [pscustomobject]@{OperationMode=[ToolkitHyperVFixture.VlanMode]::Trunk;NativeVlanId=20;AllowedVlanIdList='20,30';AccessVlanId=0}
+    }
+    function Get-VMNetworkAdapterAcl {
+        [CmdletBinding()]param($VMNetworkAdapter)
+        $script:AdapterQueries.Add('ACL:'+ $VMNetworkAdapter.Id)
+        if($script:AclDenied -and $VMNetworkAdapter.Id -eq 'nic-two'){throw 'Synthetic ACL access denied'}
+        if($VMNetworkAdapter.Id -eq 'nic-detached'){return}
+        if($script:AclMany){foreach($i in 1..129){[pscustomobject]@{Direction='Inbound';Action='Allow';RemoteAddress=('192.0.2.'+$i);AclType='IPv4'}};return}
+        [pscustomobject]@{Direction=[ToolkitHyperVFixture.AclDirection]::Inbound;Action=[ToolkitHyperVFixture.AclAction]::Deny;LocalAddress='Any';RemoteAddress='192.0.2.0/24';AclType='IPv4'}
+    }
+    function Get-VMSwitch {
+        [CmdletBinding()]param([guid]$Id,$ComputerName)
+        Assert ($Id -eq $script:SwitchId -and $ComputerName -eq 'HV-FIXTURE') 'Switch lookup uses its exact ID on the selected local host'
+        $script:SwitchCalls++;[pscustomobject]@{Id=$(if($script:WrongSwitch){$script:OtherId}else{$Id});Name='Switch [literal]';SwitchType=[ToolkitHyperVFixture.SwitchType]::External;NetAdapterInterfaceDescription='Synthetic uplink';EmbeddedTeamingEnabled=$true}
+    }
+    $network=Get-PcHyperVNetworkReport $script:VmId
+    Assert (@($network.Results|Where-Object Kind -eq 'Network adapter').Count -eq 3 -and @($network.Results|Where-Object Kind -eq VLAN).Count -eq 3) 'Networking report retains each adapter and VLAN configuration even with duplicate adapter names'
+    Assert ($script:AdapterQueries -contains 'VLAN:nic-one' -and $script:AdapterQueries -contains 'VLAN:nic-two' -and $script:AdapterQueries -contains 'ACL:nic-detached') 'VLAN/ACL queries use individual adapter objects rather than ambiguous names'
+    Assert ($script:SwitchCalls -eq 1 -and @($network.Results|Where-Object {$_.Kind -eq 'Virtual switch' -and $_.Status -eq 'WARNING'}).Count -eq 1) 'Shared switches are read once and disconnected adapters remain explicit observations'
+    Assert (@($network.Results|Where-Object {$_.Kind -eq 'Adapter ACL' -and $_.Data -match 'StandardAclEntries'}).Count -eq 1) 'Zero standard ACL entries are preserved without claiming that all filtering is absent'
+    Assert (@($network.Results|Where-Object {$_.Kind -eq 'Adapter ACL' -and $_.Data -match '"Action":"Deny"' -and $_.Data -match '"Direction":"Inbound"'}).Count -eq 2 -and @($network.Results|Where-Object {$_.Kind -eq 'VLAN' -and $_.Data -match '"OperationMode":"Trunk"'}).Count -eq 3) 'ACL actions/directions and VLAN modes retain readable enum names'
+    $script:AclDenied=$true;$partialNetwork=Get-PcHyperVNetworkReport $script:VmId
+    Assert (-not $partialNetwork.Complete -and @($partialNetwork.Results|Where-Object Kind -eq VLAN).Count -eq 3) 'Per-adapter ACL denial does not discard other network evidence'
+    $script:AclDenied=$false;$script:ForeignAdapter=$true;$script:AdapterQueries.Clear();$foreign=Get-PcHyperVNetworkReport $script:VmId
+    Assert (-not $foreign.Complete -and $script:AdapterQueries -notcontains 'VLAN:nic-one' -and $script:AdapterQueries -notcontains 'ACL:nic-one') 'An adapter attributed to another VM cannot trigger child queries'
+    $script:ForeignAdapter=$false
+    $script:WrongSwitch=$true;$wrongSwitch=Get-PcHyperVNetworkReport $script:VmId
+    Assert (-not $wrongSwitch.Complete -and @($wrongSwitch.Results|Where-Object {$_.Kind -eq 'Virtual switch' -and $_.Status -eq 'INFO'}).Count -eq 0) 'A switch lookup returning a different ID is never accepted as attached-switch evidence'
+    $script:WrongSwitch=$false;$script:AclMany=$true;$aclCap=Get-PcHyperVNetworkReport $script:VmId
+    Assert (-not $aclCap.Complete -and @($aclCap.Results|Where-Object Kind -eq 'Adapter ACL').Count -eq 257) 'ACL caps retain 128 rules per connected adapter plus the explicit empty ACL observation'
+    $script:AclMany=$false
+    $expiredNetwork=New-PcHyperVReport (Get-PcHyperVSelectedVm $script:VmId) Fixture;$script:AdapterQueries.Clear()
+    Read-PcHyperVAdapterSettings $expiredNetwork ([pscustomobject]@{Id='nic-one';Name='Fixture'}) VLAN ([pscustomobject]@{Elapsed=[pscustomobject]@{TotalSeconds=31}})
+    Assert (-not $expiredNetwork.Complete -and $script:AdapterQueries.Count -eq 0) 'Expired network budget prevents further adapter queries'
+
+    # Exercise routing for all new menu entries, sharing the normal read-only selector.
+    $script:Choices.Clear();foreach($value in @('4','5','6','B')){$script:Choices.Enqueue($value)}
+    $script:SavedOnlyFlags=[Collections.Generic.List[bool]]::new();$script:ReportKinds=[Collections.Generic.List[string]]::new()
+    function Select-PcHyperVVm([switch]$SavedOnly){$script:SavedOnlyFlags.Add([bool]$SavedOnly);Get-PcHyperVSelectedVm $script:VmId}
+    function Show-PcHyperVReport($Report){$script:ReportKinds.Add($Report.Kind)}
+    $before=$script:Removed;Start-PcHyperVMenu
+    Assert (($script:ReportKinds -join '|') -eq 'Virtual disk usability test|Guest integration services|VM networking' -and $script:SavedOnlyFlags -notcontains $true -and $script:Removed -eq $before) 'Options 4–6 route to the read-only reports with normal VM selection and no saved-state action'
+
     $source=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../win/modules/HyperV-Troubleshooting.ps1'))
     $published=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../win/Windows-Toolkit.ps1'))
     $embedded=($published -split '# BEGIN HYPERV TROUBLESHOOTING',2)[1] -split '# END HYPERV TROUBLESHOOTING',2
@@ -131,6 +231,9 @@ try{
     $saved=[IO.File]::ReadAllText($out)|ConvertFrom-Json
     Assert ($saved.VMId -eq $script:VmId.ToString() -and -not $saved.Complete -and $saved.Results.Count -eq $missing.Results.Count -and $saved.Coverage.Count -eq $missing.Coverage.Count) 'Shared JSON export preserves target identity, diagnostic evidence and partial coverage'
     function Get-Command {param($Name,$ErrorAction);$null}
+    $missingTest=New-PcHyperVReport ([pscustomobject]@{Id=$script:VmId;Name='Fixture'}) Fixture
+    Read-PcHyperVVhdTests $missingTest @([pscustomobject]@{Path=$active;Origin='Active'})
+    Assert (-not $missingTest.Complete -and $missingTest.Coverage[0].Detail -match 'unavailable') 'An unavailable Test-VHD remains explicit unknown coverage without installing anything'
     $failed=$false;try{Assert-PcHyperVCommands @('Get-VM')}catch{$failed=$_.Exception.Message -match 'Nothing was installed'}
     Assert $failed 'Missing Hyper-V dependencies are explained without automatic installation'
 }finally{$env:COMPUTERNAME=$oldComputer;Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue}
