@@ -48,6 +48,7 @@ $syncScripts=@(
     'Sync-CertificateTls.ps1'
     'Sync-StartupTasks.ps1'
     'Sync-BrowserInspection.ps1'
+    'Sync-HyperV.ps1'
     'Sync-SystemMaintenance.ps1'
     'Sync-SysinternalsLauncher.ps1'
     'Sync-MenuEngine.ps1'

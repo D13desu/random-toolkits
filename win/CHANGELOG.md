@@ -1,5 +1,11 @@
 # Windows Toolkit changelog
 
+## 0.37.0
+
+- Add Hyper-V troubleshooting (main menu 20): filterable arrow-key VM selection, VMMS/Worker failure evidence, disk/checkpoint parent chains and containing-volume free space, with JSON/CSV reports and partial coverage.
+- Add local-host saved-state removal only for Saved/SavedCritical VMs: Administrator check, explicit host/name/VM ID/state and impact preview, typed VM ID, post-confirmation identity/state revalidation, native confirmation and post-state observation. Support WhatIf; no name/wildcard/bulk targeting.
+- No VM start/resume/shutdown, checkpoint creation/deletion, mounting, disk repair, merging or automatic dependency installation. Local-host scope and bounded historical/metadata evidence are documented.
+
 ## 0.36.0
 
 - Add read-only Browser inspection under Windows Security (11): current-account Chrome/Edge extension files and metadata, homepage/startup/search preferences, notification exceptions, Firefox profiles/preferences/add-ons, browser policies and current/public Desktop/Start Menu shortcuts.
