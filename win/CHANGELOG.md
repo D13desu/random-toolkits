@@ -1,5 +1,12 @@
 # Windows Toolkit changelog
 
+## 0.39.0
+
+- Add Hyper-V → 7 → Emergency actions: arrow-key VM selection or explicit VM GUID input for last-resort termination of one verified local vmwp.exe worker.
+- Resolve the GUID through Msvm_ComputerSystem.ProcessID, validate the exact process/image/command-line GUID/creation time, verify standalone or stable local cluster ownership, preview data-loss impact, require high-impact confirmation plus an exact typed phrase, then revalidate twice before acting.
+- Pin a verified native process handle to prevent PID-reuse targeting, restrict native DLL loading to System32, preserve uncertain exit/error outcomes and dispose handles. No process-name/bulk kill, arbitrary PID input, remote/cluster-owner fallback, automatic retry, policy changes or recovery.
+- Add isolated mocked safety tests and native interop compilation checks on PowerShell 5.1/7. No live process termination is used by tests.
+
 ## 0.38.1
 
 - Parse Hyper-V integration-service results into readable service findings with scoped PASS/WARNING/FAIL/INFO/UNKNOWN states, explanations and suggested next checks. Account for configured disabled state, stopped/saved/paused and transitional VMs, protocol mismatch, contact loss and reported errors.
