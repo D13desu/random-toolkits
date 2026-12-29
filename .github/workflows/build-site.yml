@@ -75,6 +75,7 @@ jobs:
         run: |
           ./tests/Test-HyperV.ps1
           ./tests/Test-HyperVEmergency.ps1
+          ./tests/Test-HyperVPressure.ps1
 
       - name: Test read-only browser inspection (synthetic profiles)
         shell: pwsh

@@ -1,5 +1,11 @@
 # Windows Toolkit changelog
 
+## 0.40.0
+
+- Add Hyper-V → 8 → Live resource pressure with GUID-scoped VM CPU/assigned-memory/dynamic demand, hypervisor LP total-run context, root-partition memory/commit and all-workload backing-volume I/O context.
+- Compute disk throughput/latency from two raw samples with verified counter type/clock metadata and actual provider intervals; distinguish warm-up, no completed I/O, missing/reset counters and unsupported storage from measured zero. Do not infer guest health or saturation from a single metric.
+- Provide a two-second target refresh, pause/details/export, bounded source queries and retention of the latest 30 samples. Never enable/reset resource metering, repair counters, probe guest IPs or change VM settings. Unsupported CSV/mount-point/SMB/pass-through mappings remain explicit source gaps.
+
 ## 0.39.0
 
 - Add Hyper-V → 7 → Emergency actions: arrow-key VM selection or explicit VM GUID input for last-resort termination of one verified local vmwp.exe worker.
