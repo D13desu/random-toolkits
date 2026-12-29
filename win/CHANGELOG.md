@@ -1,5 +1,12 @@
 # Windows Toolkit changelog
 
+## 0.41.0
+
+- Add Storage → Shadow copies / file recovery: local volume/snapshot selection, UTC dates, filterable arrow-key folder browsing and bounded filename search, with JSON/CSV inventory/search exports.
+- Read existing snapshots directly through read-only native handles; revalidate snapshot GUID/volume/device before and after reads. Never create/delete/expose snapshots, follow reparse points, hydrate cloud files or fall back to live originals.
+- Copy one selected file to a fresh local recovery folder after preview/confirmation. Stage partial output, verify byte count and source identity, and rename without replacement. Preserve a starting receipt and a final JSON recovery report; no overwrite, in-place restore or automatic opening/execution.
+- Require Administrator and PowerShell 5.1+; keep denied/unsupported/disappearing sources and traversal limits explicit. Add synthetic path/search/recovery tests plus safe native destination tests on Windows; no real snapshots are altered by tests.
+
 ## 0.40.0
 
 - Add Hyper-V → 8 → Live resource pressure with GUID-scoped VM CPU/assigned-memory/dynamic demand, hypervisor LP total-run context, root-partition memory/commit and all-workload backing-volume I/O context.

@@ -77,9 +77,9 @@ Assert-True ((Read-PcInput 'Event level') -eq '0') 'Numeric zero remains valid d
 $script:Answers.Enqueue('')
 Assert-True ((Read-PcInput 'Default input') -eq '') 'Blank data input preserves defaults'
 function Invoke-InteractiveCheck { param($Item) }
-foreach ($answer in @('1','2','b')) { $script:Answers.Enqueue($answer) }
+foreach ($answer in @('1','2','3','b')) { $script:Answers.Enqueue($answer) }
 Start-NetworkCategory storage
-Assert-True ($script:Answers.Count -eq 0) 'Both disk tools return directly to Storage without an extra pause'
+Assert-True ($script:Answers.Count -eq 0) 'Disk tools and shadow-copy recovery return directly to Storage without an extra pause'
 foreach ($answer in @('99','B','0')) { $script:Answers.Enqueue($answer) }
 Start-WindowsMenu -AllowCallerReturn
 Assert-True ($script:Answers.Count -eq 0) 'Cleanup is reachable and returns to the Windows menu without deleting'
