@@ -70,6 +70,7 @@ Reference: [Microsoft pktmon commands](https://learn.microsoft.com/en-us/windows
 
 - Disk Usage 1.3.1 with automatic MFT or native scanning, modified dates and times, available space, live refresh, and clean rescans.
 - Compatibility disk scanner for drives, folders, and files sorted by size.
+- **Shadow copies / file recovery**: choose a local volume and existing VSS snapshot with arrow keys, browse folders, search filenames and copy a selected file into a fresh recovery folder. See [shadow-copy recovery: scope and limitations](SHADOW-RECOVERY.md). Requires Administrator and PowerShell 5.1+. Snapshot access is read-only; nothing is restored in place.
 
 ### 5. Printing
 

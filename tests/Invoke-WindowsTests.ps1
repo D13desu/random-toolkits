@@ -16,6 +16,7 @@ $safeTests = @(
     'Test-HyperV.ps1'
     'Test-HyperVEmergency.ps1'
     'Test-HyperVPressure.ps1'
+    'Test-ShadowRecovery.ps1'
     'Test-AdToolkit.ps1'
     'Test-AdReplicationHealth.ps1'
     'Test-AdReplicationHealthWorkers.ps1'

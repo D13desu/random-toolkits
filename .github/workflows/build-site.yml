@@ -77,6 +77,10 @@ jobs:
           ./tests/Test-HyperVEmergency.ps1
           ./tests/Test-HyperVPressure.ps1
 
+      - name: Test shadow-copy recovery (synthetic sources only)
+        shell: pwsh
+        run: ./tests/Test-ShadowRecovery.ps1
+
       - name: Test read-only browser inspection (synthetic profiles)
         shell: pwsh
         run: ./tests/Test-BrowserInspection.ps1
