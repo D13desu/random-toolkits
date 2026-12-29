@@ -1,4 +1,4 @@
-# Local-host troubleshooting only. The sole write action is explicitly confirmed saved-state removal.
+# Local-host troubleshooting. Changes require explicit saved-state or emergency-worker confirmation.
 function Assert-PcHyperVCommands([string[]]$Names) {
     $missing=@($Names|Where-Object {-not (Get-Command -Name $_ -ErrorAction SilentlyContinue)})
     if($missing.Count){throw ('Missing Hyper-V/Windows commands: '+($missing -join ', ')+'. Install/enable the appropriate Hyper-V management tools separately. Nothing was installed.')}
@@ -356,10 +356,11 @@ function Show-PcHyperVReport($Report) {
 function Start-PcHyperVMenu {
     $state=@{}
     while($true){
-        $menu=@(New-PcMenuItem '1' 'VM failure diagnostics' 'Check' 'VMMS/Worker events and VM status; last 24 hours';New-PcMenuItem '2' 'Disk and checkpoint-chain inspection' 'Check' 'Read-only metadata, parent chains and free space';New-PcMenuItem '3' 'Remove saved state' 'Change' 'Discards unsaved guest work; VM ID and native confirmation required';New-PcMenuItem '4' 'Virtual disk usability test (Test-VHD)' 'Check' 'Read-only native usability checks; not a guest filesystem test';New-PcMenuItem '5' 'Guest integration services' 'Check' 'Reported service, protocol and VM-state context';New-PcMenuItem '6' 'VM networking report' 'Check' 'Adapters, switches, VLANs and standard ACLs; no IP probes')
-        $answer=Read-PcCategoryMenu 'Windows > Hyper-V' $menu $state 'Local host only. Diagnostics plus explicitly confirmed saved-state removal; no VM lifecycle or checkpoint controls.'
+        $menu=@(New-PcMenuItem '1' 'VM failure diagnostics' 'Check' 'VMMS/Worker events and VM status; last 24 hours';New-PcMenuItem '2' 'Disk and checkpoint-chain inspection' 'Check' 'Read-only metadata, parent chains and free space';New-PcMenuItem '3' 'Remove saved state' 'Change' 'Discards unsaved guest work; VM ID and native confirmation required';New-PcMenuItem '4' 'Virtual disk usability test (Test-VHD)' 'Check' 'Read-only native usability checks; not a guest filesystem test';New-PcMenuItem '5' 'Guest integration services' 'Check' 'Reported service, protocol and VM-state context';New-PcMenuItem '6' 'VM networking report' 'Check' 'Adapters, switches, VLANs and standard ACLs; no IP probes';New-PcMenuItem '7' 'Emergency actions' 'Change' 'Terminate one verified VM worker; possible guest data loss/corruption')
+        $answer=Read-PcCategoryMenu 'Windows > Hyper-V' $menu $state 'Local host only. Diagnostics plus separately confirmed saved-state removal and emergency worker termination.'
         if($null -eq $answer -or $answer -in @('B','0')){return}
         try{
+            if($answer -eq '7'){Start-PcHyperVEmergencyMenu;continue}
             if($answer -notin @('1','2','3','4','5','6')){continue}
             $vm=Select-PcHyperVVm -SavedOnly:($answer -eq '3');if(-not $vm){continue}
             switch($answer){'1'{Show-PcHyperVReport (Get-PcHyperVFailureReport ([guid]$vm.Id))}'2'{Show-PcHyperVReport (Get-PcHyperVDiskReport ([guid]$vm.Id))}'3'{Invoke-PcHyperVRemoveSavedState -Id ([guid]$vm.Id)|Format-List *|Out-Host;Wait-PcMenuReturn}'4'{Show-PcHyperVReport (Get-PcHyperVDiskReport ([guid]$vm.Id) -TestUsability)}'5'{Show-PcHyperVReport (Get-PcHyperVIntegrationReport ([guid]$vm.Id))}'6'{Show-PcHyperVReport (Get-PcHyperVNetworkReport ([guid]$vm.Id))}}
