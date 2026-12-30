@@ -1,6 +1,7 @@
 // Read-only ETW/TDH inventory and isolated, bounded process/file capture.
 // Windows SDK 10.0.26100.0; no third-party runtime or endpoint compilation.
 #define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
 #include <windows.h>
 #include <objbase.h>
 #include <evntrace.h>

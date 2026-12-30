@@ -7665,7 +7665,7 @@ function Write-PcEtwLiveFrame($Report,[bool]$Paused) {
 }
 function Invoke-PcEtwHelper {
     param($Session,[string]$Arguments,[ValidateSet('Providers','Schema','Sessions','Capture')][string]$Mode,$Target=$null,[int]$Seconds=15,[switch]$Interactive)
-    $report=New-PcEtwReport $Mode;$script:PcEtwLastReport=$report;$process=$null;$pin=$null;$started=$false;$malformed=$false;$endOut=$false;$endErr=$false;$outputChars=0;$pending='';$stderr=[Text.StringBuilder]::new();$clock=[Diagnostics.Stopwatch]::StartNew();$lastFrame=0.0;$paused=$false;$stopping=$false;$status='Failed'
+    $report=New-PcEtwReport $Mode;$report | Add-Member NoteProperty CollectorIdentity $Session.Identity;$script:PcEtwLastReport=$report;$process=$null;$pin=$null;$started=$false;$malformed=$false;$endOut=$false;$endErr=$false;$outputChars=0;$pending='';$stderr=[Text.StringBuilder]::new();$clock=[Diagnostics.Stopwatch]::StartNew();$lastFrame=0.0;$paused=$false;$stopping=$false;$status='Failed'
     try{
         if($Arguments -notmatch '^(--providers|--sessions|--schema \{[0-9a-fA-F-]{36}\}|--capture (process|file) [0-9]+ [0-9]+ [0-9]+ ([A-Za-z0-9+/=]+|-))$'){throw 'Non-allowlisted helper arguments.'}
         $pin=[IO.File]::Open($Session.Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
