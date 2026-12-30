@@ -11,6 +11,16 @@ $identity=Get-PcOneDriveIdentity;$session=[pscustomobject]@{Path=$CollectorPath;
 $native=Invoke-PcOneDriveCollector $session -Seconds 10
 $report=ConvertFrom-PcOneDriveOutput $native $identity
 Assert ($native.Status -eq 'Success' -and $report.Header -and $report.Header.Sid -eq $identity.Sid -and $report.Header.SessionId -eq $identity.SessionId) 'Real Windows collector starts and emits matching local identity; this does not validate real OneDrive sync'
+# Exercise actual private-directory creation and download verification using a local copy, never the network.
+$script:NativeCopyPath=$CollectorPath;$script:NativeCopySha=(Get-FileHash $CollectorPath).Hash;$script:NativeDownloadWork=$null
+function Get-PcOneDrivePackage {[pscustomobject]@{Version='0.1.0';Uri='https://tools.d0xd.com/win/onedrive/dist/OneDriveCollector.exe';Sha256=$script:NativeCopySha}}
+function Invoke-WebRequest {param($Uri,$OutFile,[switch]$UseBasicParsing,$TimeoutSec,$ErrorAction);$script:NativeDownloadWork=Split-Path $OutFile -Parent;Copy-Item -LiteralPath $script:NativeCopyPath -Destination $OutFile}
+$downloaded=$null
+try{$downloaded=New-PcOneDriveSession;Assert ([IO.File]::Exists($downloaded.Path) -and $downloaded.Sha256 -eq $script:NativeCopySha) 'Protected temporary directory and verified helper download work on this PowerShell version'}finally{if($downloaded){Remove-PcOneDriveSession $downloaded}}
+Assert (-not [IO.Directory]::Exists($script:NativeDownloadWork)) 'Owned helper invocation directory is cleaned after use'
+$script:NativeCopySha=('0'*64);$rejected=$false
+try{$null=New-PcOneDriveSession}catch{$rejected=$_.Exception.Message -match 'checksum'}
+Assert ($rejected -and -not [IO.Directory]::Exists($script:NativeDownloadWork)) 'Corrupt helper download is rejected and removed before any execution'
 $session.Path=$FixturePath;$session.Sha256=(Get-FileHash $FixturePath).Hash
 $old=$env:TOOLKIT_ONEDRIVE_FIXTURE;$oldPidFile=$env:TOOLKIT_ONEDRIVE_PIDFILE;$pidFile=Join-Path ([IO.Path]::GetTempPath()) ('onedrive-fixture-'+[guid]::NewGuid().ToString('N')+'.txt')
 try{

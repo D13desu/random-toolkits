@@ -54,6 +54,9 @@ Assert (-not $report.Complete -and $report.Results[0].State -ne 'InSync') 'Missi
 $bad=New-Root;$bad.QuotaUsed=-1
 $report=ConvertFrom-PcOneDriveOutput (New-Packet $bad) $identity
 Assert (-not $report.Complete) 'Malformed quota is not displayed as legitimate capacity'
+$truncated=New-Root;$truncated | Add-Member NoteProperty Truncated $true
+$report=ConvertFrom-PcOneDriveOutput (New-Packet $truncated) $identity
+Assert (-not $report.Complete -and ($report.Coverage.Detail -join ' ') -match 'truncated') 'Truncated native metadata remains partial coverage'
 $script:Native=New-Packet
 function Invoke-PcOneDriveCollector {$script:Native}
 function Get-CimInstance {

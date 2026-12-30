@@ -77,6 +77,7 @@ function ConvertFrom-PcOneDriveOutput {
     param($Native,$Identity)
     $coverage=[Collections.Generic.List[object]]::new();$inventory=[ordered]@{};$updates=@{};$header=$null;$ended=$false;$invalid=$false
     if($Native.Status -ne 'Success'){$coverage.Add((New-PcOneDriveCoverage 'Native collector' UNKNOWN ($Native.Status+': '+$Native.Error+' '+$Native.StdErr)))}
+    if($Native.Status -eq 'Success' -and -not [string]::IsNullOrWhiteSpace($Native.StdErr)){$coverage.Add((New-PcOneDriveCoverage 'Native stderr' UNKNOWN $Native.StdErr))}
     try{
         if($Native.StdOut.Length -gt 4MB){throw 'Native output exceeds limit.'}
         $lines=$Native.StdOut -split "`n";if($lines.Count -gt 132){throw 'Too many native records.'}
@@ -102,6 +103,7 @@ function ConvertFrom-PcOneDriveOutput {
             }elseif($null -ne $row.RawState){throw 'Failed query cannot supply a success state.'}
             foreach($field in @('QuotaUsed','QuotaTotal')){if($null -ne $row.$field){if($row.$field -is [string] -or $row.$field -is [bool] -or $row.$field -isnot [ValueType] -or [decimal]$row.$field -lt 0 -or [decimal]$row.$field -gt [decimal]'18446744073709551615' -or [decimal]$row.$field -ne [math]::Truncate([decimal]$row.$field)){throw 'Invalid quota value.'}}}
             if($row.QuotaStatus -eq 'Available' -and ($null -eq $row.QuotaUsed -or $null -eq $row.QuotaTotal)){throw 'Available quota has no numeric capacity.'}
+            if($null -ne $row.Truncated -and $row.Truncated -isnot [bool]){throw 'Invalid truncation indicator.'}
             $row | Add-Member NoteProperty ParsedState $state
             if($row.Type -eq 'Inventory'){if($inventory.Contains($row.RootId) -or $updates.Count){throw 'Duplicate or late inventory record.'};$inventory[$row.RootId]=$row}
             else{
@@ -124,11 +126,12 @@ function ConvertFrom-PcOneDriveOutput {
         $usable=$header -and $header.ContextVerified -and $Identity.Sid -ne 'S-1-5-18' -and $Identity.SessionId -ne 0 -and $header.ClientStatus -eq 'Running' -and $header.ApiGate -eq 'ProbeRequired'
         $state=if($usable){$row.ParsedState}else{'Unavailable'};$raw=if($usable){$row.RawState}else{$null}
         if(-not $usable -or $row.QueryStatus -ne 'Success'){$coverage.Add((New-PcOneDriveCoverage $id UNKNOWN ($row.QueryStatus+' '+$row.HResult+'; sync state unavailable.')))}
+        if($row.Truncated){$coverage.Add((New-PcOneDriveCoverage $id UNKNOWN 'Native string limit reached; some detail was truncated.'))}
         if($row.MetadataError -or $row.Detail -or $row.QuotaStatus -like 'Failed*'){$coverage.Add((New-PcOneDriveCoverage $id UNKNOWN ($row.MetadataError+' '+$row.Detail+' '+$row.QuotaStatus)))}
         if($state -like 'Unknown*'){$coverage.Add((New-PcOneDriveCoverage $id UNKNOWN ('Unrecognized raw provider state: '+$raw)))}
         [pscustomobject]@{RootId=$id;Account=$row.Account;Library=$row.Library;Service=$row.Service;LocalPath=$row.LocalPath;QueryStatus=$row.QueryStatus;RawState=$raw;State=$state;StatusLabel=$row.StatusLabel;Message=$row.Message;SuggestedAction=$row.ActionLabel;ActionDescription=$row.ActionDescription;QuotaStatus=$row.QuotaStatus;QuotaUsed=$row.QuotaUsed;QuotaTotal=$row.QuotaTotal;QuotaLabel=$row.QuotaLabel;DiskFreeBytes=$null;DiskSizeBytes=$null;ObservedSeconds=0;Transition='';NativeRecord=$row}
     })
-    [pscustomobject]@{CollectedUtc=[datetime]::UtcNow.ToString('o');Identity=$Identity;Header=$header;Complete=($ended -and -not $invalid -and @($coverage | Where-Object Status -eq UNKNOWN).Count -eq 0);Coverage=$coverage;Results=$results;Note='Read-only provider observations, not proof of backup completeness or the exact blocked file. Prolonged Syncing is not a confirmed failure. Reports contain sensitive account names and paths.';NativeStatus=$Native.Status;DurationSeconds=$Native.DurationSeconds}
+    [pscustomobject]@{CollectedUtc=[datetime]::UtcNow.ToString('o');Identity=$Identity;Header=$header;Complete=($ended -and -not $invalid -and @($coverage | Where-Object Status -eq UNKNOWN).Count -eq 0);Coverage=$coverage;Results=$results;Note='Read-only provider observations, not proof of backup completeness or the exact blocked file. Prolonged Syncing is not a confirmed failure. Reports contain sensitive account names and paths.';NativeStatus=$Native.Status;NativeExitCode=$Native.ExitCode;NativeStdErr=$Native.StdErr;DurationSeconds=$Native.DurationSeconds}
 }
 function Get-PcOneDriveSnapshot($Session) {
     $native=Invoke-PcOneDriveCollector $Session;$snapshot=ConvertFrom-PcOneDriveOutput $native $Session.Identity

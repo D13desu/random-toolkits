@@ -126,8 +126,9 @@ void emitRoot(Root const& root,std::string blocked,std::string const& type="Root
    catch(winrt::hresult_error const& ex){quotaStatus="Failed "+code(ex.code());}
   }catch(winrt::hresult_error const& ex){hasState=false;hresult=code(ex.code());query=(ex.code()==E_NOINTERFACE || ex.code()==REGDB_E_CLASSNOTREG)?"APIUnavailable":"QueryFailed";}
  }
+ const bool truncated=root.id.size()>4096 || root.path.size()>4096 || root.account.size()>4096 || root.library.size()>4096 || root.service.size()>4096 || label.size()>4096 || message.size()>4096 || actionLabel.size()>4096 || actionDescription.size()>4096 || quotaLabel.size()>4096;
  std::cout<<"{\"Type\":\""<<type<<"\",\"RootId\":"<<quote(root.id)<<",\"Account\":"<<quote(root.account)<<",\"Library\":"<<quote(root.library)<<",\"Service\":"<<quote(root.service)<<",\"LocalPath\":"<<quote(root.path)
- <<",\"QueryStatus\":\""<<query<<"\",\"RawState\":"<<(hasState?std::to_string(raw):"null")<<",\"NativeState\":\""<<(hasState?stateName(raw):"Unavailable")<<"\",\"StatusLabel\":"<<quote(label)<<",\"Message\":"<<quote(message)
+ <<",\"Truncated\":"<<(truncated?"true":"false")<<",\"QueryStatus\":\""<<query<<"\",\"RawState\":"<<(hasState?std::to_string(raw):"null")<<",\"NativeState\":\""<<(hasState?stateName(raw):"Unavailable")<<"\",\"StatusLabel\":"<<quote(label)<<",\"Message\":"<<quote(message)
  <<",\"ActionLabel\":"<<quote(actionLabel)<<",\"ActionDescription\":"<<quote(actionDescription)<<",\"HResult\":\""<<hresult<<"\",\"Detail\":\""<<detail<<"\",\"MetadataError\":\""<<root.metadataError<<"\",\"QuotaStatus\":\""<<quotaStatus<<"\",\"QuotaUsed\":"<<(quota?std::to_string(used):"null")<<",\"QuotaTotal\":"<<(quota?std::to_string(total):"null")<<",\"QuotaLabel\":"<<quote(quotaLabel)<<"}"<<std::endl;
 }
 int wmain(int argc,wchar_t** argv) {
