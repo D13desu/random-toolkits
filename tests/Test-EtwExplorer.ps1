@@ -11,10 +11,14 @@ $schema=Begin Schema;Feed $schema ([pscustomobject]@{Type='Metadata';Status='NoR
 Assert ($schema.Results[0].Status -eq 'NoRegisteredManifestEvents' -and $schema.Coverage.Count -eq 0) 'No registered manifest events is distinct from a failed metadata API'
 $missing=Begin Schema;Feed $missing ([pscustomobject]@{Type='Coverage';Source='TDH';Status='UNKNOWN';Code=5})
 Assert ($missing.Coverage[0].Detail -match '5' -and -not $missing.Summary) 'Access denied/unavailable metadata remains an incomplete query'
+$schemaColumns=Begin Schema;Feed $schemaColumns ([pscustomobject]@{Type='SchemaEvent';Id=12;MetadataStatus='Available';Fields=@([pscustomobject]@{Name='FileObject';InputType=21})});Feed $schemaColumns ([pscustomobject]@{Type='Keyword';Name='File';Value='0x20';Description='Native keyword'})
+Assert ((($schemaColumns.Results[0].PSObject.Properties.Name) -join ',') -ceq (($schemaColumns.Results[1].PSObject.Properties.Name) -join ',')) 'Mixed schema/event/keyword CSV rows use a stable union of columns'
+Assert ($schemaColumns.Results[1].Value -eq '0x20' -and $schemaColumns.Results[0].FieldsJson -match 'FileObject') 'Keyword values and payload-schema metadata survive shared JSON/CSV export preparation'
 $partial=Begin Schema;Feed $partial ([pscustomobject]@{Type='SchemaEvent';Id=12;MetadataStatus='Unavailable';MetadataCode=50})
 Assert ($partial.Coverage.Count -eq 1 -and $partial.Results[0].Id -eq 12) 'Event metadata failure preserves native event identity'
 $sessionReport=Begin Sessions;Feed $sessionReport ([pscustomobject]@{Type='Session';Name='Protected third-party session';EnableFlags='0x0';ProviderVisibility='Unavailable'})
-Assert ($sessionReport.Coverage.Count -eq 1 -and $sessionReport.Results.Count -eq 1) 'Session inspection retains observable data with explicit visibility gaps'
+Feed $sessionReport ([pscustomobject]@{Type='Session';Name='Another session';EnableFlags='0x0';ProviderVisibility='Unavailable'})
+Assert ($sessionReport.Coverage.Count -eq 1 -and $sessionReport.Results.Count -eq 2) 'Session inspection retains observable data with explicit visibility gaps'
 $target=[pscustomobject]@{ProcessId=123;CreationFileTime='133000000000000000';Name='Fixture'}
 $started=[pscustomobject]@{Type='Started';SessionName='d0xd-etw-{11111111-2222-3333-4444-555555555555}';TargetPid=123;CreationFileTime=$target.CreationFileTime;GuardianPid=789}
 $event=[pscustomobject]@{Type='Event';Pid=123;CreationFileTime=$target.CreationFileTime;TimeFileTime='133000000010000000';Timestamp='2022-01-01T00:00:01Z';Provider='{90cbdc39-4a3e-11d1-84f4-0000f80464e3}';EventId=0;Opcode=67;Operation='Read / End';Path='C:\Fixture\a';Correlation='Matched operation';Duration100ns=1200;RequestedBytes=64;NativeStatus='0x0';NativeExtraInfo='0x40';UnknownFieldMetadata='Opaque [value withheld, type 14]';DecodedFields=[pscustomobject]@{irp='0x12'}}

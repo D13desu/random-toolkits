@@ -7574,7 +7574,8 @@ function New-PcEtwReport([string]$Mode) {
     [pscustomobject]@{Mode=$Mode;CollectedUtc=[datetime]::UtcNow.ToString('o');Complete=$false;Header=$null;Started=$null;Summary=$null;Results=[Collections.Generic.List[object]]::new();Coverage=[Collections.Generic.List[object]]::new();NativeStatus='Pending';NativeExitCode=$null;HistoryPruned=0;BytesRetained=0;RetentionSizes=[Collections.Generic.List[int]]::new();Note='Local metadata only. Missing events do not prove absence of activity or telemetry tampering. Kernel sources are system-wide before target filtering. Paths and fields are sensitive. Unknown payload values are withheld; schema names/types are retained. RequestedBytes is an I/O request size, not completed bytes.'}
 }
 function Add-PcEtwCoverage($Report,[string]$Source,[string]$Status,[string]$Detail) {
-    if($Report.Coverage.Count -lt 128){$Report.Coverage.Add([pscustomobject]@{Source=$Source;Status=$Status;Detail=$Detail})}
+    $duplicate=@($Report.Coverage | Where-Object {$_.Source -ceq $Source -and $_.Status -ceq $Status -and $_.Detail -ceq $Detail}).Count -gt 0
+    if(-not $duplicate){if($Report.Coverage.Count -ge 128){$Report.Coverage.RemoveAt(0)};$Report.Coverage.Add([pscustomobject]@{Source=$Source;Status=$Status;Detail=$Detail})}
     if($Status -in @('UNKNOWN','LIMIT')){$Report.Complete=$false}
 }
 function Get-PcEtwTarget([int]$ProcessId) {
@@ -7641,6 +7642,8 @@ function Add-PcEtwNativeRecord($Report,[string]$Line,$Target=$null) {
     if($row.Type -eq 'Provider'){$guidValue=[guid]$row.Guid;if($guidValue -eq [guid]::Empty){throw 'Invalid provider GUID.'}}
     if($row.Type -eq 'Session'){Add-PcEtwCoverage $Report 'Session visibility' UNKNOWN 'Only queryable sessions and their kernel EnableFlags are visible. User-provider lists/protected session details are unavailable; nothing was attached or changed.'}
     if($row.Type -eq 'SchemaEvent' -and $row.MetadataStatus -ne 'Available'){Add-PcEtwCoverage $Report 'Schema metadata' UNKNOWN ('Event '+$row.Id+' metadata unavailable: '+$row.MetadataCode)}
+    if($row.Type -eq 'SchemaEvent' -and $row.FieldsTruncated){Add-PcEtwCoverage $Report 'Payload schema' UNKNOWN 'Only the first 64 top-level property descriptors are retained.'}
+    if($Report.Mode -eq 'Schema'){$fieldsJson=if($row.Fields){ConvertTo-Json -InputObject @($row.Fields) -Depth 6 -Compress}else{'[]'};$row=[pscustomobject]@{Type=$row.Type;Id=$row.Id;Version=$row.Version;Opcode=$row.Opcode;Level=$row.Level;Keyword=$row.Keyword;Name=$row.Name;Value=$row.Value;Description=$row.Description;Status=$row.Status;MetadataStatus=$row.MetadataStatus;MetadataCode=$row.MetadataCode;Code=$row.Code;Fields=$row.Fields;FieldsJson=$fieldsJson;FieldsTruncated=$row.FieldsTruncated;NativeRecord=$row}}
     $cost=[Text.Encoding]::UTF8.GetByteCount($Line)
     $maximum=if($Report.Mode -eq 'Capture'){1000}else{4096}
     while($Report.Results.Count -gt 0 -and ($Report.Results.Count -ge $maximum -or $Report.BytesRetained+$cost -gt 8MB)){
@@ -7656,7 +7659,9 @@ function Write-PcEtwLiveFrame($Report,[bool]$Paused) {
     Write-Host (Format-PcMenuText ("Retained $($Report.Results.Count)/1000 | ETW lost $($stats.EventsLost) | queue lost $($stats.QueueLost) | unresolved paths $($stats.UnresolvedPaths)") $width) -ForegroundColor Yellow
     Write-Host (Format-PcMenuText 'UTC timestamp | process/PID | provider | event/operation | relevant fields' $width)
     foreach($row in @($Report.Results | Select-Object -Last ([math]::Max(1,$height-7)))){
-        $text=$row.Timestamp+' | '+$row.Process+'/'+$row.Pid+' | '+$row.Provider+' | '+$row.EventId+'/'+$row.Operation+' | '+$row.Path
+        $providerName=switch($row.Provider.ToLowerInvariant()){'{90cbdc39-4a3e-11d1-84f4-0000f80464e3}'{'FileIo'}'{3d6fa8d0-fe05-11d0-9dda-00c04fd7ba7c}'{'Process'}default{$row.Provider}}
+        $clockText=if($row.Timestamp.Length -gt 11){$row.Timestamp.Substring(11)}else{$row.Timestamp}
+        $text=$clockText+' | '+(Format-PcMenuText (ConvertTo-PcBrowserDisplayText ($row.Process+'/'+$row.Pid)) 18)+' | '+$providerName+' | '+$row.EventId+'/'+$row.Operation+' | '+$row.Path
         if($null -ne $row.RequestedBytes){$text+=' | request '+$row.RequestedBytes+'B'};if($null -ne $row.Duration100ns){$text+=' | '+([decimal]$row.Duration100ns/10000)+'ms'};if($row.NativeStatus){$text+=' | '+$row.NativeStatus}
         Write-Host (Format-PcMenuText (ConvertTo-PcBrowserDisplayText $text) $width)
     }
@@ -7668,6 +7673,7 @@ function Invoke-PcEtwHelper {
     $report=New-PcEtwReport $Mode;$report | Add-Member NoteProperty CollectorIdentity $Session.Identity;$script:PcEtwLastReport=$report;$process=$null;$pin=$null;$started=$false;$malformed=$false;$endOut=$false;$endErr=$false;$outputChars=0;$pending='';$stderr=[Text.StringBuilder]::new();$clock=[Diagnostics.Stopwatch]::StartNew();$lastFrame=0.0;$paused=$false;$stopping=$false;$status='Failed'
     try{
         if($Arguments -notmatch '^(--providers|--sessions|--schema \{[0-9a-fA-F-]{36}\}|--capture (process|file) [0-9]+ [0-9]+ [0-9]+ ([A-Za-z0-9+/=]+|-))$'){throw 'Non-allowlisted helper arguments.'}
+        if($Mode -eq 'Schema'){$report | Add-Member NoteProperty ProviderGuid ([guid]$Arguments.Substring(9))}
         $pin=[IO.File]::Open($Session.Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
         $sha=[Security.Cryptography.SHA256]::Create();try{$actual=[BitConverter]::ToString($sha.ComputeHash($pin)).Replace('-','')}finally{$sha.Dispose()}
         if($Session.Sha256 -notmatch '^[A-Fa-f0-9]{64}$' -or $actual -ne $Session.Sha256){throw 'ETW helper hash mismatch; nothing executed.'}
@@ -7723,7 +7729,7 @@ function Show-PcEtwReport($Report) {
             $detail=if($row.Type -eq 'Event'){$row.Provider+' | event '+$row.EventId+' | '+$row.Path+' | '+$row.Correlation}else{(ConvertTo-Json -InputObject $row -Compress -Depth 5)}
             [pscustomobject]@{Id=[string]$i;Label=(ConvertTo-PcBrowserDisplayText $label);Detail=(ConvertTo-PcBrowserDisplayText $detail);Record=$row}
         })
-        $answer=Show-PcMenu -Title ('ETW Live Explorer > '+$Report.Mode) -Items $items -State $state -Filterable -HeaderLines @("Retained $($Report.Results.Count) | complete coverage: $($Report.Complete) | C: coverage | I: context | E: export",'Unknown fields/correlations remain unknown. No absence-of-activity conclusion.') -Commands @{C='Coverage';I='Context';E='Export'}
+        $answer=Show-PcMenu -Title ('ETW Live Explorer > '+$Report.Mode) -Items $items -State $state -Filterable -HeaderLines @($(if($Report.Mode -eq 'Schema'){'Provider: '+$Report.ProviderGuid}else{'Local ETW observations'}),"Retained $($Report.Results.Count) | complete coverage: $($Report.Complete) | C: coverage | I: context | E: export",'Unknown fields/correlations remain unknown. No absence-of-activity conclusion.') -Commands @{C='Coverage';I='Context';E='Export'}
         if($answer.Action -eq 'Back'){return}
         if($answer.Action -eq 'Select'){
             if($answer.Item.Record.Type -eq 'Provider'){
