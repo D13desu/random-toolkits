@@ -1,8 +1,8 @@
-import { MEMORY_LIMIT, ACK_INTERVAL } from './protocol.mjs?v=2';
+import { MEMORY_LIMIT, ACK_INTERVAL } from './protocol.mjs?v=3';
 
 export class MemorySink {
   constructor(size) {
-    if (size > MEMORY_LIMIT) throw Error('This browser needs direct-to-disk receiving for files larger than 100 MiB. Use a supported desktop Chrome or Edge browser.');
+    if (size > MEMORY_LIMIT) throw Error('Files larger than 100 MiB need disk-backed receiving: direct-to-disk or supported browser temporary files.');
     this.parts = [];
     this.stopped = false;
   }

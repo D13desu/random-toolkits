@@ -1,10 +1,13 @@
-import { decodeSignal, MAX_FILE, MEMORY_LIMIT } from './protocol.mjs?v=2';
-import { TransferPeer } from './peer.mjs?v=2';
-import { DiskSink } from './receive-sink.mjs?v=2';
+import { decodeSignal, MAX_FILE, MEMORY_LIMIT } from './protocol.mjs?v=3';
+import { TransferPeer } from './peer.mjs?v=3';
+import { DiskSink } from './receive-sink.mjs?v=3';
+import { availableQuota, cleanupTemporaryFiles, createTemporarySink } from './temporary-storage.mjs?v=3';
 
 const $ = id => document.getElementById(id);
 const supported = isSecureContext && typeof RTCPeerConnection === 'function' && !!globalThis.crypto?.subtle;
-const diskSupported = isSecureContext && typeof window.showSaveFilePicker === 'function';
+const directSupported = isSecureContext && typeof window.showSaveFilePicker === 'function';
+const temporarySupported = isSecureContext && typeof navigator.storage?.getDirectory === 'function' && typeof navigator.locks?.request === 'function';
+const diskSupported = directSupported || temporarySupported;
 let peer, received, objectUrl, role, verified = false, busy = false, pending = false, ready = false, generation = 0;
 let choosingDestination = false;
 const format = bytes => {
@@ -13,10 +16,32 @@ const format = bytes => {
 };
 function status(text, error = false) { $('status').textContent = text; $('status').dataset.error = String(error); }
 function releaseFile() {
+  const previous = received;
   if (objectUrl) URL.revokeObjectURL(objectUrl);
   objectUrl = undefined;
   received = undefined;
   $('save').disabled = true;
+  $('discard').disabled = true;
+  return Promise.resolve().then(() => previous?.dispose?.()).catch(() => {
+    $('storage-status').textContent = 'Temporary-file deletion was not confirmed. Clear unused temporary files after the download has finished.';
+  });
+}
+async function refreshStorageInfo() {
+  if (!temporarySupported) return;
+  try {
+    const estimate = await navigator.storage.estimate(), available = availableQuota(estimate);
+    const persistent = await navigator.storage.persisted?.();
+    $('storage-info').textContent = `${available === null ? 'Temporary-storage quota is unavailable' : `About ${format(available)} of browser temporary-storage quota is available`}. ${persistent ? 'Persistent storage is allowed.' : 'The browser can evict non-persistent site storage.'} This is not a measurement of free space on your chosen download drive.`;
+  } catch { $('storage-info').textContent = 'Browser temporary-storage quota is unavailable in this context.'; }
+}
+async function clearUnusedTemporaryFiles() {
+  try {
+    const result = await cleanupTemporaryFiles();
+    $('storage-status').textContent = result.removed
+      ? `Removed ${result.removed} abandoned temporary file(s). Active files in other tabs were preserved.`
+      : `No unused temporary files were removed. ${result.busy} active temporary file(s) were protected.`;
+  } catch { $('storage-status').textContent = 'Unused temporary files could not be cleared. Browser privacy settings or storage permissions may prevent access.'; }
+  await refreshStorageInfo();
 }
 function controls() {
   const active = peer && !peer.closed;
@@ -29,6 +54,8 @@ function controls() {
   $('send').disabled = $('file').disabled || !$('file').files.length;
   $('accept').disabled = !active || role !== 'receiver' || !verified || !pending || peer.pending?.phase !== 'offered' || choosingDestination;
   $('disk').disabled = !diskSupported || choosingDestination || !!(active && peer.pending && peer.pending.phase !== 'offered');
+  $('persist').disabled = !temporarySupported || !navigator.storage.persist || choosingDestination || !!(active && peer.pending && peer.pending.phase !== 'offered');
+  $('cleanup-temp').disabled = !temporarySupported || choosingDestination;
   $('cancel').disabled = !active;
 }
 function update(event) {
@@ -52,7 +79,11 @@ function update(event) {
     pending = false;
     $('progress').value = 1;
     $('save').disabled = event.saved;
-    status(event.saved ? 'File received and the destination save completed.' : 'File received in this browser. Use Save received file to download it.');
+    $('discard').disabled = !event.blob;
+    status(event.saved ? 'File received and the destination save completed.' : event.temporary
+      ? 'File received into browser temporary storage. Save received file, wait for the download to finish, then discard the temporary copy. Keep this tab open until saved.'
+      : 'File received in this browser. Use Save received file to download it.');
+    refreshStorageInfo();
   } else if (event.kind === 'sent') {
     pending = false;
     $('progress').value = 1;
@@ -149,15 +180,22 @@ $('accept').onclick = async () => {
     if (!selected || !verified || selected.phase !== 'offered') throw Error('Verify pairing before accepting a file.');
     choosingDestination = true;
     controls();
-    if ($('disk').checked && diskSupported) {
+    if ($('disk').checked && directSupported) {
       // Call the picker directly inside this user gesture, before any await.
       const handle = await window.showSaveFilePicker({ suggestedName: selected.name });
       if (current !== generation || selectedPeer !== peer || selectedPeer.closed) return;
       status('Preparing the selected destination…');
       sink = new DiskSink(await handle.createWritable({ keepExistingData: false }));
       if (current !== generation || selectedPeer !== peer || selectedPeer.closed) { await sink.abort(); return; }
-    } else if (selected.size > MEMORY_LIMIT) throw Error('Files larger than 100 MiB need direct-to-disk receiving in a supported desktop Chrome or Edge browser.');
-    releaseFile();
+    } else if ($('disk').checked && temporarySupported) {
+      await releaseFile();
+      if (current !== generation || selectedPeer !== peer || selectedPeer.closed) return;
+      status('Checking browser storage and preparing a temporary file…');
+      sink = await createTemporarySink(selected.size);
+      if (current !== generation || selectedPeer !== peer || selectedPeer.closed) { await sink.abort(); return; }
+    } else if (selected.size > MEMORY_LIMIT) throw Error('Files larger than 100 MiB need disk-backed receiving. Enable it or use a browser with supported file storage.');
+    await releaseFile();
+    if (current !== generation || selectedPeer !== peer || selectedPeer.closed) { await sink?.abort(); return; }
     selectedPeer.accept(sink);
   } catch (error) {
     await sink?.abort().catch(() => {});
@@ -175,18 +213,30 @@ for (const [button, field] of [['copy-invite', 'invite'], ['copy-answer', 'answe
 };
 $('save').onclick = () => {
   if (!received?.blob) return;
-  if (objectUrl) URL.revokeObjectURL(objectUrl);
-  objectUrl = URL.createObjectURL(received.blob);
+  if (!objectUrl) objectUrl = URL.createObjectURL(received.blob);
   const link = document.createElement('a');
   link.href = objectUrl;
   link.download = received.name;
   link.click();
 };
+$('discard').onclick = async () => { await releaseFile(); status('Received copy discarded. Files already saved to your download folder are unchanged.'); await refreshStorageInfo(); };
+$('cleanup-temp').onclick = clearUnusedTemporaryFiles;
+$('persist').onclick = async () => {
+  try {
+    const allowed = await navigator.storage.persist();
+    $('storage-status').textContent = allowed ? 'Persistent browser storage allowed. Quota may increase; Save received file is still required.' : 'Persistent storage was not granted. Transfers can still use the currently available quota.';
+  } catch { $('storage-status').textContent = 'Persistent storage could not be requested in this browser context.'; }
+  await refreshStorageInfo();
+};
 $('disk').checked = diskSupported;
 $('disk').disabled = !diskSupported;
-$('disk-help').textContent = diskSupported
+$('disk-help').textContent = directSupported
   ? 'Direct-to-disk is available. Accept opens a destination picker; file data is written incrementally without keeping the whole file in memory. Browser and filesystem capacity still apply.'
-  : 'Direct-to-disk is unavailable here. This browser can receive up to 100 MiB into memory; use supported desktop Chrome or Edge to receive larger files.';
+  : temporarySupported
+    ? 'Large-file receiving uses browser temporary files, subject to quota. After receipt, use Save received file; allow disk space for both copies. Discard, Clear, closing this tab or accepting another file removes the temporary copy where possible. Wait until your download finishes before doing that. Interrupted or abandoned copies are cleared on a later visit.'
+    : 'Disk-backed receiving is unavailable here. This browser can receive up to 100 MiB into memory.';
+$('temporary-options').hidden = !temporarySupported || directSupported;
+if (temporarySupported) clearUnusedTemporaryFiles();
 // Fragments are not sent in HTTP requests. Remove from browser history immediately;
 // do not create any peer connection or contact STUN merely by opening an invite.
 function loadInvite() {
@@ -205,4 +255,5 @@ if (!supported) {
   status('This tool needs HTTPS (or localhost), WebRTC data channels and Web Crypto in a supported browser.', true);
   for (const id of ['create', 'join', 'connect']) $(id).disabled = true;
 }
+controls();
 window.addEventListener('pagehide', () => { reset(); });

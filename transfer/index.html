@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/browser/style.css">
   <link rel="stylesheet" href="/viewer/style.css">
   <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.mjs?v=2"></script>
+  <script type="module" src="./app.mjs?v=3"></script>
 </head>
 <body>
   <header class="topbar"><a class="brand" href="/">&gt;_ d0xd <span class="brand-suffix">/ transfer</span></a><nav aria-label="Site"><a href="/">Browser tools</a></nav></header>
@@ -58,9 +58,14 @@
       </section>
       <section class="viewer-panel" aria-labelledby="file-title">
         <h2 id="file-title">3. Transfer a file</h2>
-        <p>One file at a time. Direct-to-disk receiving has no fixed application size cap: browser, filesystem and available space determine what fits. Keep both tabs open and devices awake; interrupted transfers cannot resume. The memory fallback is limited to 100 MiB.</p>
-        <label class="check"><input id="disk" type="checkbox"> Receive directly to disk</label>
+        <p>One file at a time. Disk-backed receiving has no fixed application size cap: browser, filesystem, available space and temporary-storage quota determine what fits. Firefox receives into browser temporary files, then you save the result. Keep both tabs open and devices awake; interrupted transfers cannot resume. The memory fallback is limited to 100 MiB.</p>
+        <label class="check"><input id="disk" type="checkbox"> Use disk-backed receiving</label>
         <p id="disk-help" class="description"></p>
+        <section id="temporary-options" hidden aria-label="Browser temporary storage">
+          <p id="storage-info" class="description"></p>
+          <div class="viewer-actions"><button id="persist" type="button">Request persistent browser storage</button><button id="cleanup-temp" type="button">Clear unused temporary files</button></div>
+        </section>
+        <p id="storage-status" role="status"></p>
         <label for="file">File to send</label>
         <input id="file" type="file" disabled>
         <div class="viewer-actions"><button id="send" class="primary" type="button" disabled>Offer file</button><button id="accept" class="primary" type="button" disabled>Accept file</button><button id="cancel" type="button" disabled>Cancel and disconnect</button></div>
@@ -68,9 +73,10 @@
         <progress id="progress" max="1" value="0" aria-label="File transfer progress"></progress>
         <p id="status" role="status" aria-live="polite">Create an invite or open one to begin.</p>
         <button id="save" type="button" disabled>Save received file</button>
+        <button id="discard" type="button" disabled>Discard received copy</button>
         <p id="copy-status" role="status"></p>
       </section>
-      <p class="viewer-limits">No signalling server, file upload server, account, analytics or browser storage. GitHub Pages serves the application; WebRTC sends file bytes directly to your peer. Pairing is manual and network compatibility varies. Closing either tab ends the connection. Received files are untrusted: saving does not scan or make them safe to open. <a href="./README.md">Help and limits</a></p>
+      <p class="viewer-limits">No signalling server, file upload server, account or analytics. This site serves the application; WebRTC sends file bytes directly to your peer. Temporary-file receiving uses this browser’s local site storage until saved and discarded. Cleanup after a crash or tab close is best-effort and retried on a later visit. Pairing is manual and network compatibility varies. Closing either tab ends the connection. Received files are untrusted: saving does not scan or make them safe to open. <a href="./README.md">Help and limits</a></p>
     </section>
   </main>
 </body>

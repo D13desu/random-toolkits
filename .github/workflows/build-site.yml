@@ -21,13 +21,19 @@ jobs:
       - name: Install isolated pinned browser test tooling
         run: |
           npm install --prefix "$RUNNER_TEMP/transfer-test" --no-audit --no-fund --ignore-scripts playwright@1.62.1
-          node "$RUNNER_TEMP/transfer-test/node_modules/playwright/cli.js" install --with-deps --no-shell chromium
+          node "$RUNNER_TEMP/transfer-test/node_modules/playwright/cli.js" install --with-deps --no-shell chromium firefox
       - name: Validate file-transfer protocol and real two-browser transfers
         run: |
           export NODE_PATH="$RUNNER_TEMP/transfer-test/node_modules"
-          node --test tests/Test-Transfer.mjs
+          node --test tests/Test-Transfer.mjs tests/Test-TransferTemporary.mjs
           export CHROMIUM_PATH="$(node -p "require('playwright').chromium.executablePath()")"
           node tests/Test-TransferUI.cjs
+      - name: Validate native Firefox large-file receiving and downloads
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/transfer-test/node_modules"
+          export CHROMIUM_PATH="$(node -p "require('playwright').chromium.executablePath()")"
+          export FIREFOX_PATH="$(node -p "require('playwright').firefox.executablePath()")"
+          node tests/Test-TransferFirefoxUI.cjs
 
   onedrive-native:
     runs-on: windows-latest
@@ -156,7 +162,7 @@ jobs:
         run: node --test tests/Test-Passwords.mjs
 
       - name: Test browser file-transfer protocol
-        run: node --test tests/Test-Transfer.mjs
+        run: node --test tests/Test-Transfer.mjs tests/Test-TransferTemporary.mjs
 
       - name: Test local browser tools
         run: node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs tests/Test-BrowserFileDiff.mjs tests/Test-Subnet.mjs
