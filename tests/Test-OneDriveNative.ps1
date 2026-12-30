@@ -25,9 +25,10 @@ try{
  try{
   $null=$worker.AddScript({param($Module,$Session);. $Module;Invoke-PcOneDriveCollector $Session -Seconds 20}).AddArgument((Join-Path $PSScriptRoot '../win/modules/OneDrive-Troubleshooting.ps1')).AddArgument($session)
   $pending=$worker.BeginInvoke();$wait=[Diagnostics.Stopwatch]::StartNew()
-  while(-not [IO.File]::Exists($pidFile) -and $wait.Elapsed.TotalSeconds -lt 5){Start-Sleep -Milliseconds 25}
-  Assert ([IO.File]::Exists($pidFile)) 'Cancellation fixture child started before the pipeline is stopped'
-  $childId=[int][IO.File]::ReadAllText($pidFile);$worker.Stop();try{$null=$worker.EndInvoke($pending)}catch{}
+  $childId=$null
+  while($null -eq $childId -and $wait.Elapsed.TotalSeconds -lt 5){try{$text=[IO.File]::ReadAllText($pidFile);if($text -match '^[1-9][0-9]*$'){$childId=[int]$text}}catch{};Start-Sleep -Milliseconds 25}
+  Assert ($null -ne $childId) 'Cancellation fixture child started before the pipeline is stopped'
+  $worker.Stop();try{$null=$worker.EndInvoke($pending)}catch{}
   $stillRunning=$false;try{$child=[Diagnostics.Process]::GetProcessById($childId);$stillRunning=-not $child.HasExited;$child.Dispose()}catch [ArgumentException]{}
   Assert (-not $stillRunning) 'Pipeline cancellation closes the verified owned child process'
  }finally{$worker.Dispose()}
