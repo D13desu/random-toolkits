@@ -1,4 +1,4 @@
-# Random Toolkits | Windows Toolkit 0.43.0
+# Random Toolkits | Windows Toolkit 0.43.1
 
 # Self-contained: local execution and irm ... | iex use the same source.
 [CmdletBinding()]
@@ -9,7 +9,7 @@ param(
     [ValidateRange(1,65535)][int]$Port = 443,
     [string]$DomainController
 )
-$script:PcToolkitVersion='0.43.0'
+$script:PcToolkitVersion='0.43.1'
 
 function Read-PcInput {
     param([string]$Prompt)
@@ -7536,7 +7536,7 @@ function Start-PcOneDriveTroubleshooting {
 # BEGIN ETW LIVE EXPLORER
 # Read-only local Etw diagnostics. Native helper is compiled in CI, never here.
 function Get-PcEtwPackage {
-    [pscustomobject]@{Version='0.1.0';Uri='https://tools.d0xd.com/win/etw/dist/EtwExplorer.exe';Sha256='BUILD_IN_CI' # ETW_COLLECTOR_PIN
+    [pscustomobject]@{Version='0.1.1';Uri='https://tools.d0xd.com/win/etw/dist/EtwExplorer.exe';Sha256='BUILD_IN_CI' # ETW_COLLECTOR_PIN
     }
 }
 function Get-PcEtwIdentity {
@@ -7571,7 +7571,7 @@ function Remove-PcEtwSession($Session) {
     }
 }
 function New-PcEtwReport([string]$Mode) {
-    [pscustomobject]@{Mode=$Mode;CollectedUtc=[datetime]::UtcNow.ToString('o');Complete=$false;Header=$null;Started=$null;Summary=$null;Results=[Collections.Generic.List[object]]::new();Coverage=[Collections.Generic.List[object]]::new();NativeStatus='Pending';NativeExitCode=$null;HistoryPruned=0;BytesRetained=0;RetentionSizes=[Collections.Generic.List[int]]::new();Note='Local metadata only. Missing events do not prove absence of activity or telemetry tampering. Kernel sources are system-wide before target filtering. Paths and fields are sensitive. Unknown payload values are withheld; schema names/types are retained. RequestedBytes is an I/O request size, not completed bytes.'}
+    [pscustomobject]@{Mode=$Mode;CollectedUtc=[datetime]::UtcNow.ToString('o');Complete=$false;Header=$null;Started=$null;Summary=$null;Results=[Collections.Generic.List[object]]::new();Coverage=[Collections.Generic.List[object]]::new();NativeStatus='Pending';NativeExitCode=$null;NativeProcessId=$null;CaptureState='Starting';ElapsedSeconds=0;TotalOutputBytes=0L;HistoryPruned=0;BytesRetained=0;RetentionSizes=[Collections.Generic.List[int]]::new();Note='Local metadata only. Missing events do not prove absence of activity or telemetry tampering. Kernel sources are system-wide before target filtering. Paths and fields are sensitive. Unknown payload values are withheld; schema names/types are retained. RequestedBytes is an I/O request size, not completed bytes.'}
 }
 function Add-PcEtwCoverage($Report,[string]$Source,[string]$Status,[string]$Detail) {
     $duplicate=@($Report.Coverage | Where-Object {$_.Source -ceq $Source -and $_.Status -ceq $Status -and $_.Detail -ceq $Detail}).Count -gt 0
@@ -7612,11 +7612,11 @@ function Add-PcEtwNativeRecord($Report,[string]$Line,$Target=$null) {
     if($Line.Length -gt 65536){throw 'ETW native record exceeds 64 Ki characters.'}
     $row=ConvertFrom-Json -InputObject $Line -ErrorAction Stop
     if($Report.Summary){throw 'Native data follows terminal record.'}
-    if(-not $Report.Header){if($row.Type -ne 'Header' -or $row.Schema -ne 1 -or $row.Version -ne '0.1.0' -or $row.Mode -ne $Report.Mode){throw 'ETW helper schema/version/mode mismatch.'};$Report.Header=$row;return}
+    if(-not $Report.Header){if($row.Type -ne 'Header' -or $row.Schema -ne 1 -or $row.Version -ne '0.1.1' -or $row.Mode -ne $Report.Mode){throw 'ETW helper schema/version/mode mismatch.'};$Report.Header=$row;return}
     if($row.Type -eq 'Coverage'){Add-PcEtwCoverage $Report ([string]$row.Source) UNKNOWN ('Native Win32 code '+$row.Code);return}
     if($row.Type -eq 'Started'){
         if($Report.Mode -ne 'Capture' -or $Report.Started -or $row.SessionName -notmatch '^d0xd-etw-\{[0-9a-fA-F-]{36}\}$' -or -not $Target -or $row.TargetPid -ne $Target.ProcessId -or $row.CreationFileTime -cne $Target.CreationFileTime){throw 'Capture ownership/target handshake mismatch.'}
-        $Report.Started=$row;return
+        $Report.Started=$row;$Report.CaptureState='Capturing';return
     }
     if($row.Type -eq 'Stats'){if($Report.Mode -ne 'Capture'){throw 'Unexpected stats.'};$Report | Add-Member NoteProperty LiveStats $row -Force;return}
     if($row.Type -eq 'End'){
@@ -7627,7 +7627,10 @@ function Add-PcEtwNativeRecord($Report,[string]$Line,$Target=$null) {
                 if([decimal]$row.$field -gt 0){Add-PcEtwCoverage $Report $field UNKNOWN ([string]$row.$field+'; metadata/correlation coverage is incomplete.')}
             }
             if(-not $row.SessionStopped){Add-PcEtwCoverage $Report 'Owned session cleanup' UNKNOWN ('Stop not confirmed; inspect '+$row.SessionName+'. No other session will be stopped automatically.')}
-            if($row.EventLimitReached){Add-PcEtwCoverage $Report 'Native history' LIMIT '2,000-event capture limit reached.'}
+            if($row.StopReason -notin @('UserStopped','DurationElapsed','TargetExited','GuardianExited','TraceEnded')){throw 'Invalid native stop reason.'}
+            foreach($field in @('EventsSeen','EmittedEvents','RateLimitedEvents')){if($null -eq $row.$field -or $row.$field -is [string] -or $row.$field -is [bool] -or [decimal]$row.$field -lt 0){throw ('Invalid capture counter: '+$field)}}
+            if($row.RateLimitedEvents -gt 0){Add-PcEtwCoverage $Report 'Rate-limited events' LIMIT ([string]$row.RateLimitedEvents+' events omitted by the 200-events/second UI emission limit; capture continued.')}
+            $Report.CaptureState=if($row.SessionStopped){'Ended'}else{'CleanupUnconfirmed'}
             if($row.ProcessTraceCode -notin @(0,1223,6,7007)){Add-PcEtwCoverage $Report ProcessTrace UNKNOWN ('Native code '+$row.ProcessTraceCode)}
         }elseif($row.Truncated){Add-PcEtwCoverage $Report Inventory LIMIT 'Native inventory limit reached.'}
         $Report.Summary=$row;return
@@ -7651,12 +7654,25 @@ function Add-PcEtwNativeRecord($Report,[string]$Line,$Target=$null) {
     }
     $Report.Results.Add($row);$Report.RetentionSizes.Add($cost);$Report.BytesRetained+=$cost
 }
+function Get-PcEtwCaptureStateText($Report) {
+    if($Report.Mode -ne 'Capture'){return 'Local ETW observations'}
+    if($Report.Summary){
+        if(-not $Report.Summary.SessionStopped){return 'CAPTURE ENDED | cleanup unconfirmed'}
+        $reason=switch($Report.Summary.StopReason){DurationElapsed{'duration limit reached'}UserStopped{'stopped by user'}TargetExited{'target process exited'}GuardianExited{'guardian exited'}default{'trace source ended'}}
+        return ('CAPTURE ENDED | '+$reason+' | retained rows are a static report')
+    }
+    if($Report.CaptureState -eq 'Paused'){return 'CAPTURE PAUSED | history browser; wall-clock capture limit still applies'}
+    if($Report.CaptureState -eq 'Stopping'){return 'CAPTURE STOPPING | waiting for owned-session cleanup'}
+    if($Report.CaptureState -eq 'Failed'){return 'CAPTURE ENDED | failed to start or cleanup unconfirmed'}
+    if($Report.Started){return ('CAPTURING | '+$Report.Started.Preset+' | PID '+$Report.Started.TargetPid+' | '+[math]::Floor($Report.ElapsedSeconds)+' / '+$Report.Started.DurationSeconds+'s')}
+    'CAPTURE STARTING'
+}
 function Write-PcEtwLiveFrame($Report,[bool]$Paused) {
     Clear-PcMenuScreen;$width=100;$height=25
     try{$width=[math]::Max(20,$Host.UI.RawUI.WindowSize.Width-1);$height=[math]::Max(12,$Host.UI.RawUI.WindowSize.Height)}catch [System.Management.Automation.PipelineStoppedException]{throw}catch{}
     $stats=$Report.LiveStats
-    Write-Host (Format-PcMenuText ('ETW LIVE | '+$Report.Started.SessionName+' | paused view: '+$Paused) $width) -ForegroundColor Cyan
-    Write-Host (Format-PcMenuText ("Retained $($Report.Results.Count)/1000 | ETW lost $($stats.EventsLost) | queue lost $($stats.QueueLost) | unresolved paths $($stats.UnresolvedPaths)") $width) -ForegroundColor Yellow
+    Write-Host (Format-PcMenuText (Get-PcEtwCaptureStateText $Report) $width) -ForegroundColor Cyan
+    Write-Host (Format-PcMenuText ("Latest $($Report.Results.Count)/1000 | pruned $($Report.HistoryPruned) | rate-limited $($stats.RateLimitedEvents) | ETW lost $($stats.EventsLost) | queue lost $($stats.QueueLost) | unresolved paths $($stats.UnresolvedPaths)") $width) -ForegroundColor Yellow
     Write-Host (Format-PcMenuText 'UTC time | PID/process | provider | event/operation | relevant fields' $width)
     foreach($row in @($Report.Results | Select-Object -Last ([math]::Max(1,$height-7)))){
         $providerName=switch($row.Provider.ToLowerInvariant()){'{90cbdc39-4a3e-11d1-84f4-0000f80464e3}'{'FileIo'}'{3d6fa8d0-fe05-11d0-9dda-00c04fd7ba7c}'{'Process'}default{$row.Provider}}
@@ -7670,7 +7686,7 @@ function Write-PcEtwLiveFrame($Report,[bool]$Paused) {
 }
 function Invoke-PcEtwHelper {
     param($Session,[string]$Arguments,[ValidateSet('Providers','Schema','Sessions','Capture')][string]$Mode,$Target=$null,[int]$Seconds=15,[switch]$Interactive)
-    $report=New-PcEtwReport $Mode;$report | Add-Member NoteProperty CollectorIdentity $Session.Identity;$script:PcEtwLastReport=$report;$process=$null;$pin=$null;$started=$false;$malformed=$false;$endOut=$false;$endErr=$false;$outputChars=0;$pending='';$stderr=[Text.StringBuilder]::new();$clock=[Diagnostics.Stopwatch]::StartNew();$lastFrame=0.0;$paused=$false;$stopping=$false;$status='Failed'
+    $report=New-PcEtwReport $Mode;$report | Add-Member NoteProperty CollectorIdentity $Session.Identity;$script:PcEtwLastReport=$report;$process=$null;$pin=$null;$started=$false;$malformed=$false;$endOut=$false;$endErr=$false;$pending='';$stderr=[Text.StringBuilder]::new();$clock=[Diagnostics.Stopwatch]::StartNew();$lastFrame=0.0;$paused=$false;$stopping=$false;$status='Failed'
     try{
         if($Arguments -notmatch '^(--providers|--sessions|--schema \{[0-9a-fA-F-]{36}\}|--capture (process|file) [0-9]+ [0-9]+ [0-9]+ ([A-Za-z0-9+/=]+|-))$'){throw 'Non-allowlisted helper arguments.'}
         if($Mode -eq 'Schema'){$report | Add-Member NoteProperty ProviderGuid ([guid]$Arguments.Substring(9))}
@@ -7678,25 +7694,25 @@ function Invoke-PcEtwHelper {
         $sha=[Security.Cryptography.SHA256]::Create();try{$actual=[BitConverter]::ToString($sha.ComputeHash($pin)).Replace('-','')}finally{$sha.Dispose()}
         if($Session.Sha256 -notmatch '^[A-Fa-f0-9]{64}$' -or $actual -ne $Session.Sha256){throw 'ETW helper hash mismatch; nothing executed.'}
         $info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$Session.Path;$info.Arguments=$Arguments;$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true;$info.RedirectStandardInput=$true;$info.StandardOutputEncoding=[Text.UTF8Encoding]::new($false,$true);$info.StandardErrorEncoding=[Text.UTF8Encoding]::new($false,$true)
-        $process=[Diagnostics.Process]::new();$process.StartInfo=$info;$started=$process.Start();if(-not $started){throw 'ETW helper did not start.'}
-        $buffer=New-Object char[] 65536;$errorBuffer=New-Object char[] 4096;$read=$process.StandardOutput.ReadAsync($buffer,0,$buffer.Length);$readError=$process.StandardError.ReadAsync($errorBuffer,0,$errorBuffer.Length)
+        $process=[Diagnostics.Process]::new();$process.StartInfo=$info;$started=$process.Start();if(-not $started){throw 'ETW helper did not start.'};$report.NativeProcessId=$process.Id
+        $buffer=New-Object byte[] 65536;$utf8=[Text.UTF8Encoding]::new($false,$true);$decoder=$utf8.GetDecoder();$characters=New-Object char[] ($utf8.GetMaxCharCount($buffer.Length));$stream=$process.StandardOutput.BaseStream;$errorBuffer=New-Object char[] 4096;$read=$stream.ReadAsync($buffer,0,$buffer.Length);$readError=$process.StandardError.ReadAsync($errorBuffer,0,$errorBuffer.Length)
         $budget=if($Mode -eq 'Capture'){$Seconds+15}else{20};$keyboard=$Interactive -and (Test-PcMenuKeyboard)
         while(-not ($endOut -and $endErr -and $process.HasExited)){
-            $progress=$false
-            if(-not $endOut -and $read.IsCompleted){$n=$read.GetAwaiter().GetResult();$progress=$true;if(-not $n){$endOut=$true}else{
-                $outputChars+=$n;if($outputChars -gt 16MB){throw 'ETW output exceeds 16 Mi characters.'}
-                $pending+=([string]::new($buffer,0,$n));$parts=$pending -split "`n";$pending=$parts[-1]
+            $progress=$false;$report.ElapsedSeconds=$clock.Elapsed.TotalSeconds
+            if(-not $endOut -and $read.IsCompleted){$n=$read.GetAwaiter().GetResult();$progress=$true;if(-not $n){$null=$decoder.GetChars($buffer,0,0,$characters,0,$true);$endOut=$true}else{
+                $report.TotalOutputBytes+=$n;if($Mode -ne 'Capture' -and $report.TotalOutputBytes -gt 16MB){throw 'ETW inventory output exceeds 16 MiB.'}
+                $decoded=$decoder.GetChars($buffer,0,$n,$characters,0,$false);$pending+=([string]::new($characters,0,$decoded));$parts=$pending -split "`n";$pending=$parts[-1]
                 for($i=0;$i -lt $parts.Count-1;$i++){if(-not [string]::IsNullOrWhiteSpace($parts[$i])){try{Add-PcEtwNativeRecord $report $parts[$i] $Target}catch [System.Management.Automation.PipelineStoppedException]{throw}catch{$malformed=$true;throw}}}
-                if($pending.Length -gt 65536){throw 'ETW pending record exceeds bound.'};$read=$process.StandardOutput.ReadAsync($buffer,0,$buffer.Length)
+                if($pending.Length -gt 65536){throw 'ETW pending record exceeds bound.'};$read=$stream.ReadAsync($buffer,0,$buffer.Length)
             }}
             if(-not $endErr -and $readError.IsCompleted){$n=$readError.GetAwaiter().GetResult();$progress=$true;if(-not $n){$endErr=$true}else{if($stderr.Length+$n -gt 8192){throw 'ETW stderr exceeded bound.'};$null=$stderr.Append($errorBuffer,0,$n);$readError=$process.StandardError.ReadAsync($errorBuffer,0,$errorBuffer.Length)}}
             if($keyboard -and [Console]::KeyAvailable){
                 $key=Read-PcMenuKey;if(Test-PcMenuQuitKey $key){throw [OperationCanceledException]::new('Windows Toolkit quit requested.')};$value=ConvertFrom-PcMenuKey $key
-                if($value -in @('Back','B','b','0')){if(-not $stopping){$process.StandardInput.Write('S');$process.StandardInput.Flush();$stopping=$true}}
-                if($value -in @('P','p','Select') -and -not $stopping){$process.StandardInput.Write('P');$process.StandardInput.Flush();$paused=$true;Show-PcEtwReport $report;if(-not $process.HasExited){$process.StandardInput.Write('R');$process.StandardInput.Flush()};$paused=$false}
-                if($value -in @('R','r') -and -not $stopping){$process.StandardInput.Write('R');$process.StandardInput.Flush();$paused=$false}
+                if($value -in @('Back','B','b','0')){if(-not $stopping){$process.StandardInput.Write('S');$process.StandardInput.Flush();$stopping=$true;$report.CaptureState='Stopping'}}
+                if($value -in @('P','p','Select') -and -not $stopping){$process.StandardInput.Write('P');$process.StandardInput.Flush();$paused=$true;$report.CaptureState='Paused';Show-PcEtwReport $report;if(-not $process.HasExited){$process.StandardInput.Write('R');$process.StandardInput.Flush()};$paused=$false;if(-not $report.Summary){$report.CaptureState='Capturing'}}
+                if($value -in @('R','r') -and -not $stopping){$process.StandardInput.Write('R');$process.StandardInput.Flush();$paused=$false;if(-not $report.Summary){$report.CaptureState='Capturing'}}
             }
-            if($Interactive -and $report.Started -and $clock.Elapsed.TotalSeconds-$lastFrame -ge 1){Write-PcEtwLiveFrame $report $paused;$lastFrame=$clock.Elapsed.TotalSeconds}
+            if($Interactive -and $report.Started -and -not $report.Summary -and $clock.Elapsed.TotalSeconds-$lastFrame -ge 1){Write-PcEtwLiveFrame $report $paused;$lastFrame=$clock.Elapsed.TotalSeconds}
             if($clock.Elapsed.TotalSeconds -gt $budget -and -not $progress){throw 'Native time budget exceeded; the independent guardian must stop its owned session. Cleanup remains unconfirmed until a terminal record.'}
             if(-not $progress){Start-Sleep -Milliseconds 10}
         }
@@ -7709,6 +7725,7 @@ function Invoke-PcEtwHelper {
         if($process){if($started){try{if(-not $process.HasExited){$process.StandardInput.Write('S');$process.StandardInput.Flush();if(-not $process.WaitForExit(2000)){$process.Kill();$null=$process.WaitForExit(2000)}}}catch{Add-PcEtwCoverage $report 'Helper cleanup' UNKNOWN 'Owned consumer exit could not be confirmed; inspect the exact session name.'}};$process.Dispose()}
         if($pin){$pin.Dispose()};$clock.Stop()
         $report.NativeStatus=$status
+        if($Mode -eq 'Capture' -and -not $report.Summary){$report.CaptureState='Failed'}
         if(-not $report.Summary){Add-PcEtwCoverage $report 'Native completion' UNKNOWN 'No terminal record. Partial data retained; do not assume session cleanup or complete coverage.'}
         if($stderr.Length){Add-PcEtwCoverage $report 'Native stderr' UNKNOWN $stderr.ToString()}
         if($report.HistoryPruned){Add-PcEtwCoverage $report History LIMIT ([string]$report.HistoryPruned+' earlier rows discarded by history bounds.')}
@@ -7729,7 +7746,7 @@ function Show-PcEtwReport($Report) {
             $detail=if($row.Type -eq 'Event'){$row.Provider+' | event '+$row.EventId+' | '+$row.Path+' | '+$row.Correlation}else{(ConvertTo-Json -InputObject $row -Compress -Depth 5)}
             [pscustomobject]@{Id=[string]$i;Label=(ConvertTo-PcBrowserDisplayText $label);Detail=(ConvertTo-PcBrowserDisplayText $detail);Record=$row}
         })
-        $answer=Show-PcMenu -Title ('ETW Live Explorer > '+$Report.Mode) -Items $items -State $state -Filterable -HeaderLines @($(if($Report.Mode -eq 'Schema'){'Provider: '+$Report.ProviderGuid}else{'Local ETW observations'}),"Retained $($Report.Results.Count) | complete coverage: $($Report.Complete) | C: coverage | I: context | E: export",'Unknown fields/correlations remain unknown. No absence-of-activity conclusion.') -Commands @{C='Coverage';I='Context';E='Export'}
+        $answer=Show-PcMenu -Title ('ETW Live Explorer > '+$(if($Report.Mode -eq 'Capture' -and $Report.Summary){'Capture ended'}elseif($Report.Mode -eq 'Capture' -and $Report.CaptureState -eq 'Paused'){'Paused capture'}else{$Report.Mode})) -Items $items -State $state -Filterable -HeaderLines @($(if($Report.Mode -eq 'Schema'){'Provider: '+$Report.ProviderGuid}else{Get-PcEtwCaptureStateText $Report}),"Retained $($Report.Results.Count) | complete coverage: $($Report.Complete) | C: coverage | I: context | E: export",'Unknown fields/correlations remain unknown. No absence-of-activity conclusion.') -Commands @{C='Coverage';I='Context';E='Export'}
         if($answer.Action -eq 'Back'){return}
         if($answer.Action -eq 'Select'){
             if($answer.Item.Record.Type -eq 'Provider'){

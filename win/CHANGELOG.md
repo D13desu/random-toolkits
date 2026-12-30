@@ -1,5 +1,12 @@
 # Windows Toolkit changelog
 
+## 0.43.1
+
+- Fix ETW file captures ending almost immediately on busy processes: remove the native lifetime 2,000-event stop. Continue until the selected duration, explicit stop, target exit or an error; retain the latest 1,000 rows / 8 MiB independently.
+- Bound native UI emissions to 200 target events per second and throttle stats to once per second, reporting intentional rate-limited omissions separately from ETW/queue loss. Capture streaming no longer has the inventory-only 16 MiB lifetime output ceiling.
+- Consume stdout incrementally through bounded byte reads and a stateful strict UTF-8 decoder; add real Windows checks that live frames/events arrive before helper exit and busy captures survive more than 2,000 target events.
+- Explicitly label CAPTURING, CAPTURE PAUSED, CAPTURE STOPPING and CAPTURE ENDED, show elapsed/requested time and native stop reason, and retain cleanup uncertainty. Update the verified helper contract to 0.1.1.
+
 ## 0.43.0
 
 - Add standalone ETW Live Explorer (main menu 22): registered provider/GUID search, bounded TDH manifest schemas/keywords/levels, read-only active-session configuration/visibility and process/file real-time proof-of-concept presets. Registry/DNS remain deferred.

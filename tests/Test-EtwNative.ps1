@@ -43,5 +43,22 @@ try{
   Assert (@($remaining.Results | Where-Object Name -eq $owned).Count -eq 0) 'Guardian stops its session after forced consumer termination'
   Assert (@($remaining.Results | Where-Object Name -eq $otherName).Count -eq 1) 'Stopping one owned capture leaves the concurrent session running'
  }finally{if(-not $consumer.HasExited){$consumer.Kill()};$consumer.Dispose()}
+ # Busy capture must remain live past the old 2,000-event stop, with incremental frames before EOF.
+ $busyStart=[Diagnostics.ProcessStartInfo]::new();$busyStart.FileName=$FixturePath;$busyStart.Arguments='"'+$root+'" --busy';$busyStart.UseShellExecute=$false
+ $busy=[Diagnostics.Process]::Start($busyStart)
+ $originalFrame=${function:Write-PcEtwLiveFrame};$script:LiveBeforeExit=$false;$script:LiveWithEvents=$false
+ function Test-PcMenuKeyboard {$false}
+ function Write-PcEtwLiveFrame($Report,$Paused){
+  $current=[Diagnostics.Process]::GetProcessById($Report.NativeProcessId)
+  try{if(-not $current.HasExited -and -not $Report.Summary){$script:LiveBeforeExit=$true;if($Report.Results.Count -gt 0){$script:LiveWithEvents=$true}}}finally{$current.Dispose()}
+ }
+ try{
+  $busyTarget=Get-PcEtwTarget $busy.Id;$busyArgs=ConvertTo-PcEtwArguments file $busyTarget 8;$timer=[Diagnostics.Stopwatch]::StartNew()
+  $rolling=Invoke-PcEtwHelper $helper $busyArgs Capture $busyTarget 8 -Interactive
+  Assert ($script:LiveBeforeExit -and $script:LiveWithEvents) 'Real live frames and events arrive before native process exit on this PowerShell version'
+  Assert ($rolling.Summary.SessionStopped -and $rolling.Summary.StopReason -eq 'DurationElapsed' -and $timer.Elapsed.TotalSeconds -ge 7) 'Busy tracing runs for its selected duration and confirms owned-session cleanup'
+  Assert ($rolling.Summary.EventsSeen -gt 2000) 'High-volume target activity passes the old native event-count boundary without stopping'
+  Assert ($rolling.Summary.RateLimitedEvents -gt 0 -and $rolling.Results.Count -le 1000 -and $rolling.BytesRetained -le 8MB) 'Rate limiting and rolling history bound resource use without ending the session'
+ }finally{Set-Item Function:Write-PcEtwLiveFrame $originalFrame;if(-not $busy.HasExited){$busy.Kill()};$busy.Dispose()}
 }finally{if($otherConsumer){if(-not $otherConsumer.HasExited){try{$otherConsumer.StandardInput.Write('S');$otherConsumer.StandardInput.Flush()}catch{};if(-not $otherConsumer.WaitForExit(5000)){$otherConsumer.Kill()}};$otherConsumer.Dispose()};if($fixture){if(-not $fixture.HasExited){$fixture.Kill()};$fixture.Dispose()};Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue}
 Write-Host 'Real Windows ETW smoke tests used only a generated workload and dedicated tool sessions. Synthetic tests cover failure paths; arbitrary Windows/provider versions remain unvalidated.'
