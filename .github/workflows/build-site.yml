@@ -13,8 +13,6 @@ jobs:
   browser-transfer:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      NODE_PATH: ${{ runner.temp }}/transfer-test/node_modules
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,6 +24,7 @@ jobs:
           node "$RUNNER_TEMP/transfer-test/node_modules/playwright/cli.js" install --with-deps --no-shell chromium
       - name: Validate file-transfer protocol and real two-browser transfers
         run: |
+          export NODE_PATH="$RUNNER_TEMP/transfer-test/node_modules"
           node --test tests/Test-Transfer.mjs
           export CHROMIUM_PATH="$(node -p "require('playwright').chromium.executablePath()")"
           node tests/Test-TransferUI.cjs
