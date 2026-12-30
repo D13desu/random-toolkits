@@ -22,17 +22,26 @@ try{
  Assert ($capture.Summary.SessionStopped) 'Real unique system-logger session is confirmed stopped by its owning guardian'
  Assert ($capture.Results.Count -gt 0) 'Real process/file events are consumed from the fixture process'
  Assert (@($capture.Results | Where-Object {$_.Operation -like '*Create*' -and $_.Path -like '*etw-fixture*'}).Count -gt 0) 'TDH file-create paths are decoded from the owned synthetic workload'
+ Assert (@($capture.Results | Where-Object {$_.Opcode -in @(67,68) -and $_.RequestedBytes -eq 64}).Count -gt 0) 'Real file read/write requests preserve native requested-byte counts'
+ Assert (@($capture.Results | Where-Object {$_.Correlation -eq 'Matched operation' -and $null -ne $_.Duration100ns}).Count -gt 0) 'Real IRP start/end events correlate without synthesizing durations'
  Assert (@($capture.Results | Where-Object {$_.Pid -ne $target.ProcessId -or $_.CreationFileTime -ne $target.CreationFileTime}).Count -eq 0) 'Real emitted events retain only the selected process identity'
  $after=Invoke-PcEtwHelper $helper '--sessions' Sessions
  Assert (@($after.Results | Where-Object Name -eq $capture.Started.SessionName).Count -eq 0) 'Owned session is absent after capture; existing session inventory was query-only'
- # A second capture in parallel verifies unique ownership, and killing its consumer must leave no orphan session.
+ # Keep another owned capture running while terminating a separate consumer.
+ $otherStart=[Diagnostics.ProcessStartInfo]::new();$otherStart.FileName=$HelperPath;$otherStart.Arguments=(ConvertTo-PcEtwArguments process $target 10);$otherStart.UseShellExecute=$false;$otherStart.RedirectStandardOutput=$true;$otherStart.RedirectStandardInput=$true
+ $otherConsumer=[Diagnostics.Process]::Start($otherStart);$otherName=$null
+ for($i=0;$i -lt 5;$i++){$line=$otherConsumer.StandardOutput.ReadLine();if(-not $line){break};$record=$line|ConvertFrom-Json;if($record.Type -eq 'Started'){$otherName=$record.SessionName;break}}
+ Assert ([bool]$otherName) 'Independent concurrent process session started without taking over existing tracing'
+ # A second simultaneous capture has a different owner; killing it must not stop the first.
  $runner=[Diagnostics.ProcessStartInfo]::new();$runner.FileName=$HelperPath;$runner.Arguments=$arguments;$runner.UseShellExecute=$false;$runner.RedirectStandardOutput=$true;$runner.RedirectStandardInput=$true
  $consumer=[Diagnostics.Process]::Start($runner);$owned=$null
  try{for($i=0;$i -lt 5;$i++){$line=$consumer.StandardOutput.ReadLine();if(-not $line){break};$record=$line|ConvertFrom-Json;if($record.Type -eq 'Started'){$owned=$record.SessionName;break}}
   Assert ([bool]$owned) 'Concurrent-session cleanup fixture received an owned session handshake'
-  $consumer.Kill();$null=$consumer.WaitForExit(2000);Start-Sleep -Milliseconds 1500
-  $remaining=Invoke-PcEtwHelper $helper '--sessions' Sessions
+  Assert ($owned -ne $otherName) 'Simultaneous kernel captures have different session identities'
+  $consumer.Kill();$null=$consumer.WaitForExit(2000);$cleanupWatch=[Diagnostics.Stopwatch]::StartNew()
+  do{Start-Sleep -Milliseconds 250;$remaining=Invoke-PcEtwHelper $helper '--sessions' Sessions}while(@($remaining.Results | Where-Object Name -eq $owned).Count -gt 0 -and $cleanupWatch.Elapsed.TotalSeconds -lt 5)
   Assert (@($remaining.Results | Where-Object Name -eq $owned).Count -eq 0) 'Guardian stops its session after forced consumer termination'
+  Assert (@($remaining.Results | Where-Object Name -eq $otherName).Count -eq 1) 'Stopping one owned capture leaves the concurrent session running'
  }finally{if(-not $consumer.HasExited){$consumer.Kill()};$consumer.Dispose()}
-}finally{if($fixture){if(-not $fixture.HasExited){$fixture.Kill()};$fixture.Dispose()};Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue}
+}finally{if($otherConsumer){if(-not $otherConsumer.HasExited){try{$otherConsumer.StandardInput.Write('S');$otherConsumer.StandardInput.Flush()}catch{};if(-not $otherConsumer.WaitForExit(5000)){$otherConsumer.Kill()}};$otherConsumer.Dispose()};if($fixture){if(-not $fixture.HasExited){$fixture.Kill()};$fixture.Dispose()};Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue}
 Write-Host 'Real Windows ETW smoke tests used only a generated workload and dedicated tool sessions. Synthetic tests cover failure paths; arbitrary Windows/provider versions remain unvalidated.'
