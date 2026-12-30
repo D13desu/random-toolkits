@@ -19,6 +19,8 @@ $safeTests = @(
     'Test-ShadowRecovery.ps1'
     'Test-OneDriveTroubleshooting.ps1'
     'Test-OneDriveNative.ps1'
+    'Test-EtwExplorer.ps1'
+    'Test-EtwNative.ps1'
     'Test-AdToolkit.ps1'
     'Test-AdReplicationHealth.ps1'
     'Test-AdReplicationHealthWorkers.ps1'

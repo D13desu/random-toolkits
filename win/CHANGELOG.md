@@ -1,5 +1,14 @@
 # Windows Toolkit changelog
 
+## 0.43.0
+
+- Add standalone ETW Live Explorer (main menu 22): registered provider/GUID search, bounded TDH manifest schemas/keywords/levels, read-only active-session configuration/visibility and process/file real-time proof-of-concept presets. Registry/DNS remain deferred.
+- Build a small native ETW/TDH helper in CI with Windows SDK 10.0.26100.0; verify source/executable hashes and embed the binary pin in the launcher. No endpoint compilation, package runtime installation or unverified execution.
+- Start only explicitly confirmed, uniquely named temporary system-logger sessions. A separate owning guardian verifies handle/name/GUID, stops on consumer exit/cancellation/duration and never takes over existing sessions or changes autologgers.
+- Pin target process creation identity, validate issuing-thread intervals where needed, retain safe decoded metadata and mark missing/unknown fields/correlations. File paths and IRP start/end intervals are best-effort; requested bytes are not completed bytes or disk latency.
+- Add bounded queues/caches/duration/history, view pause/filter/details/exports and explicit loss/coverage counters. No contents, packet payloads, command lines, credential payloads or automatic uploads.
+- Separate synthetic record/identity/correlation/cleanup tests from real Windows provider and owned synthetic-workload ETW smoke checks on PowerShell 5.1/7.
+
 ## 0.42.0
 
 - Add OneDrive troubleshooting (main menu 21): current-user OneDrive/SharePoint sync-root overview, native states/labels/messages/quota, user/session/client/version context, local capacity and a link to the existing suspected-file lock finder.
