@@ -10,6 +10,26 @@ permissions:
   contents: read
 
 jobs:
+  browser-transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NODE_PATH: ${{ runner.temp }}/transfer-test/node_modules
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated pinned browser test tooling
+        run: |
+          npm install --prefix "$RUNNER_TEMP/transfer-test" --no-audit --no-fund --ignore-scripts playwright@1.62.1
+          node "$RUNNER_TEMP/transfer-test/node_modules/playwright/cli.js" install --with-deps --no-shell chromium
+      - name: Validate file-transfer protocol and real two-browser transfers
+        run: |
+          node --test tests/Test-Transfer.mjs
+          export CHROMIUM_PATH="$(node -p "require('playwright').chromium.executablePath()")"
+          node tests/Test-TransferUI.cjs
+
   onedrive-native:
     runs-on: windows-latest
     timeout-minutes: 10
@@ -55,7 +75,7 @@ jobs:
           if-no-files-found: error
 
   build:
-    needs: [onedrive-native, etw-native]
+    needs: [onedrive-native, etw-native, browser-transfer]
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -135,6 +155,9 @@ jobs:
 
       - name: Test password generator rules
         run: node --test tests/Test-Passwords.mjs
+
+      - name: Test browser file-transfer protocol
+        run: node --test tests/Test-Transfer.mjs
 
       - name: Test local browser tools
         run: node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs tests/Test-BrowserFileDiff.mjs tests/Test-Subnet.mjs
