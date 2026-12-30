@@ -3,3 +3,6 @@
 
 # Keep canonical SQL sources and generated browser catalog stable across checkouts.
 /sql-query/** text eol=lf
+
+# The CI-built OneDrive helper pins the exact C++ source bytes across build hosts.
+/win/onedrive/*.cpp text eol=lf
