@@ -7340,7 +7340,7 @@ function Invoke-PcOneDriveCollector {
         if($process.HasExited){$exitCode=$process.ExitCode;if($outDone -and $errDone){$status=if($exitCode -eq 0){'Success'}else{'Crashed'};if($exitCode -ne 0){$errorText='Native collector exited unsuccessfully.'}}}
     }catch [System.Management.Automation.PipelineStoppedException]{throw}catch [OperationCanceledException]{throw}catch{$errorText=$_.Exception.Message}
     finally{
-        if($process){if($started){try{if(-not $process.HasExited){$process.Kill();$null=$process.WaitForExit(2000)}}catch{Write-Warning 'The owned collector could not be confirmed stopped.'}};$process.Dispose()}
+        if($process){if($started){try{if(-not $process.HasExited){$process.Kill();if(-not $process.WaitForExit(2000)){Write-Warning 'Owned collector termination was not confirmed within two seconds.'}}}catch{Write-Warning 'The owned collector could not be confirmed stopped.'}};$process.Dispose()}
         if($pin){$pin.Dispose()};$watch.Stop()
     }
     [pscustomobject]@{Status=$status;StdOut=$output.ToString();StdErr=$errors.ToString();Error=$errorText;ExitCode=$exitCode;DurationSeconds=$watch.Elapsed.TotalSeconds}
@@ -7449,10 +7449,10 @@ function Show-PcOneDriveReport($Report,$Session=$null) {
         $items=@(for($i=0;$i -lt $Report.Results.Count;$i++){
             $row=$Report.Results[$i]
             $label=if($row.RootId){$row.State+' | '+$row.Account+' | '+$row.Library}else{$row.CapturedUtc+' | '+$row.States}
-            $detail=if($row.RootId){$row.StatusLabel+' | '+$row.LocalPath+' | '+$row.QueryStatus}else{'Sample details include root states, context and coverage.'}
+            $detail=if($row.RootId){$row.StatusLabel+' | '+$row.LocalPath+' | '+$row.QueryStatus+' | cloud quota: '+$(if($row.QuotaLabel){$row.QuotaLabel}else{$row.QuotaStatus})}else{'Sample details include root states, context and coverage.'}
             [pscustomobject]@{Id=[string]$i;Label=(ConvertTo-PcBrowserDisplayText $label);Detail=(ConvertTo-PcBrowserDisplayText $detail);LabelParts=@([pscustomobject]@{Text=(ConvertTo-PcBrowserDisplayText $label);Color=(Get-PcOneDriveStateColor $row.State)});Record=$row}
         })
-        $answer=Show-PcMenu -Title 'OneDrive troubleshooting > Report' -Items $items -State $state -Filterable -Refreshable:([bool]$Session) -HeaderLines @("Complete coverage: $($Report.Complete) | C: coverage | I: context | E: export JSON/CSV",'Provider state does not identify a blocked file. Reports contain sensitive names/paths.') -Commands @{C='Coverage';I='Context';E='Export'}
+        $answer=Show-PcMenu -Title 'OneDrive troubleshooting > Report' -Items $items -State $state -Filterable -Refreshable:([bool]$Session) -HeaderLines @("Complete coverage: $($Report.Complete) | C: coverage | I: context | E: export JSON/CSV",'Provider state does not identify a blocked file. Reports contain sensitive names/paths.') -Commands @{C='Coverage';I='Context';E='Export'} -EmptyMessage 'No sync roots or retained samples returned. This is not a successful sync verdict; open C for coverage.'
         if($answer.Action -eq 'Back'){return}
         if($answer.Action -eq 'Refresh' -and $Session){$Report=Get-PcOneDriveSnapshot $Session;$script:PcOneDriveLastReport=$Report;continue}
         if($answer.Action -eq 'Select'){

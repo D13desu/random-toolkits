@@ -5,6 +5,8 @@
 #define SECURITY_WIN32
 #include <windows.h>
 #include <sddl.h>
+#include <objbase.h>
+#include <security.h>
 #include <secext.h>
 #include <wtsapi32.h>
 #include <tlhelp32.h>

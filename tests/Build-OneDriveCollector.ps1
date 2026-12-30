@@ -15,7 +15,7 @@ foreach($line in $environment){if($line -match '^([^=]+)=(.*)$'){[Environment]::
 $exe=Join-Path $OutputDirectory 'OneDriveCollector.exe'
 Push-Location $OutputDirectory
 try{
- & cl.exe /nologo /std:c++17 /EHsc /MT /W4 /WX /guard:cf /sdl /utf-8 /Brepro /DUNICODE /D_UNICODE $source ('/Fe:'+ $exe) /link /DYNAMICBASE /NXCOMPAT /guard:cf /Brepro windowsapp.lib runtimeobject.lib advapi32.lib secur32.lib wtsapi32.lib version.lib ole32.lib
+ & cl.exe /nologo /std:c++20 /EHsc /MT /W4 /WX /guard:cf /sdl /utf-8 /Brepro /DUNICODE /D_UNICODE $source ('/Fe:'+ $exe) /link /DYNAMICBASE /NXCOMPAT /guard:cf /Brepro windowsapp.lib runtimeobject.lib advapi32.lib secur32.lib wtsapi32.lib version.lib ole32.lib
  if($LASTEXITCODE -ne 0){throw 'Native OneDrive collector compilation failed.'}
  $self=& $exe --self-test | ConvertFrom-Json
  if($LASTEXITCODE -ne 0 -or -not $self.SelfTest -or $self.Version -ne '0.1.0'){throw 'Native self-test failed.'}
