@@ -87,4 +87,6 @@ The [SQLite viewer](../sqlite/README.md) at `/sqlite/` uses self-hosted official
 
 ## Browser Workbench deployment version
 
+The standalone [browser file transfer](../transfer/README.md) at `/transfer/` is an explicit exception to local-only analysis: it uses a WebRTC data channel to send an approved file to another browser. Manual invite/reply codes require no signalling server. Public STUN is opt-in; no TURN/file relay is configured. The transfer page has its own networking disclosures and does not change the homepage's or other tools' network policies.
+
 The homepage shows its version beside BROWSER WORKBENCH, including on mobile. `version.json` holds the base semantic version. The site workflow runs `node browser/stamp-version.mjs` to stamp `v1.0.0+build.<GitHub run number>` into the deployed HTML as a plain-text badge, without a source or commit link. Each deployment has a distinct build identifier without manually editing the page. Local/source checkouts show `-dev`; no runtime metadata request or JavaScript is needed to display the label. Update the base version deliberately for a named release. CLI toolkit versions are independent.

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Browser file transfer — d0xd tools</title>
+  <link rel="stylesheet" href="/browser/style.css">
+  <link rel="stylesheet" href="/viewer/style.css">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <header class="topbar"><a class="brand" href="/">&gt;_ d0xd <span class="brand-suffix">/ transfer</span></a><nav aria-label="Site"><a href="/">Browser tools</a></nav></header>
+  <main>
+    <section class="intro">
+      <p class="eyebrow">BROWSER FILE TRANSFER</p>
+      <h1>Your file. A direct connection.</h1>
+      <p class="lede">Send a file to another browser over an encrypted WebRTC connection. Share an invite, exchange a reply code, then approve the transfer.</p>
+    </section>
+    <section class="transfer-shell">
+      <section class="viewer-panel" aria-labelledby="pair-title">
+        <div class="viewer-heading"><h2 id="pair-title">1. Pair the browsers</h2><button id="reset" type="button">Disconnect and clear</button></div>
+        <p>Keep both tabs open and devices awake. Invites expire after 10 minutes. Share codes privately: they contain connection details and may include IP addresses.</p>
+        <label class="check"><input id="stun" type="checkbox"> Use public STUN for connections across networks</label>
+        <p class="description">Optional: contacts Google’s STUN service to discover your public address. It does not carry file data. Without STUN, use browsers on the same reachable network. Some firewalls and NATs still need a TURN relay; no relay is configured here.</p>
+        <div class="pair-grid">
+          <section>
+            <h3>Send a file</h3>
+            <p>Create an invite and send the link to the receiver.</p>
+            <button id="create" class="primary" type="button">Create invite link</button>
+            <label for="invite">Invite link</label>
+            <textarea id="invite" rows="3" readonly spellcheck="false" aria-describedby="link-help"></textarea>
+            <button id="copy-invite" type="button" disabled>Copy invite link</button>
+            <p id="link-help" class="description">The link contains the complete offer in its fragment. It is long; send it as plain text if your messenger truncates links.</p>
+            <label for="reply">Receiver’s reply code</label>
+            <textarea id="reply" rows="3" maxlength="98304" spellcheck="false" autocomplete="off" placeholder="Paste the reply code here"></textarea>
+            <button id="connect" type="button" disabled>Connect to receiver</button>
+          </section>
+          <section>
+            <h3>Receive a file</h3>
+            <p>Open the invite link or paste it here. Generate a reply code and send it back to the sender.</p>
+            <label for="incoming">Sender’s invite link or code</label>
+            <textarea id="incoming" rows="3" maxlength="100352" spellcheck="false" autocomplete="off" placeholder="Paste the sender’s invite"></textarea>
+            <button id="join" class="primary" type="button">Create reply code</button>
+            <label for="answer">Your reply code</label>
+            <textarea id="answer" rows="3" readonly spellcheck="false"></textarea>
+            <button id="copy-answer" type="button" disabled>Copy reply code</button>
+          </section>
+        </div>
+      </section>
+      <section class="viewer-panel" aria-labelledby="verify-title">
+        <h2 id="verify-title">2. Verify your peer</h2>
+        <p>Compare the entire pairing check with the other person through a trusted channel, such as a phone call. Both browsers must show exactly the same value. Encryption alone does not establish who the other person is.</p>
+        <output id="check">Available when connected</output>
+        <label class="check"><input id="verified" type="checkbox" disabled> I compared the pairing check with the intended person</label>
+      </section>
+      <section class="viewer-panel" aria-labelledby="file-title">
+        <h2 id="file-title">3. Transfer a file</h2>
+        <p>One file at a time, up to 100 MiB. The receiver holds the file in memory until saved. The sender sees completion only after the receiving browser acknowledges all bytes; saving to disk is a separate step.</p>
+        <label for="file">File to send</label>
+        <input id="file" type="file" disabled>
+        <div class="viewer-actions"><button id="send" class="primary" type="button" disabled>Offer file</button><button id="accept" class="primary" type="button" disabled>Accept file</button><button id="cancel" type="button" disabled>Cancel and disconnect</button></div>
+        <p id="file-info">No file offered.</p>
+        <progress id="progress" max="1" value="0" aria-label="File transfer progress"></progress>
+        <p id="status" role="status" aria-live="polite">Create an invite or open one to begin.</p>
+        <button id="save" type="button" disabled>Save received file</button>
+        <p id="copy-status" role="status"></p>
+      </section>
+      <p class="viewer-limits">No signalling server, file upload server, account, analytics or browser storage. GitHub Pages serves the application; WebRTC sends file bytes directly to your peer. Pairing is manual and network compatibility varies. Closing either tab ends the connection. Received files are untrusted: saving does not scan or make them safe to open. <a href="./README.md">Help and limits</a></p>
+    </section>
+  </main>
+</body>
+</html>

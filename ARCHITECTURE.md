@@ -531,6 +531,8 @@ Large-file mode uses separate `file-diff-engine.mjs`, `file-diff-worker.mjs`, `f
 
 ## Local browser investigation tools
 
+The standalone `transfer/` page intentionally uses WebRTC networking for peer-to-peer files, separately from the local analysis tools. It has no signalling backend: an offer in a URL fragment and a manually returned answer carry gathered ICE candidates. `protocol.mjs` validates bounded versioned messages; `peer.mjs` owns a reliable ordered data channel, approval, flow control and lifecycle; `app.mjs` renders status/downloads. Public STUN is explicit opt-in and TURN is not configured. See `transfer/README.md` for pairing verification, memory/privacy/network limits and real two-browser tests. The files are served directly with no assembler or production dependency.
+
 `forensics/` serves HAR, Windows Shell Link and binary strings/carving tools. `har.mjs`, `lnk.mjs` and `binary.mjs` are pure bounded readers, called by a disposable module worker. `app.mjs` owns local file selection, redacted HAR presentation/export, paginated tables, selection and explicit byte-range downloads; input content never becomes active markup or network requests. There is no build step or runtime dependency. CI runs `tests/Test-Forensics.mjs`; optional Chromium coverage is `tests/Test-ForensicsUI.cjs`. Parsing/extraction coverage and caps are documented in `forensics/README.md`.
 
 ## Local SQLite viewer
