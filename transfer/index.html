@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/browser/style.css">
   <link rel="stylesheet" href="/viewer/style.css">
   <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.mjs?v=3"></script>
+  <script type="module" src="./app.mjs?v=4"></script>
 </head>
 <body>
   <header class="topbar"><a class="brand" href="/">&gt;_ d0xd <span class="brand-suffix">/ transfer</span></a><nav aria-label="Site"><a href="/">Browser tools</a></nav></header>
@@ -49,6 +49,14 @@
             <button id="copy-answer" type="button" disabled>Copy reply code</button>
           </section>
         </div>
+        <p id="connection-status"></p>
+        <details id="connection-details">
+          <summary>Connection details</summary>
+          <p class="description">Browser connection states, candidate types and discovery error codes only. No IP addresses, credentials, file names or file contents are included.</p>
+          <pre id="connection-info">No connection details yet.</pre>
+          <button id="copy-connection" type="button" disabled>Copy connection details</button>
+          <p id="connection-copy-status" role="status"></p>
+        </details>
       </section>
       <section class="viewer-panel" aria-labelledby="verify-title">
         <h2 id="verify-title">2. Verify your peer</h2>

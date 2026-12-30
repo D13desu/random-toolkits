@@ -65,7 +65,11 @@ async function hashFile(file) {
       await source.locator('#create').click();
       await source.waitForFunction(() => document.getElementById('invite').value.includes('#invite='));
       await receiver.goto(await source.locator('#invite').inputValue());
-      await receiver.waitForFunction(() => location.hash === '');
+      try { await receiver.waitForFunction(() => location.hash === ''); }
+      catch (error) {
+        console.error('Invite transition failed', { pageErrors: errors, receiverStatus: await receiver.locator('#status').textContent() });
+        throw error;
+      }
       assert.equal(await receiver.locator('#disk').isChecked(), true);
       assert.match(await receiver.locator('#disk-help').innerText(), /temporary files/);
       await receiver.locator('#stun').uncheck();
@@ -73,8 +77,16 @@ async function hashFile(file) {
       await receiver.waitForFunction(() => document.getElementById('answer').value.length > 10);
       await source.locator('#reply').fill(await receiver.locator('#answer').inputValue());
       await source.locator('#connect').click();
-      await source.waitForFunction(() => !document.getElementById('verified').disabled, null, { timeout: 30000 });
-      await receiver.waitForFunction(() => !document.getElementById('verified').disabled);
+      try {
+        await source.waitForFunction(() => !document.getElementById('verified').disabled, null, { timeout: 30000 });
+        await receiver.waitForFunction(() => !document.getElementById('verified').disabled);
+      } catch (error) {
+        for (const [role, page] of [['sender', source], ['receiver', receiver]]) console.error(role, await page.evaluate(() => ({
+          status: document.getElementById('status').textContent,
+          diagnostics: document.getElementById('connection-info')?.textContent
+        })));
+        throw error;
+      }
       assert.equal(await source.locator('#check').innerText(), await receiver.locator('#check').innerText());
       await source.locator('#verified').check();
       await receiver.locator('#verified').check();
