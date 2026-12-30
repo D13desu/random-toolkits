@@ -50,6 +50,7 @@ $syncScripts=@(
     'Sync-BrowserInspection.ps1'
     'Sync-HyperV.ps1'
     'Sync-ShadowRecovery.ps1'
+    'Sync-OneDriveTroubleshooting.ps1'
     'Sync-SystemMaintenance.ps1'
     'Sync-SysinternalsLauncher.ps1'
     'Sync-MenuEngine.ps1'

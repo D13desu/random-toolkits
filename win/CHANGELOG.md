@@ -1,5 +1,13 @@
 # Windows Toolkit changelog
 
+## 0.42.0
+
+- Add OneDrive troubleshooting (main menu 21): current-user OneDrive/SharePoint sync-root overview, native states/labels/messages/quota, user/session/client/version context, local capacity and a link to the existing suspected-file lock finder.
+- Build an attributed MIT-derived x64 native collector in CI from reviewed vendored source with Windows SDK 10.0.26100.0. Embed the executable SHA-256 in published launchers, verify and pin the file before execution, and bound child process runtime/output. Never compile on clients, trust a downloaded checksum manifest or register compatibility COM DLLs.
+- Map all six authoritative StorageProviderState values, preserve unknowns, and distinguish missing roots, unsupported Windows/API, wrong user/SYSTEM, stopped clients, query failures and partial/malformed/crashed collections.
+- Add five-second target monitoring with view-only pause/stop/refresh, highlighted transitions and consecutive observed state time. Retain the latest 60 samples within an 8 MiB data budget for existing local JSON/CSV exports; prolonged Syncing is not labeled failure.
+- Add synthetic provider/control tests and CI-native process fixtures. Real Windows collector startup is checked separately from live OneDrive/SharePoint integration, which remains a manual test requirement.
+
 ## 0.41.0
 
 - Add Storage → Shadow copies / file recovery: local volume/snapshot selection, UTC dates, filterable arrow-key folder browsing and bounded filename search, with JSON/CSV inventory/search exports.

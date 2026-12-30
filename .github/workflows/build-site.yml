@@ -10,11 +10,41 @@ permissions:
   contents: read
 
 jobs:
+  onedrive-native:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build pinned OneDrive collector and run native safety fixtures
+        shell: pwsh
+        run: |
+          ./tests/Build-OneDriveCollector.ps1
+          $fixture = Join-Path $env:RUNNER_TEMP 'OneDriveFixture.exe'
+          cl.exe /nologo /EHsc /MT ./tests/fixtures/OneDriveCollectorFixture.cpp /Fe:$fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture compile failed' }
+          ./tests/Test-OneDriveNative.ps1 -CollectorPath ./win/onedrive/dist/OneDriveCollector.exe -FixturePath $fixture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: onedrive-native
+          path: win/onedrive/dist/
+          if-no-files-found: error
+
   build:
+    needs: onedrive-native
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Download CI-built OneDrive collector
+        uses: actions/download-artifact@v4
+        with:
+          name: onedrive-native
+          path: win/onedrive/dist
+
+      - name: Verify native artifact and embed collector hash
+        shell: pwsh
+        run: ./tests/Stamp-OneDriveCollector.ps1
 
       - name: Assemble self-contained site endpoints
         shell: pwsh
@@ -76,6 +106,10 @@ jobs:
           ./tests/Test-HyperV.ps1
           ./tests/Test-HyperVEmergency.ps1
           ./tests/Test-HyperVPressure.ps1
+
+      - name: Test OneDrive diagnostics (synthetic provider data)
+        shell: pwsh
+        run: ./tests/Test-OneDriveTroubleshooting.ps1
 
       - name: Test shadow-copy recovery (synthetic sources only)
         shell: pwsh
