@@ -23,6 +23,9 @@ jobs:
           cl.exe /nologo /EHsc /MT ./tests/fixtures/OneDriveCollectorFixture.cpp /Fe:$fixture
           if ($LASTEXITCODE -ne 0) { throw 'Fixture compile failed' }
           ./tests/Test-OneDriveNative.ps1 -CollectorPath ./win/onedrive/dist/OneDriveCollector.exe -FixturePath $fixture
+      - name: Validate native process boundaries on Windows PowerShell 5.1
+        shell: powershell
+        run: ./tests/Test-OneDriveNative.ps1 -CollectorPath ./win/onedrive/dist/OneDriveCollector.exe -FixturePath (Join-Path $env:RUNNER_TEMP 'OneDriveFixture.exe')
       - uses: actions/upload-artifact@v4
         with:
           name: onedrive-native

@@ -23,7 +23,7 @@ function New-PcOneDriveSession {
         Set-Acl -LiteralPath $directory -AclObject $acl -ErrorAction Stop
         $path=Join-Path $directory 'OneDriveCollector.exe'
         Write-Host 'Downloading the CI-built OneDrive collector; SHA-256 verification is required before execution.'
-        Invoke-WebRequest -UseBasicParsing -Uri $package.Uri -OutFile $path -TimeoutSec 30 -ErrorAction Stop
+        Invoke-WebRequest -UseBasicParsing -Uri ($package.Uri+'?sha256='+$package.Sha256) -OutFile $path -TimeoutSec 30 -ErrorAction Stop
         if((Get-Item -LiteralPath $path).Length -gt 4MB -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $package.Sha256){throw 'OneDrive collector checksum/size mismatch; nothing executed.'}
         [pscustomobject]@{Directory=$directory;Path=$path;Sha256=$package.Sha256;Identity=$identity;Version=$package.Version}
     }catch{Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction SilentlyContinue;throw}
@@ -44,17 +44,18 @@ function Invoke-PcOneDriveCollector {
         $info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$Session.Path;$info.Arguments='--collect';$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
         $info.StandardOutputEncoding=[Text.UTF8Encoding]::new($false,$true);$info.StandardErrorEncoding=[Text.UTF8Encoding]::new($false,$true)
         $process=[Diagnostics.Process]::new();$process.StartInfo=$info;$started=$process.Start();if(-not $started){throw 'Collector did not start.'}
-        $outBuffer=New-Object char[] 4096;$errBuffer=New-Object char[] 1024
+        $outBuffer=New-Object char[] 65536;$errBuffer=New-Object char[] 4096
         $outTask=$process.StandardOutput.ReadAsync($outBuffer,0,$outBuffer.Length);$errTask=$process.StandardError.ReadAsync($errBuffer,0,$errBuffer.Length);$outDone=$false;$errDone=$false
         while(-not ($outDone -and $errDone -and $process.HasExited)){
+            $progressed=$false
             if($watch.Elapsed.TotalSeconds -ge $Seconds){$status='Timeout';$errorText='Native collector exceeded its total time budget; complete prior JSON records may be retained.';break}
-            if(-not $outDone -and $outTask.IsCompleted){$n=$outTask.GetAwaiter().GetResult();if($n -eq 0){$outDone=$true}else{
+            if(-not $outDone -and $outTask.IsCompleted){$progressed=$true;$n=$outTask.GetAwaiter().GetResult();if($n -eq 0){$outDone=$true}else{
                 if($output.Length+$n -gt 4MB){$status='OutputLimit';$errorText='Native output exceeded 4 MiB; collection stopped.';break};$null=$output.Append($outBuffer,0,$n);$outTask=$process.StandardOutput.ReadAsync($outBuffer,0,$outBuffer.Length)
             }}
-            if(-not $errDone -and $errTask.IsCompleted){$n=$errTask.GetAwaiter().GetResult();if($n -eq 0){$errDone=$true}else{
+            if(-not $errDone -and $errTask.IsCompleted){$progressed=$true;$n=$errTask.GetAwaiter().GetResult();if($n -eq 0){$errDone=$true}else{
                 if($errors.Length+$n -gt 8192){$status='OutputLimit';$errorText='Native stderr exceeded 8 KiB; collection stopped.';break};$null=$errors.Append($errBuffer,0,$n);$errTask=$process.StandardError.ReadAsync($errBuffer,0,$errBuffer.Length)
             }}
-            Start-Sleep -Milliseconds 20
+            if(-not $progressed){Start-Sleep -Milliseconds 10}
         }
         if($process.HasExited){$exitCode=$process.ExitCode;if($outDone -and $errDone){$status=if($exitCode -eq 0){'Success'}else{'Crashed'};if($exitCode -ne 0){$errorText='Native collector exited unsuccessfully.'}}}
     }catch [System.Management.Automation.PipelineStoppedException]{throw}catch [OperationCanceledException]{throw}catch{$errorText=$_.Exception.Message}
