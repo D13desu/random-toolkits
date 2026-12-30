@@ -320,3 +320,7 @@ Microsoft references: [Timer algorithm counter types](https://learn.microsoft.co
 ## OneDrive troubleshooting (21)
 
 Read-only current-user OneDrive/SharePoint sync status, provider messages and quota, user/session/client context and local free space. Includes a five-second target monitor with view-only pause, transitions, observed durations and bounded history; use the existing file-lock finder for a specifically suspected file. Requires x64 Windows and PowerShell 5.1/7. Live status additionally requires the supported Windows/provider API and the affected interactive user session. See [OneDrive troubleshooting: helper verification, compatibility, coverage and tests](ONEDRIVE-TROUBLESHOOTING.md).
+
+## ETW Live Explorer (22)
+
+Standalone provider/schema explorer, read-only active-session inventory and explicitly confirmed process/file tracing proof of concept. Uses a CI-built, SHA-256-verified native ETW/TDH helper on x64 Windows with PowerShell 5.1/7; only live kernel captures require elevation. Reuses filtering, details, coverage and local JSON/CSV exports, with bounded histories and an independent owned-session cleanup guardian. Registry/DNS presets remain deferred. See [ETW scope, privacy, correlation limits, cleanup and validation](ETW-LIVE-EXPLORER.md).

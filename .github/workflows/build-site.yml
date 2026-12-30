@@ -32,8 +32,30 @@ jobs:
           path: win/onedrive/dist/
           if-no-files-found: error
 
+  etw-native:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build native ETW explorer and safe owned-session integration fixtures
+        shell: pwsh
+        run: |
+          ./tests/Build-EtwExplorer.ps1
+          $fixture = Join-Path $env:RUNNER_TEMP 'EtwFixture.exe'
+          cl.exe /nologo /EHsc /MT ./tests/fixtures/EtwFixture.cpp /Fe:$fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture compile failed' }
+          ./tests/Test-EtwNative.ps1 -HelperPath ./win/etw/dist/EtwExplorer.exe -FixturePath $fixture
+      - name: Validate ETW helper on Windows PowerShell 5.1
+        shell: powershell
+        run: ./tests/Test-EtwNative.ps1 -HelperPath ./win/etw/dist/EtwExplorer.exe -FixturePath (Join-Path $env:RUNNER_TEMP 'EtwFixture.exe')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: etw-native
+          path: win/etw/dist/
+          if-no-files-found: error
+
   build:
-    needs: onedrive-native
+    needs: [onedrive-native, etw-native]
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -48,6 +70,20 @@ jobs:
       - name: Verify native artifact and embed collector hash
         shell: pwsh
         run: ./tests/Stamp-OneDriveCollector.ps1
+
+      - name: Download CI-built ETW explorer
+        uses: actions/download-artifact@v4
+        with:
+          name: etw-native
+          path: win/etw/dist
+
+      - name: Verify native ETW artifact and embed executable hash
+        shell: pwsh
+        run: ./tests/Stamp-EtwExplorer.ps1
+
+      - name: Test ETW model and output validation (synthetic)
+        shell: pwsh
+        run: ./tests/Test-EtwExplorer.ps1
 
       - name: Assemble self-contained site endpoints
         shell: pwsh
