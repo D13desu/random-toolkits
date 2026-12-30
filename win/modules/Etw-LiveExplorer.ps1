@@ -121,11 +121,11 @@ function Write-PcEtwLiveFrame($Report,[bool]$Paused) {
     $stats=$Report.LiveStats
     Write-Host (Format-PcMenuText ('ETW LIVE | '+$Report.Started.SessionName+' | paused view: '+$Paused) $width) -ForegroundColor Cyan
     Write-Host (Format-PcMenuText ("Retained $($Report.Results.Count)/1000 | ETW lost $($stats.EventsLost) | queue lost $($stats.QueueLost) | unresolved paths $($stats.UnresolvedPaths)") $width) -ForegroundColor Yellow
-    Write-Host (Format-PcMenuText 'UTC timestamp | process/PID | provider | event/operation | relevant fields' $width)
+    Write-Host (Format-PcMenuText 'UTC time | PID/process | provider | event/operation | relevant fields' $width)
     foreach($row in @($Report.Results | Select-Object -Last ([math]::Max(1,$height-7)))){
         $providerName=switch($row.Provider.ToLowerInvariant()){'{90cbdc39-4a3e-11d1-84f4-0000f80464e3}'{'FileIo'}'{3d6fa8d0-fe05-11d0-9dda-00c04fd7ba7c}'{'Process'}default{$row.Provider}}
         $clockText=if($row.Timestamp.Length -gt 11){$row.Timestamp.Substring(11)}else{$row.Timestamp}
-        $text=$clockText+' | '+(Format-PcMenuText (ConvertTo-PcBrowserDisplayText ($row.Process+'/'+$row.Pid)) 18)+' | '+$providerName+' | '+$row.EventId+'/'+$row.Operation+' | '+$row.Path
+        $text=$clockText+' | '+(Format-PcMenuText (ConvertTo-PcBrowserDisplayText ($row.Pid.ToString()+' '+$row.Process)) 18)+' | '+$providerName+' | '+$row.EventId+'/'+$row.Operation+' | '+$row.Path
         if($null -ne $row.RequestedBytes){$text+=' | request '+$row.RequestedBytes+'B'};if($null -ne $row.Duration100ns){$text+=' | '+([decimal]$row.Duration100ns/10000)+'ms'};if($row.NativeStatus){$text+=' | '+$row.NativeStatus}
         Write-Host (Format-PcMenuText (ConvertTo-PcBrowserDisplayText $text) $width)
     }
