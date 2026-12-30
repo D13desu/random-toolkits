@@ -10,7 +10,7 @@ The [local investigation tools](https://tools.d0xd.com/forensics/#har) add HAR n
 
 The [SQLite viewer](https://tools.d0xd.com/sqlite/) browses tables and views, runs read-only SQL, exports results and inspects BLOBs locally, with optional committed WAL snapshot recovery. See [help and limits](sqlite/README.md).
 
-The [browser file transfer](https://tools.d0xd.com/transfer/) sends files directly to a chosen peer over encrypted WebRTC, with manual pairing and receiver approval. Public STUN starts enabled and can be turned off. Supported desktop Chrome/Edge receivers can stream directly to a selected destination without a fixed application size cap; other browsers retain a 100 MiB memory fallback. No signalling or file-upload server. See [network requirements and limits](transfer/README.md).
+The [browser file transfer](https://tools.d0xd.com/transfer/) is homepage slot 1 and sends files to a chosen peer over encrypted WebRTC, with manual pairing and receiver approval. Public STUN starts enabled and can be turned off. Supported desktop Chrome/Edge receivers write to a selected destination; modern Firefox receives large files into browser temporary storage and then downloads the result. Quota, filesystem and practical resources apply; unsupported storage contexts retain a 100 MiB memory fallback. No signalling or file-upload server. See [network requirements and limits](transfer/README.md).
 
 Personal system administration, investigation, and troubleshooting tools.
 
@@ -62,7 +62,7 @@ See the [Windows DFIR guide](dfir-win/README.md) for collection limits, interpre
 
 ## SQL Server query builder
 
-The [SQL Server browser builder](sql-query/README.md) provides the former Windows CLI library of 35 T-SQL templates, with category selection, validated parameters, live preview and copy controls. It displays permissions, compatibility, cost and modification warnings, and never connects to or executes against SQL Server. SQL and SentinelOne query builders occupy homepage slots 8 and 9.
+The [SQL Server browser builder](sql-query/README.md) provides the former Windows CLI library of 35 T-SQL templates, with category selection, validated parameters, live preview and copy controls. It displays permissions, compatibility, cost and modification warnings, and never connects to or executes against SQL Server. SQL and SentinelOne query builders occupy homepage slots 9 and 10, following the prioritized file-transfer tool.
 
 ## SentinelOne PowerQuery builder
 

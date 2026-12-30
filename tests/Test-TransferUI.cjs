@@ -260,7 +260,7 @@ const { createHash } = require('node:crypto');
     assert.equal(await unsupported.locator('#join').isDisabled(), true);
     await unsupported.close();
     const memoryOnly = await senderContext.newPage();
-    await memoryOnly.addInitScript(() => { window.showSaveFilePicker = undefined; });
+    await memoryOnly.addInitScript(() => { window.showSaveFilePicker = undefined; navigator.storage.getDirectory = undefined; });
     await memoryOnly.goto(base + '/transfer/');
     assert.equal(await memoryOnly.locator('#disk').isDisabled(), true);
     assert.equal(await memoryOnly.locator('#disk').isChecked(), false);

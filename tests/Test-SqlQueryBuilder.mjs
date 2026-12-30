@@ -65,11 +65,11 @@ test('defaults are independent and unknown templates fail closed',()=>{
  const a=defaults('fix-orphaned-users');a.Database='Changed';assert.equal(defaults('fix-orphaned-users').Database,'YourDatabase');
  assert.throws(()=>buildSql('unknown'));assert.throws(()=>defaults('unknown'));
 });
-test('homepage slots are sequential with SQL 8 and SentinelOne 9, and CLI no longer embeds SQL',async()=>{
+test('homepage slots start with transfer, followed by sequential tools with SQL 9 and SentinelOne 10',async()=>{
  const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
  const nav=html.split('<nav class="tool-nav"')[1].split('</nav>')[0];
  const links=[...nav.matchAll(/<a href="([^"]+)"[^>]*>.*?<b>(\d+)<\/b><\/a>/g)];
- assert.equal(links[7][1],'/sql-query/');assert.equal(links[8][1],'/s1-query/');
+ assert.equal(links[0][1],'/transfer/');assert.equal(links[8][1],'/sql-query/');assert.equal(links[9][1],'/s1-query/');
  assert.deepEqual(links.map(m=>Number(m[2])),Array.from({length:links.length},(_,i)=>i+1));
  assert.ok(html.includes(`${links.length} TOOLS / CLIENT-SIDE`));
  const cli=await readFile(new URL('../win/Windows-Toolkit.ps1',import.meta.url),'utf8');
