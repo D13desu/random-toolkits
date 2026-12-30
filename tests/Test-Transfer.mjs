@@ -107,7 +107,7 @@ test('public STUN defaults on, can be disabled, and close releases partial data'
     peer.close('Again');
     assert.equal(peer.pending, null);
     assert.equal(peer.pc.stopped, true);
-    assert.equal(events.length, 1);
+    assert.equal(events.filter(event => event.kind === 'closed').length, 1);
     assert.equal(events[0].reason, 'Cancelled');
     const stunPeer = new TransferPeer(() => {}, { stun: false });
     assert.deepEqual(stunPeer.pc.config.iceServers, []);

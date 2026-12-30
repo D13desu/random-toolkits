@@ -1,5 +1,6 @@
-import { MAX_FILE, CHUNK, READ_BLOCK, WINDOW, ACK_INTERVAL, VERSION, INVITE_MS, STUN, randomId, validateSignal, encodeSignal, pairingCheck, parseControl } from './protocol.mjs?v=3';
-import { MemorySink } from './receive-sink.mjs?v=3';
+import { MAX_FILE, CHUNK, READ_BLOCK, WINDOW, ACK_INTERVAL, VERSION, INVITE_MS, STUN, randomId, validateSignal, encodeSignal, pairingCheck, parseControl } from './protocol.mjs?v=4';
+import { MemorySink } from './receive-sink.mjs?v=4';
+import { DISCONNECT_GRACE_MS, candidateCounts, selectedRoute, peerState, iceState, networkFailure } from './connection-status.mjs?v=4';
 
 // One peer, one reliable ordered data channel, one file at a time. No automatic downloads.
 export class TransferPeer {
@@ -10,17 +11,105 @@ export class TransferPeer {
     this.abort = new AbortController();
     this.verified = false;
     this.pending = null;
+    this.recovering = false;
+    this.channelOpened = false;
+    this.resumptionWaiters = new Set();
+    this.stateHistory = [];
+    this.iceErrorCodes = [];
+    this.startedUtc = new Date().toISOString();
     this.pc = new RTCPeerConnection({ iceServers: stun ? [{ urls: STUN }] : [], iceCandidatePoolSize: 0 });
-    this.pc.onconnectionstatechange = () => {
+    this.pc.onconnectionstatechange = () => this.connectionChanged();
+    this.pc.oniceconnectionstatechange = () => this.connectionChanged();
+    this.pc.onicecandidateerror = event => {
       if (this.closed) return;
-      const state = this.pc.connectionState;
-      this.update({ kind: 'connection', state });
-      if (state === 'failed' || state === 'disconnected') this.close('Connection interrupted. Transfer stopped and incomplete destination writes will be aborted where possible. Create a new invite to retry.');
+      if (Number.isInteger(event.errorCode) && event.errorCode >= 0 && event.errorCode <= 999 && !this.iceErrorCodes.includes(event.errorCode))
+        this.iceErrorCodes = [...this.iceErrorCodes, event.errorCode].slice(-8);
+      this.reportDiagnostics();
     };
     this.deadline = setTimeout(() => this.close('Pairing timed out. Create a fresh invite.'), INVITE_MS);
     this.messages = Promise.resolve();
   }
   active() { if (this.closed) throw Error('This connection has been closed. Create a new invite.'); }
+  connectionChanged() {
+    if (this.closed) return;
+    const state = peerState(this.pc.connectionState), ice = iceState(this.pc.iceConnectionState);
+    const key = `${state}/${ice}`;
+    if (key !== this.lastStateKey) {
+      this.lastStateKey = key;
+      this.stateHistory.push({ utc: new Date().toISOString(), peer: state, ice });
+      this.stateHistory = this.stateHistory.slice(-16);
+    }
+    if (state === 'failed' || ice === 'failed') return this.failNetwork('browser-failed');
+    if (state === 'closed' || ice === 'closed') return this.close('The browser closed the peer connection. Create a fresh invite to retry.');
+    if (state === 'disconnected' || ice === 'disconnected') {
+      if (!this.recovering) {
+        this.recovering = true;
+        this.disconnectTimer = setTimeout(() => { if (!this.closed && this.recovering) this.failNetwork('disconnected-timeout'); }, DISCONNECT_GRACE_MS);
+      }
+      this.update({ kind: 'connection', state, ice, recovering: true });
+    } else {
+      const restored = this.recovering && state === 'connected' && ['connected', 'completed'].includes(ice);
+      if (restored) {
+        this.recovering = false;
+        clearTimeout(this.disconnectTimer);
+        for (const resume of [...this.resumptionWaiters]) resume();
+      }
+      this.update({ kind: 'connection', state, ice, recovering: this.recovering, restored });
+    }
+    this.reportDiagnostics();
+  }
+  failNetwork(cause) {
+    this.networkCause = cause;
+    this.close(networkFailure(cause, this.channelOpened));
+  }
+  waitForConnection() {
+    this.active();
+    if (!this.recovering) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const finish = error => {
+        this.resumptionWaiters.delete(finish);
+        this.abort.signal.removeEventListener('abort', cancelled);
+        if (error) reject(error); else resolve();
+      };
+      const cancelled = () => finish(Error('Transfer cancelled while waiting for the connection.'));
+      this.resumptionWaiters.add(finish);
+      this.abort.signal.addEventListener('abort', cancelled, { once: true });
+    });
+  }
+  diagnostics() {
+    if (!this.closed) this.captureCandidateTypes();
+    return {
+      startedUtc: this.startedUtc, closed: this.closed, peerState: peerState(this.pc.connectionState),
+      iceState: iceState(this.pc.iceConnectionState),
+      fileChannelEverOpened: this.channelOpened, recovering: this.recovering,
+      endCause: this.networkCause || null, lastStateBeforeClose: this.lastStateBeforeClose || null,
+      stunEnabled: this.stun, turnConfigured: false,
+      localCandidateTypes: this.localCandidateTypes || null,
+      remoteCandidateTypes: this.remoteCandidateTypes || null,
+      lastObservedRoute: this.lastRoute || null, iceErrorCodes: this.iceErrorCodes,
+      stateHistory: this.stateHistory,
+      privacy: 'No IP addresses, ports, raw session descriptions, credentials, file names or file contents included.'
+    };
+  }
+  captureCandidateTypes() {
+    // Firefox throws when reading session descriptions after close. Retain only
+    // type counts observed while accessible; never cache SDP in diagnostics.
+    for (const side of ['local', 'remote']) {
+      try { this[`${side}CandidateTypes`] = candidateCounts(this.pc[`${side}Description`]?.sdp); }
+      catch { /* Preserve earlier counts; unavailable metadata is not fatal. */ }
+    }
+  }
+  async reportDiagnostics() {
+    const revision = this.diagnosticRevision = (this.diagnosticRevision || 0) + 1;
+    this.update({ kind: 'diagnostics', details: this.diagnostics() });
+    if (this.closed || !this.pc.getStats) return;
+    try {
+      const stats = await this.pc.getStats();
+      if (revision !== this.diagnosticRevision || this.closed) return;
+      this.lastRoute = selectedRoute(stats);
+      this.update({ kind: 'diagnostics', details: this.diagnostics() });
+    } catch { /* Missing statistics remain unknown; never fail a transfer for metadata. */ }
+  }
   watchChannel(channel) {
     if (this.channel || channel.label !== `d0xd-file-v${VERSION}` || !channel.ordered || channel.maxRetransmits !== null || channel.maxPacketLifeTime !== null)
       return this.close('Unexpected or unreliable data channel.');
@@ -30,12 +119,14 @@ export class TransferPeer {
     channel.onopen = async () => {
       try {
         this.active();
+        this.channelOpened = true;
         if (!this.offer || !this.answer) throw Error('Missing pairing descriptions.');
         const check = await pairingCheck(this.offer, this.answer);
         this.active();
         clearTimeout(this.deadline);
         this.update({ kind: 'ready', check });
         this.touch();
+        this.reportDiagnostics();
       } catch (error) { this.close(error.message); }
     };
     channel.onmessage = event => {
@@ -111,10 +202,11 @@ export class TransferPeer {
     this.active();
     // ICE failure normally reports quickly; bound black-holed paths as well.
     clearTimeout(this.deadline);
-    this.deadline = setTimeout(() => this.close('Could not establish a direct connection within 60 seconds. A TURN relay may be needed on these networks.'), 60000);
+    this.deadline = setTimeout(() => this.failNetwork('establishment-timeout'), 60000);
   }
   confirm() {
     this.active();
+    if (this.recovering) throw Error('Wait for the connection to recover before verifying pairing.');
     if (!this.channel || this.channel.readyState !== 'open') throw Error('Connect before verifying the pairing check.');
     this.verified = true;
     this.touch();
@@ -127,6 +219,7 @@ export class TransferPeer {
   }
   offerFile(file) {
     this.active();
+    if (this.recovering) throw Error('Wait for the connection to recover before offering a file.');
     if (this.role !== 'sender' || !this.verified || this.pending) throw Error('Verify pairing and finish the current transfer first.');
     if (!file || !Number.isSafeInteger(file.size) || file.size < 0 || file.size > MAX_FILE || file.name.length > 255)
       throw Error('Choose one file with a valid browser-reported size.');
@@ -137,6 +230,7 @@ export class TransferPeer {
   }
   accept(sink) {
     this.active();
+    if (this.recovering) throw Error('Wait for the connection to recover before accepting a file.');
     const pending = this.pending;
     if (this.role !== 'receiver' || !this.verified || pending?.phase !== 'offered') throw Error('Verify pairing before accepting a file.');
     pending.sink = sink || new MemorySink(pending.size);
@@ -192,6 +286,7 @@ export class TransferPeer {
   async sendFile(pending) {
     pending.phase = 'sending';
     for (let offset = 0; offset < pending.size; offset += READ_BLOCK) {
+      await this.waitForConnection();
       await this.credit(pending, Math.min(CHUNK, pending.size - offset));
       const block = await pending.file.slice(offset, offset + READ_BLOCK).arrayBuffer();
       this.active();
@@ -200,6 +295,7 @@ export class TransferPeer {
         const bytes = new Uint8Array(block, index, Math.min(CHUNK, block.byteLength - index));
         await this.credit(pending, bytes.byteLength);
         await this.drain();
+        await this.waitForConnection();
         this.active();
         this.channel.send(bytes);
         pending.bytes += bytes.byteLength;
@@ -267,7 +363,12 @@ export class TransferPeer {
   }
   close(reason = 'Connection closed.') {
     if (this.closed) return;
+    this.lastStateBeforeClose = { peer: peerState(this.pc.connectionState), ice: iceState(this.pc.iceConnectionState) };
+    this.captureCandidateTypes();
     this.closed = true;
+    this.recovering = false;
+    this.diagnosticRevision = (this.diagnosticRevision || 0) + 1;
+    clearTimeout(this.disconnectTimer);
     this.abort?.abort();
     clearTimeout(this.deadline);
     clearTimeout(this.idle);
@@ -278,5 +379,6 @@ export class TransferPeer {
     this.channel?.close();
     this.pc.close();
     this.update({ kind: 'closed', reason });
+    if (this.startedUtc) this.update({ kind: 'diagnostics', details: this.diagnostics() });
   }
 }

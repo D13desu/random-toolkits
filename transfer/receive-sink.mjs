@@ -1,4 +1,4 @@
-import { MEMORY_LIMIT, ACK_INTERVAL } from './protocol.mjs?v=3';
+import { MEMORY_LIMIT, ACK_INTERVAL } from './protocol.mjs?v=4';
 
 export class MemorySink {
   constructor(size) {

@@ -77,6 +77,28 @@ const { createHash } = require('node:crypto');
       await sender.locator('#verified').check();
     }
     await pair();
+    // Synthetic state transition over a real open WebRTC channel. This tests UI
+    // recovery handling, not a physical 5G/Wi-Fi handover or NAT traversal.
+    await sender.evaluate(() => {
+      const peer = window.__peers.at(-1);
+      Object.defineProperty(peer, 'connectionState', { configurable: true, get: () => 'disconnected' });
+      Object.defineProperty(peer, 'iceConnectionState', { configurable: true, get: () => 'disconnected' });
+      peer.dispatchEvent(new Event('connectionstatechange'));
+    });
+    await sender.waitForFunction(() => document.getElementById('status').textContent.includes('15 seconds'));
+    assert.equal(await sender.locator('#file').isDisabled(), true);
+    assert.equal(await sender.locator('#cancel').isDisabled(), false);
+    assert.equal(JSON.parse(await sender.locator('#connection-info').textContent()).recovering, true);
+    await sender.evaluate(() => {
+      const peer = window.__peers.at(-1);
+      delete peer.connectionState;
+      delete peer.iceConnectionState;
+      peer.dispatchEvent(new Event('connectionstatechange'));
+    });
+    await sender.waitForFunction(() => document.getElementById('status').textContent.includes('Connection restored'));
+    assert.equal(await sender.locator('#file').isDisabled(), false);
+    assert.equal(await sender.evaluate(() => window.__peers.length), 1);
+    console.log('PASS: synthetic transient-disconnect UI preserves the same real WebRTC session');
     const payload = Buffer.alloc(3 * 1024 * 1024 + 19);
     for (let i = 0; i < payload.length; i++) payload[i] = (i * 13 + 19) % 256;
     await sender.locator('#file').setInputFiles({ name: 'sample.bin', mimeType: 'application/octet-stream', buffer: payload });
@@ -251,6 +273,21 @@ const { createHash } = require('node:crypto');
     await sender.setViewportSize({ width: 1440, height: 1100 });
     await sender.locator('#reset').click();
     await sender.screenshot({ path: '/tmp/browser-transfer-desktop.png', fullPage: true });
+    await sender.locator('#create').click();
+    await sender.waitForFunction(() => document.getElementById('invite').value.length > 10);
+    await sender.evaluate(() => {
+      const peer = window.__peers.at(-1);
+      Object.defineProperty(peer, 'connectionState', { configurable: true, get: () => 'failed' });
+      Object.defineProperty(peer, 'iceConnectionState', { configurable: true, get: () => 'failed' });
+      peer.dispatchEvent(new Event('connectionstatechange'));
+    });
+    await sender.waitForFunction(() => document.getElementById('connection-status').textContent.includes('Pairing failed before'));
+    const failure = JSON.parse(await sender.locator('#connection-info').textContent());
+    assert.equal(failure.fileChannelEverOpened, false);
+    assert.equal(failure.endCause, 'browser-failed');
+    assert.equal(failure.turnConfigured, false);
+    await sender.locator('#connection-details').evaluate(element => { element.open = true; });
+    await sender.screenshot({ path: '/tmp/browser-transfer-connection-details.png', fullPage: true });
     const unsupported = await senderContext.newPage();
     await unsupported.addInitScript(() => { window.RTCPeerConnection = undefined; });
     await unsupported.goto(base + '/transfer/');

@@ -11,4 +11,6 @@
 #progress { width:100%; height:16px; accent-color:#85bce5; }
 #file-info { overflow-wrap:anywhere; white-space:pre-wrap; }
 #copy-status { color:var(--muted); }
+#connection-info { max-height:260px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.5 var(--mono); }
+#connection-status[data-error=true] { color:#efbf75; }
 @media(max-width:700px) { .pair-grid { grid-template-columns:minmax(0,1fr); } .transfer-shell .viewer-panel { padding:16px; } }

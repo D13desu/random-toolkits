@@ -1,7 +1,7 @@
-import { decodeSignal, MAX_FILE, MEMORY_LIMIT } from './protocol.mjs?v=3';
-import { TransferPeer } from './peer.mjs?v=3';
-import { DiskSink } from './receive-sink.mjs?v=3';
-import { availableQuota, cleanupTemporaryFiles, createTemporarySink } from './temporary-storage.mjs?v=3';
+import { decodeSignal, MAX_FILE, MEMORY_LIMIT } from './protocol.mjs?v=4';
+import { TransferPeer } from './peer.mjs?v=4';
+import { DiskSink } from './receive-sink.mjs?v=4';
+import { availableQuota, cleanupTemporaryFiles, createTemporarySink } from './temporary-storage.mjs?v=4';
 
 const $ = id => document.getElementById(id);
 const supported = isSecureContext && typeof RTCPeerConnection === 'function' && !!globalThis.crypto?.subtle;
@@ -10,11 +10,13 @@ const temporarySupported = isSecureContext && typeof navigator.storage?.getDirec
 const diskSupported = directSupported || temporarySupported;
 let peer, received, objectUrl, role, verified = false, busy = false, pending = false, ready = false, generation = 0;
 let choosingDestination = false;
+let diagnosticText = '';
 const format = bytes => {
   const power = bytes ? Math.min(5, Math.floor(Math.log(bytes) / Math.log(1024))) : 0;
   return `${(bytes / 1024 ** power).toFixed(power ? 2 : 0)} ${['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'][power]} (${bytes.toLocaleString()} bytes)`;
 };
 function status(text, error = false) { $('status').textContent = text; $('status').dataset.error = String(error); }
+function connectionStatus(text, error = false) { $('connection-status').textContent = text; $('connection-status').dataset.error = String(error); }
 function releaseFile() {
   const previous = received;
   if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -34,12 +36,11 @@ async function refreshStorageInfo() {
     $('storage-info').textContent = `${available === null ? 'Temporary-storage quota is unavailable' : `About ${format(available)} of browser temporary-storage quota is available`}. ${persistent ? 'Persistent storage is allowed.' : 'The browser can evict non-persistent site storage.'} This is not a measurement of free space on your chosen download drive.`;
   } catch { $('storage-info').textContent = 'Browser temporary-storage quota is unavailable in this context.'; }
 }
-async function clearUnusedTemporaryFiles() {
+async function clearUnusedTemporaryFiles(reportEmpty = false) {
   try {
     const result = await cleanupTemporaryFiles();
-    $('storage-status').textContent = result.removed
-      ? `Removed ${result.removed} abandoned temporary file(s). Active files in other tabs were preserved.`
-      : `No unused temporary files were removed. ${result.busy} active temporary file(s) were protected.`;
+    if (result.removed) $('storage-status').textContent = `Removed ${result.removed} abandoned temporary file(s). Active files in other tabs were preserved.`;
+    else if (reportEmpty) $('storage-status').textContent = `No unused temporary files were removed. ${result.busy} active temporary file(s) were protected.`;
   } catch { $('storage-status').textContent = 'Unused temporary files could not be cleared. Browser privacy settings or storage permissions may prevent access.'; }
   await refreshStorageInfo();
 }
@@ -49,21 +50,33 @@ function controls() {
   $('join').disabled = !supported || !!active || busy;
   $('stun').disabled = !!active || busy;
   $('connect').disabled = !active || role !== 'sender' || !peer.offer || !!peer.answer || busy;
-  $('verified').disabled = !ready || !active || verified;
-  $('file').disabled = !active || role !== 'sender' || !verified || pending;
+  $('verified').disabled = !ready || !active || verified || peer.recovering;
+  $('file').disabled = !active || role !== 'sender' || !verified || pending || peer.recovering;
   $('send').disabled = $('file').disabled || !$('file').files.length;
-  $('accept').disabled = !active || role !== 'receiver' || !verified || !pending || peer.pending?.phase !== 'offered' || choosingDestination;
+  $('accept').disabled = !active || role !== 'receiver' || !verified || !pending || peer.pending?.phase !== 'offered' || choosingDestination || peer.recovering;
   $('disk').disabled = !diskSupported || choosingDestination || !!(active && peer.pending && peer.pending.phase !== 'offered');
   $('persist').disabled = !temporarySupported || !navigator.storage.persist || choosingDestination || !!(active && peer.pending && peer.pending.phase !== 'offered');
   $('cleanup-temp').disabled = !temporarySupported || choosingDestination;
   $('cancel').disabled = !active;
 }
 function update(event) {
-  if (event.kind === 'connection') status(`Connection: ${event.state}.`);
+  if (event.kind === 'diagnostics') {
+    diagnosticText = JSON.stringify(event.details, null, 2);
+    $('connection-info').textContent = diagnosticText;
+    $('copy-connection').disabled = false;
+  }
+  if (event.kind === 'connection') {
+    const text = event.recovering ? 'Connection interrupted temporarily. Waiting up to 15 seconds for it to recover; keep both tabs active.'
+      : event.restored ? 'Connection restored. The existing session can continue.'
+        : `Connection: ${event.state}. ICE: ${event.ice}.`;
+    status(text);
+    connectionStatus(text);
+  }
   if (event.kind === 'ready') {
     ready = true;
     $('check').textContent = event.check;
     status('Connected. Compare the pairing check before transferring files.');
+    connectionStatus('Connected. Compare the pairing check before transferring files.');
   } else if (event.kind === 'incoming' || event.kind === 'offered') {
     pending = true;
     $('progress').value = 0;
@@ -101,6 +114,7 @@ function update(event) {
     $('copy-invite').disabled = true;
     $('copy-answer').disabled = true;
     status(event.reason, true);
+    connectionStatus(event.reason, true);
     // A fully received file remains saveable until Clear, the next acceptance or page exit.
   }
   controls();
@@ -117,6 +131,7 @@ function newPeer(nextRole) {
   role = nextRole;
   const current = generation;
   peer = new TransferPeer(event => { if (current === generation) update(event); }, { stun: $('stun').checked });
+  peer.reportDiagnostics();
   return peer;
 }
 function reset() {
@@ -130,6 +145,11 @@ function reset() {
   $('verified').checked = false;
   $('check').textContent = 'Available when connected';
   $('copy-status').textContent = '';
+  diagnosticText = '';
+  $('connection-info').textContent = 'No connection details yet.';
+  $('copy-connection').disabled = true;
+  $('connection-copy-status').textContent = '';
+  connectionStatus('');
   $('file-info').textContent = 'No file offered.';
   $('progress').value = 0;
   $('copy-invite').disabled = $('copy-answer').disabled = true;
@@ -220,7 +240,11 @@ $('save').onclick = () => {
   link.click();
 };
 $('discard').onclick = async () => { await releaseFile(); status('Received copy discarded. Files already saved to your download folder are unchanged.'); await refreshStorageInfo(); };
-$('cleanup-temp').onclick = clearUnusedTemporaryFiles;
+$('cleanup-temp').onclick = () => clearUnusedTemporaryFiles(true);
+$('copy-connection').onclick = async () => {
+  try { await navigator.clipboard.writeText(diagnosticText); $('connection-copy-status').textContent = 'Connection details copied. IP addresses, credentials and file names are excluded.'; }
+  catch { $('connection-copy-status').textContent = 'Clipboard unavailable. Select and copy the displayed details manually.'; }
+};
 $('persist').onclick = async () => {
   try {
     const allowed = await navigator.storage.persist();
