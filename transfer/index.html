@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/browser/style.css">
   <link rel="stylesheet" href="/viewer/style.css">
   <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.mjs"></script>
+  <script type="module" src="./app.mjs?v=2"></script>
 </head>
 <body>
   <header class="topbar"><a class="brand" href="/">&gt;_ d0xd <span class="brand-suffix">/ transfer</span></a><nav aria-label="Site"><a href="/">Browser tools</a></nav></header>
@@ -23,8 +23,8 @@
       <section class="viewer-panel" aria-labelledby="pair-title">
         <div class="viewer-heading"><h2 id="pair-title">1. Pair the browsers</h2><button id="reset" type="button">Disconnect and clear</button></div>
         <p>Keep both tabs open and devices awake. Invites expire after 10 minutes. Share codes privately: they contain connection details and may include IP addresses.</p>
-        <label class="check"><input id="stun" type="checkbox"> Use public STUN for connections across networks</label>
-        <p class="description">Optional: contacts Google’s STUN service to discover your public address. It does not carry file data. Without STUN, use browsers on the same reachable network. Some firewalls and NATs still need a TURN relay; no relay is configured here.</p>
+        <label class="check"><input id="stun" type="checkbox" checked> Use public STUN for connections across networks</label>
+        <p class="description">Enabled by default: contacts Google’s STUN service when you create an invite or reply to discover your public address. It does not carry file data. You can turn it off for reachable local networks. Some firewalls and NATs still need a TURN relay; no relay is configured here.</p>
         <div class="pair-grid">
           <section>
             <h3>Send a file</h3>
@@ -58,7 +58,9 @@
       </section>
       <section class="viewer-panel" aria-labelledby="file-title">
         <h2 id="file-title">3. Transfer a file</h2>
-        <p>One file at a time, up to 100 MiB. The receiver holds the file in memory until saved. The sender sees completion only after the receiving browser acknowledges all bytes; saving to disk is a separate step.</p>
+        <p>One file at a time. Direct-to-disk receiving has no fixed application size cap: browser, filesystem and available space determine what fits. Keep both tabs open and devices awake; interrupted transfers cannot resume. The memory fallback is limited to 100 MiB.</p>
+        <label class="check"><input id="disk" type="checkbox"> Receive directly to disk</label>
+        <p id="disk-help" class="description"></p>
         <label for="file">File to send</label>
         <input id="file" type="file" disabled>
         <div class="viewer-actions"><button id="send" class="primary" type="button" disabled>Offer file</button><button id="accept" class="primary" type="button" disabled>Accept file</button><button id="cancel" type="button" disabled>Cancel and disconnect</button></div>

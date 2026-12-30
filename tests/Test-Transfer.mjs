@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomId, encodeSignal, decodeSignal, validateSignal, pairingCheck, safeName, parseControl, MAX_FILE, INVITE_MS } from '../transfer/protocol.mjs';
+import { randomId, encodeSignal, decodeSignal, validateSignal, pairingCheck, safeName, parseControl, MAX_FILE, MEMORY_LIMIT, WINDOW, CHUNK, ACK_INTERVAL, VERSION, INVITE_MS } from '../transfer/protocol.mjs';
 import { TransferPeer } from '../transfer/peer.mjs';
+import { MemorySink, DiskSink } from '../transfer/receive-sink.mjs';
 
 const sdp = char => `v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=fingerprint:sha-256 ${Array(32).fill(char).join(':')}\r\na=sctp-port:5000\r\n`;
-const invite = () => ({ v: 1, id: randomId(), expires: Date.now() + INVITE_MS, type: 'offer', sdp: sdp('AA'), stun: false });
+const invite = () => ({ v: VERSION, id: randomId(), expires: Date.now() + INVITE_MS, type: 'offer', sdp: sdp('AA'), stun: false });
 test('invite codes and fragment links round-trip without storage or network', () => {
   const value = invite(), code = encodeSignal(value);
   assert.deepEqual(decodeSignal(code), value);
@@ -90,7 +91,7 @@ test('foreign reply codes cannot be applied to an invitation', async () => {
   await assert.rejects(() => peer.connect({ ...peer.offer, type: 'answer', id: randomId() }), /does not match/);
   await assert.rejects(() => peer.connect({ ...peer.offer, type: 'answer', stun: true }), /does not match/);
 });
-test('default configuration has no discovery servers; close is idempotent and releases partial data', () => {
+test('public STUN defaults on, can be disabled, and close releases partial data', () => {
   const previous = globalThis.RTCPeerConnection;
   const events = [];
   class InertPeer {
@@ -100,7 +101,7 @@ test('default configuration has no discovery servers; close is idempotent and re
   globalThis.RTCPeerConnection = InertPeer;
   try {
     const peer = new TransferPeer(event => events.push(event));
-    assert.deepEqual(peer.pc.config.iceServers, []);
+    assert.equal(peer.pc.config.iceServers.length, 1);
     peer.pending = { parts: [new ArrayBuffer(16)] };
     peer.close('Cancelled');
     peer.close('Again');
@@ -108,8 +109,8 @@ test('default configuration has no discovery servers; close is idempotent and re
     assert.equal(peer.pc.stopped, true);
     assert.equal(events.length, 1);
     assert.equal(events[0].reason, 'Cancelled');
-    const stunPeer = new TransferPeer(() => {}, { stun: true });
-    assert.equal(stunPeer.pc.config.iceServers.length, 1);
+    const stunPeer = new TransferPeer(() => {}, { stun: false });
+    assert.deepEqual(stunPeer.pc.config.iceServers, []);
     stunPeer.close();
   } finally { globalThis.RTCPeerConnection = previous; }
 });
@@ -127,4 +128,101 @@ test('cancellation interrupts candidate gathering and releases its listeners', a
   await Promise.resolve();
   peer.close();
   await assert.rejects(() => gathering, /cancelled/);
+});
+test('disk file metadata accepts sizes beyond 1 GiB and old pairing versions request a refresh', () => {
+  for (const size of [1024 ** 3 + 17, 20 * 1024 ** 3, 5 * 1024 ** 4])
+    assert.equal(parseControl(JSON.stringify({ kind: 'file', id: randomId(), name: 'large.bin', size })).size, size);
+  assert.throws(() => validateSignal({ ...invite(), v: 1 }), /Refresh both/);
+});
+test('memory fallback refuses large files before accepting or allocating chunks', async () => {
+  assert.throws(() => new MemorySink(MEMORY_LIMIT + 1), /direct-to-disk/);
+  const { peer, sent } = receiver();
+  await peer.receive(JSON.stringify({ kind: 'file', id: randomId(), name: 'large.bin', size: 1024 ** 3 }));
+  assert.throws(() => peer.accept(), /direct-to-disk/);
+  assert.equal(peer.pending.phase, 'offered');
+  assert.equal(sent.length, 0);
+});
+test('disk receipt waits for destination close and retains no full-file chunk array', async () => {
+  const { peer, events, sent } = receiver(), writes = [];
+  const id = randomId();
+  let finish;
+  const closing = new Promise(resolve => { finish = resolve; });
+  const sink = new DiskSink({ write: async data => writes.push(new Uint8Array(await data.arrayBuffer())), close: () => closing, abort: async () => {} });
+  await peer.receive(JSON.stringify({ kind: 'file', id, name: 'a', size: 3 }));
+  peer.accept(sink);
+  await peer.receive(new Uint8Array([1, 2, 3]).buffer);
+  assert.equal(peer.pending.parts, undefined);
+  const done = peer.receive(JSON.stringify({ kind: 'done', id }));
+  assert.ok(!sent.some(x => x.kind === 'received'));
+  finish();
+  await done;
+  assert.equal(events.at(-1).saved, true);
+  assert.equal(events.at(-1).blob, undefined);
+  assert.deepEqual(writes, [new Uint8Array([1, 2, 3])]);
+});
+test('disk-full failures never acknowledge completion and abort the writer', async () => {
+  const { peer, sent } = receiver();
+  let aborted = false;
+  const id = randomId();
+  const sink = new DiskSink({ write: async () => { throw Error('Disk full'); }, abort: async () => { aborted = true; } });
+  await peer.receive(JSON.stringify({ kind: 'file', id, name: 'a', size: 1 }));
+  peer.accept(sink);
+  await assert.rejects(() => peer.receive(new Uint8Array([1]).buffer), /Disk full/);
+  await sink.abort();
+  assert.equal(aborted, true);
+  assert.ok(!sent.some(x => x.kind === 'received'));
+});
+test('sender credits bound unacknowledged bytes and reject forged or repeated acknowledgements', async () => {
+  const peer = Object.create(TransferPeer.prototype), id = randomId();
+  Object.assign(peer, { closed: false, role: 'sender', abort: new AbortController(), touch() {},
+    pending: { id, phase: 'sending', bytes: WINDOW, acked: 0 } });
+  let resumed = false;
+  const waiting = peer.credit(peer.pending, CHUNK).then(() => { resumed = true; });
+  await Promise.resolve();
+  assert.equal(resumed, false);
+  await peer.receive(JSON.stringify({ kind: 'ack', id, bytes: CHUNK }));
+  await waiting;
+  assert.equal(resumed, true);
+  await assert.rejects(() => peer.receive(JSON.stringify({ kind: 'ack', id, bytes: CHUNK })), /repeated/);
+  await assert.rejects(() => peer.receive(JSON.stringify({ kind: 'ack', id, bytes: WINDOW + 1 })), /Invalid/);
+});
+test('cancelling a pending native write aborts after it settles and never commits', async () => {
+  let release;
+  const writing = new Promise(resolve => { release = resolve; }), operations = [];
+  const sink = new DiskSink({ write: () => { operations.push('write'); return writing; },
+    close: async () => operations.push('close'), abort: async () => operations.push('abort') });
+  const write = sink.write(new Uint8Array(ACK_INTERVAL).buffer);
+  const aborted = sink.abort();
+  assert.deepEqual(operations, ['write']);
+  release();
+  await Promise.all([write, aborted]);
+  assert.deepEqual(operations, ['write', 'abort']);
+  await assert.rejects(() => sink.finish(), /cancelled/);
+});
+test('native close failure never produces a success receipt', async () => {
+  const { peer, sent, events } = receiver(), id = randomId();
+  const sink = new DiskSink({ close: async () => { throw Error('Cannot commit'); }, abort: async () => {} });
+  await peer.receive(JSON.stringify({ kind: 'file', id, name: 'empty', size: 0 }));
+  peer.accept(sink);
+  await assert.rejects(() => peer.receive(JSON.stringify({ kind: 'done', id })), /Cannot commit/);
+  assert.ok(!sent.some(x => x.kind === 'received'));
+  assert.ok(!events.some(x => x.kind === 'received'));
+  await sink.abort();
+});
+test('cancelling a receiver-credit wait rejects promptly', async () => {
+  const peer = Object.create(TransferPeer.prototype);
+  Object.assign(peer, { closed: false, abort: new AbortController(), pc: { close() {} }, update() {},
+    pending: { phase: 'sending', bytes: WINDOW, acked: 0 } });
+  const credit = peer.credit(peer.pending, CHUNK);
+  peer.close();
+  await assert.rejects(() => credit, /cancelled/);
+});
+test('a remote peer cannot queue more than the bounded receive window', async () => {
+  const peer = Object.create(TransferPeer.prototype), events = [];
+  Object.assign(peer, { closed: false, abort: new AbortController(), pc: { close() {} }, update: event => events.push(event), messages: Promise.resolve() });
+  const channel = { label: `d0xd-file-v${VERSION}`, ordered: true, maxRetransmits: null, maxPacketLifeTime: null, close() {} };
+  peer.watchChannel(channel);
+  channel.onmessage({ data: new ArrayBuffer(WINDOW + CHUNK + 4097) });
+  assert.equal(peer.closed, true);
+  assert.match(events.at(-1).reason, /receive window/);
 });

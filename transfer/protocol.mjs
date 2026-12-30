@@ -1,6 +1,12 @@
 // Static signalling and bounded data-channel protocol. No network or storage access.
-export const MAX_FILE = 100 * 1024 * 1024;
+// Number-safe byte counts, rather than a practical disk-transfer size ceiling.
+export const MAX_FILE = Number.MAX_SAFE_INTEGER;
+export const MEMORY_LIMIT = 100 * 1024 * 1024;
 export const CHUNK = 16 * 1024;
+export const READ_BLOCK = 1024 * 1024;
+export const WINDOW = 4 * 1024 * 1024;
+export const ACK_INTERVAL = 256 * 1024;
+export const VERSION = 2;
 export const MAX_CODE = 96 * 1024;
 export const INVITE_MS = 10 * 60 * 1000;
 export const STUN = 'stun:stun.l.google.com:19302';
@@ -15,7 +21,8 @@ export function fingerprint(sdp) {
   return found[0];
 }
 export function validateSignal(value, now = Date.now()) {
-  if (!value || value.v !== 1 || !/^[a-f0-9]{32}$/.test(value.id) ||
+  if (value && value.v !== VERSION) throw Error('Unsupported transfer version. Refresh both browsers and create a fresh invite.');
+  if (!value || value.v !== VERSION || !/^[a-f0-9]{32}$/.test(value.id) ||
       !['offer', 'answer'].includes(value.type) || typeof value.stun !== 'boolean' ||
       !Number.isSafeInteger(value.expires) || value.expires <= now || value.expires > now + INVITE_MS + 30000)
     throw Error('Invalid or expired connection code. Create a fresh invite; check both device clocks.');
@@ -23,7 +30,7 @@ export function validateSignal(value, now = Date.now()) {
       (value.sdp.match(/^m=/gm) || []).length !== 1 || !/^m=application /m.test(value.sdp) ||
       !/^a=sctp-port:\d+\r?$/m.test(value.sdp)) throw Error('Invalid data-channel session description.');
   fingerprint(value.sdp);
-  return { v: 1, id: value.id, expires: value.expires, type: value.type, sdp: value.sdp, stun: value.stun };
+  return { v: VERSION, id: value.id, expires: value.expires, type: value.type, sdp: value.sdp, stun: value.stun };
 }
 export function encodeSignal(value) {
   const bytes = new TextEncoder().encode(JSON.stringify(validateSignal(value)));
@@ -57,13 +64,17 @@ export function safeName(name) {
 export function parseControl(text) {
   if (typeof text !== 'string' || text.length > 2048) throw Error('Invalid control message size.');
   const value = JSON.parse(text);
-  if (!value || !['file', 'accept', 'done', 'received'].includes(value.kind) || !/^[a-f0-9]{32}$/.test(value.id))
+  if (!value || !['file', 'accept', 'ack', 'done', 'received'].includes(value.kind) || !/^[a-f0-9]{32}$/.test(value.id))
     throw Error('Invalid transfer message.');
   if (value.kind === 'file') {
     if (typeof value.name !== 'string' || !value.name.length || value.name.length > 255 ||
         !Number.isSafeInteger(value.size) || value.size < 0 || value.size > MAX_FILE)
-      throw Error('Invalid file details or file exceeds 100 MiB.');
+      throw Error('Invalid file details or file size cannot be represented safely by this browser.');
     return { kind: 'file', id: value.id, name: safeName(value.name), size: value.size };
+  }
+  if (value.kind === 'ack') {
+    if (!Number.isSafeInteger(value.bytes) || value.bytes < 0 || value.bytes > MAX_FILE) throw Error('Invalid byte acknowledgement.');
+    return { kind: 'ack', id: value.id, bytes: value.bytes };
   }
   return { kind: value.kind, id: value.id };
 }
