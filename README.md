@@ -10,7 +10,7 @@ The [local investigation tools](https://tools.d0xd.com/forensics/#har) add HAR n
 
 The [SQLite viewer](https://tools.d0xd.com/sqlite/) browses tables and views, runs read-only SQL, exports results and inspects BLOBs locally, with optional committed WAL snapshot recovery. See [help and limits](sqlite/README.md).
 
-The [browser file transfer](https://tools.d0xd.com/transfer/) sends files directly to a chosen peer over encrypted WebRTC, with manual invite/reply pairing and explicit receiver approval. Unlike the local analysis tools, this page intentionally connects to your peer; optional public STUN is off by default. No signalling or file-upload server. See [network requirements and limits](transfer/README.md).
+The [browser file transfer](https://tools.d0xd.com/transfer/) sends files directly to a chosen peer over encrypted WebRTC, with manual pairing and receiver approval. Public STUN starts enabled and can be turned off. Supported desktop Chrome/Edge receivers can stream directly to a selected destination without a fixed application size cap; other browsers retain a 100 MiB memory fallback. No signalling or file-upload server. See [network requirements and limits](transfer/README.md).
 
 Personal system administration, investigation, and troubleshooting tools.
 

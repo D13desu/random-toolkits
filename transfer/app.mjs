@@ -1,10 +1,16 @@
-import { decodeSignal, MAX_FILE } from './protocol.mjs';
-import { TransferPeer } from './peer.mjs';
+import { decodeSignal, MAX_FILE, MEMORY_LIMIT } from './protocol.mjs?v=2';
+import { TransferPeer } from './peer.mjs?v=2';
+import { DiskSink } from './receive-sink.mjs?v=2';
 
 const $ = id => document.getElementById(id);
 const supported = isSecureContext && typeof RTCPeerConnection === 'function' && !!globalThis.crypto?.subtle;
+const diskSupported = isSecureContext && typeof window.showSaveFilePicker === 'function';
 let peer, received, objectUrl, role, verified = false, busy = false, pending = false, ready = false, generation = 0;
-const format = bytes => `${(bytes / 1048576).toFixed(2)} MiB (${bytes.toLocaleString()} bytes)`;
+let choosingDestination = false;
+const format = bytes => {
+  const power = bytes ? Math.min(5, Math.floor(Math.log(bytes) / Math.log(1024))) : 0;
+  return `${(bytes / 1024 ** power).toFixed(power ? 2 : 0)} ${['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'][power]} (${bytes.toLocaleString()} bytes)`;
+};
 function status(text, error = false) { $('status').textContent = text; $('status').dataset.error = String(error); }
 function releaseFile() {
   if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -21,7 +27,8 @@ function controls() {
   $('verified').disabled = !ready || !active || verified;
   $('file').disabled = !active || role !== 'sender' || !verified || pending;
   $('send').disabled = $('file').disabled || !$('file').files.length;
-  $('accept').disabled = !active || role !== 'receiver' || !verified || !pending || peer.pending?.phase !== 'offered';
+  $('accept').disabled = !active || role !== 'receiver' || !verified || !pending || peer.pending?.phase !== 'offered' || choosingDestination;
+  $('disk').disabled = !diskSupported || choosingDestination || !!(active && peer.pending && peer.pending.phase !== 'offered');
   $('cancel').disabled = !active;
 }
 function update(event) {
@@ -44,12 +51,14 @@ function update(event) {
     received = event;
     pending = false;
     $('progress').value = 1;
-    $('save').disabled = false;
-    status('File received in this browser. Use Save received file to download it.');
+    $('save').disabled = event.saved;
+    status(event.saved ? 'File received and the destination save completed.' : 'File received in this browser. Use Save received file to download it.');
   } else if (event.kind === 'sent') {
     pending = false;
     $('progress').value = 1;
-    status('Receiver acknowledged the complete file. Saving to disk is up to the receiver.');
+    status('Receiver acknowledged complete receipt. In direct-to-disk mode, this includes completing the destination save.');
+  } else if (event.kind === 'cleanup-warning') {
+    status(event.reason, true);
   } else if (event.kind === 'closed') {
     ready = false;
     pending = false;
@@ -85,7 +94,7 @@ function reset() {
   peer = undefined;
   releaseFile();
   role = undefined;
-  verified = busy = pending = ready = false;
+  verified = busy = pending = ready = choosingDestination = false;
   for (const id of ['incoming', 'invite', 'reply', 'answer', 'file']) $(id).value = '';
   $('verified').checked = false;
   $('check').textContent = 'Available when connected';
@@ -129,19 +138,43 @@ $('verified').onchange = () => {
 };
 $('file').onchange = () => {
   const file = $('file').files[0];
-  if (file?.size > MAX_FILE) { $('file').value = ''; status('Choose a file up to 100 MiB.', true); }
+  if (file?.size > MAX_FILE) { $('file').value = ''; status('File size exceeds this browser’s safe byte-counter range.', true); }
   controls();
 };
 $('send').onclick = () => { try { peer.offerFile($('file').files[0]); } catch (error) { status(error.message, true); } };
-$('accept').onclick = () => { try { releaseFile(); peer.accept(); controls(); } catch (error) { status(error.message, true); } };
-$('cancel').onclick = () => peer?.close('Transfer cancelled and connection closed. Partial received data was discarded.');
+$('accept').onclick = async () => {
+  const selectedPeer = peer, selected = peer?.pending, current = generation;
+  let sink;
+  try {
+    if (!selected || !verified || selected.phase !== 'offered') throw Error('Verify pairing before accepting a file.');
+    choosingDestination = true;
+    controls();
+    if ($('disk').checked && diskSupported) {
+      // Call the picker directly inside this user gesture, before any await.
+      const handle = await window.showSaveFilePicker({ suggestedName: selected.name });
+      if (current !== generation || selectedPeer !== peer || selectedPeer.closed) return;
+      status('Preparing the selected destination…');
+      sink = new DiskSink(await handle.createWritable({ keepExistingData: false }));
+      if (current !== generation || selectedPeer !== peer || selectedPeer.closed) { await sink.abort(); return; }
+    } else if (selected.size > MEMORY_LIMIT) throw Error('Files larger than 100 MiB need direct-to-disk receiving in a supported desktop Chrome or Edge browser.');
+    releaseFile();
+    selectedPeer.accept(sink);
+  } catch (error) {
+    await sink?.abort().catch(() => {});
+    if (current === generation && selectedPeer === peer && !selectedPeer.closed)
+      status(error.name === 'AbortError' ? 'Destination selection cancelled. No transfer started; choose Accept to retry.' : `Cannot receive: ${error.message}`, error.name !== 'AbortError');
+  } finally {
+    if (current === generation && selectedPeer === peer) { choosingDestination = false; controls(); }
+  }
+};
+$('cancel').onclick = () => peer?.close('Transfer cancelled and connection closed. Incomplete memory data was discarded; pending destination writes will be aborted where possible.');
 $('reset').onclick = reset;
 for (const [button, field] of [['copy-invite', 'invite'], ['copy-answer', 'answer']]) $(button).onclick = async () => {
   try { await navigator.clipboard.writeText($(field).value); $('copy-status').textContent = 'Copied. Share privately with your intended peer.'; }
   catch { $('copy-status').textContent = 'Clipboard unavailable. Select and copy the text manually.'; $(field).focus(); $(field).select(); }
 };
 $('save').onclick = () => {
-  if (!received) return;
+  if (!received?.blob) return;
   if (objectUrl) URL.revokeObjectURL(objectUrl);
   objectUrl = URL.createObjectURL(received.blob);
   const link = document.createElement('a');
@@ -149,6 +182,11 @@ $('save').onclick = () => {
   link.download = received.name;
   link.click();
 };
+$('disk').checked = diskSupported;
+$('disk').disabled = !diskSupported;
+$('disk-help').textContent = diskSupported
+  ? 'Direct-to-disk is available. Accept opens a destination picker; file data is written incrementally without keeping the whole file in memory. Browser and filesystem capacity still apply.'
+  : 'Direct-to-disk is unavailable here. This browser can receive up to 100 MiB into memory; use supported desktop Chrome or Edge to receive larger files.';
 // Fragments are not sent in HTTP requests. Remove from browser history immediately;
 // do not create any peer connection or contact STUN merely by opening an invite.
 function loadInvite() {

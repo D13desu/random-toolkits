@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const { createServer } = require('node:http');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const os = require('node:os');
+const { createHash } = require('node:crypto');
 
 (async () => {
   const root = path.resolve(__dirname, '..');
@@ -20,11 +22,17 @@ const path = require('node:path');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
-  let browser;
+  const fixtureDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'transfer-large-'));
+  let browser, receiverContext;
   try {
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] });
     const senderContext = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 1100 } });
-    const receiverContext = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 1100 } });
+    // A disposable persistent profile gives the native test destination a disk
+    // backing; incognito OPFS may be RAM-backed and unsuitable for GiB fixtures.
+    receiverContext = await chromium.launchPersistentContext(path.join(fixtureDirectory, 'receiver-profile'), {
+      executablePath: process.env.CHROMIUM_PATH || '/usr/bin/chromium', args: ['--no-sandbox'],
+      acceptDownloads: true, viewport: { width: 1440, height: 1100 }
+    });
     for (const context of [senderContext, receiverContext]) {
       context.on('request', request => { if (new URL(request.url()).origin !== base) external.push(request.url()); });
       await context.addInitScript(() => {
@@ -41,12 +49,16 @@ const path = require('node:path');
     const sender = await senderContext.newPage(), receiver = await receiverContext.newPage();
     async function pair() {
       await sender.goto(base + '/transfer/');
+      assert.equal(await sender.locator('#stun').isChecked(), true, 'public STUN starts enabled');
+      await sender.locator('#stun').uncheck(); // Tests use local candidates; do not contact public infrastructure.
       await sender.locator('#create').click();
       await sender.waitForFunction(() => document.getElementById('invite').value.includes('#invite='));
       const link = await sender.locator('#invite').inputValue();
       await receiver.goto(link);
       await receiver.waitForFunction(() => location.hash === '');
       assert.equal(await receiver.evaluate(() => window.__peers.every(p => p.connectionState === 'closed')), true, 'opening an invite must not create a peer or contact STUN');
+      await receiver.locator('#stun').uncheck();
+      await receiver.locator('#disk').uncheck(); // Exercise the cross-browser memory fallback first.
       await receiver.locator('#join').click();
       await receiver.waitForFunction(() => document.getElementById('answer').value.length > 10);
       await sender.locator('#reply').fill(await receiver.locator('#answer').inputValue());
@@ -112,6 +124,121 @@ const path = require('node:path');
     assert.equal(await receiver.locator('#save').isDisabled(), true, 'partial data must never be saveable');
     await sender.waitForFunction(() => document.getElementById('cancel').disabled);
     console.log('PASS: mid-transfer cancellation discards partial data');
+    // Choose a real native writable handle through a mocked picker. Only the
+    // browser's disposable origin-private test area is touched; the OS picker UI
+    // itself is not automated. Production does not use origin-private storage.
+    await pair();
+    await receiver.locator('#verified').check();
+    await receiver.evaluate(() => {
+      window.__diskWrites = 0;
+      window.__diskAborted = false;
+      window.showSaveFilePicker = async ({ suggestedName }) => {
+        const directory = await navigator.storage.getDirectory();
+        const native = await directory.getFileHandle('test-' + suggestedName, { create: true });
+        window.__diskHandle = native;
+        return { createWritable: async options => {
+          const stream = await native.createWritable(options);
+          return {
+            write: async data => { window.__diskWrites++; await stream.write(data); },
+            close: () => stream.close(),
+            abort: async () => { window.__diskAborted = true; await stream.abort(); }
+          };
+        } };
+      };
+    });
+    await receiver.locator('#disk').check();
+    // Sparse disposable input avoids allocating a gigabyte in Node or Chromium.
+    const largeSize = Number(process.env.TRANSFER_LARGE_TEST_BYTES || 1024 ** 3 + 17);
+    const largePath = path.join(fixtureDirectory, 'large.bin');
+    const source = await fs.open(largePath, 'w+');
+    await source.truncate(largeSize);
+    await source.write(Buffer.from('large-file-start'), 0, 16, 0);
+    await source.write(Buffer.from('large-file-end'), 0, 14, largeSize - 14);
+    await source.close();
+    await sender.locator('#file').setInputFiles(largePath);
+    await sender.locator('#send').click();
+    await receiver.waitForFunction(() => !document.getElementById('accept').disabled);
+    await receiver.locator('#accept').click();
+    const progressLog = setInterval(() => receiver.locator('#status').innerText().then(text => console.log('Large fixture:', text)).catch(() => {}), 15000);
+    try {
+      await receiver.waitForFunction(() => {
+        const status = document.getElementById('status');
+        return status.textContent.includes('destination save completed') || status.dataset.error === 'true';
+      }, null, { timeout: 600000 });
+    } finally { clearInterval(progressLog); }
+    assert.equal(await receiver.locator('#status').getAttribute('data-error'), 'false', await receiver.locator('#status').innerText());
+    await sender.waitForFunction(() => document.getElementById('status').textContent.includes('acknowledged'));
+    assert.equal(await receiver.locator('#save').isDisabled(), true, 'no full-file Blob download in disk mode');
+    const actual = await receiver.evaluate(async () => {
+      const file = await window.__diskHandle.getFile(), hashes = [];
+      for (let offset = 0; offset < file.size; offset += 1024 * 1024) {
+        const part = await file.slice(offset, offset + 1024 * 1024).arrayBuffer();
+        hashes.push(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', part)), x => x.toString(16).padStart(2, '0')).join(''));
+      }
+      return { size: file.size, hashes, writes: window.__diskWrites };
+    });
+    assert.equal(actual.size, largeSize);
+    assert.ok(actual.writes > 0);
+    const input = await fs.open(largePath, 'r'), expected = [], block = Buffer.alloc(1024 * 1024);
+    try {
+      for (let offset = 0; offset < largeSize; offset += block.length) {
+        const { bytesRead } = await input.read(block, 0, Math.min(block.length, largeSize - offset), offset);
+        expected.push(createHash('sha256').update(block.subarray(0, bytesRead)).digest('hex'));
+      }
+    } finally { await input.close(); }
+    assert.deepEqual(actual.hashes, expected);
+    console.log(`PASS: ${largeSize} byte real WebRTC disk transfer with complete block-by-block SHA-256 verification; no full-file memory buffer`);
+    // Failed/dismissed picker must not accept the file or disconnect the pair.
+    await receiver.evaluate(() => { window.showSaveFilePicker = async () => { throw new DOMException('Dismissed', 'AbortError'); }; });
+    await sender.locator('#file').setInputFiles({ name: 'not-written.bin', mimeType: 'application/octet-stream', buffer: Buffer.from('cancel picker') });
+    await sender.locator('#send').click();
+    await receiver.waitForFunction(() => !document.getElementById('accept').disabled);
+    await receiver.locator('#accept').click();
+    await receiver.waitForFunction(() => document.getElementById('status').textContent.includes('selection cancelled'));
+    assert.equal(await receiver.locator('#cancel').isDisabled(), false);
+    await receiver.locator('#cancel').click();
+    console.log('PASS: cancelled destination picker leaves the offer retryable without receiving data');
+    await pair();
+    await receiver.locator('#verified').check();
+    await receiver.locator('#disk').check();
+    await receiver.evaluate(async () => {
+      const directory = await navigator.storage.getDirectory();
+      const handle = await directory.getFileHandle('existing-cancel-target.bin', { create: true });
+      const original = await handle.createWritable();
+      await original.write('existing destination');
+      await original.close();
+      window.__diskHandle = handle;
+      window.__diskAborted = false;
+      window.__diskCommitted = false;
+      window.__diskWriteStarted = false;
+      window.showSaveFilePicker = async () => ({ createWritable: async options => {
+        const stream = await handle.createWritable(options);
+        let first = true;
+        return {
+          write: async data => {
+            if (first) {
+              first = false;
+              await new Promise(resolve => { window.__diskRelease = resolve; window.__diskWriteStarted = true; });
+            }
+            await stream.write(data);
+          },
+          close: async () => { await stream.close(); window.__diskCommitted = true; },
+          abort: async () => { await stream.abort(); window.__diskAborted = true; }
+        };
+      } });
+    });
+    await sender.locator('#file').setInputFiles(largePath);
+    await sender.locator('#send').click();
+    await receiver.waitForFunction(() => !document.getElementById('accept').disabled);
+    await receiver.locator('#accept').click();
+    await receiver.waitForFunction(() => window.__diskWriteStarted);
+    await receiver.locator('#cancel').click();
+    await receiver.evaluate(() => window.__diskRelease());
+    await receiver.waitForFunction(() => window.__diskAborted);
+    assert.equal(await receiver.evaluate(() => window.__diskCommitted), false);
+    assert.equal(await receiver.evaluate(async () => (await window.__diskHandle.getFile()).text()), 'existing destination');
+    await sender.waitForFunction(() => document.getElementById('cancel').disabled);
+    console.log('PASS: disk cancellation aborts pending writes and preserves an existing destination');
     // Small mobile viewport and unsupported/invalid signalling errors.
     await sender.locator('#reset').click();
     await sender.setViewportSize({ width: 390, height: 844 });
@@ -132,9 +259,16 @@ const path = require('node:path');
     await unsupported.locator('#reset').click();
     assert.equal(await unsupported.locator('#join').isDisabled(), true);
     await unsupported.close();
+    const memoryOnly = await senderContext.newPage();
+    await memoryOnly.addInitScript(() => { window.showSaveFilePicker = undefined; });
+    await memoryOnly.goto(base + '/transfer/');
+    assert.equal(await memoryOnly.locator('#disk').isDisabled(), true);
+    assert.equal(await memoryOnly.locator('#disk').isChecked(), false);
+    assert.match(await memoryOnly.locator('#disk-help').innerText(), /100 MiB/);
+    await memoryOnly.close();
     assert.ok(requests.every(url => !url.includes('#') && !url.includes('invite=')), 'signalling never sent to the HTTP server');
-    assert.deepEqual(external, [], 'no external HTTP/WebSocket requests in default mode');
+    assert.deepEqual(external, [], 'no external HTTP/WebSocket requests with STUN explicitly disabled for tests');
     assert.deepEqual(errors, []);
     console.log('PASS: malformed input, mobile layout, fragment privacy and no page errors');
-  } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }
+  } finally { await receiverContext?.close(); await browser?.close(); await fs.rm(fixtureDirectory, { recursive: true, force: true }); await new Promise(resolve => server.close(resolve)); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
