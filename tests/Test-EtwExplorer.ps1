@@ -41,7 +41,8 @@ Assert ((Get-PcEtwCaptureStateText $report) -like 'CAPTURE ENDED*duration limit*
 $bounded.CaptureState='Paused';Assert ((Get-PcEtwCaptureStateText $bounded) -like 'CAPTURE PAUSED*') 'Paused history is distinct from running and ended captures'
 Assert ((ConvertTo-PcEtwArguments process $target 3) -eq '--capture process 123 133000000000000000 3 -') 'Capture arguments are fixed switches plus validated numeric identity'
 Reject {ConvertTo-PcEtwArguments registry $target 3} 'Registry/DNS and arbitrary providers are not enabled before core validation'
-Reject {ConvertTo-PcEtwArguments process $target 121} 'Duration bounds are enforced before any trace starts'
+Assert ((ConvertTo-PcEtwArguments process $target 600) -like '* 600 -') 'Maximum selectable duration accepts ten minutes'
+Reject {ConvertTo-PcEtwArguments process $target 601} 'Duration bounds are enforced before any trace starts'
 Reject {ConvertTo-PcEtwArguments file $target 3 '\\server\share'} 'Directory filters cannot trigger network path resolution'
 $native=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../win/etw/EtwExplorer.cpp'))
 Assert ($native.Contains('if(!owner.owned)return false') -and $native.Contains('check.name()!=owner.name') -and $native.Contains('!same(check.get()->Wnode.Guid,owner.guid)')) 'Native cleanup checks ownership, exact name and GUID before stopping a session'

@@ -7599,7 +7599,7 @@ function Select-PcEtwTarget {
 }
 function ConvertTo-PcEtwArguments([string]$Mode,$Target,[int]$Seconds=15,[string]$Directory='',[guid]$Provider=[guid]::Empty) {
     switch($Mode){Providers{return '--providers'}Sessions{return '--sessions'}Schema{if($Provider -eq [guid]::Empty){throw 'Choose a provider GUID.'};return '--schema '+$Provider.ToString('B')} }
-    if($Mode -notin @('process','file') -or -not $Target -or $Target.ProcessId -le 0 -or $Target.CreationFileTime -notmatch '^[1-9][0-9]{0,19}$' -or $Seconds -lt 1 -or $Seconds -gt 120){throw 'Invalid bounded capture selection.'}
+    if($Mode -notin @('process','file') -or -not $Target -or $Target.ProcessId -le 0 -or $Target.CreationFileTime -notmatch '^[1-9][0-9]{0,19}$' -or $Seconds -lt 1 -or $Seconds -gt 600){throw 'Invalid bounded capture selection.'}
     $filter='-'
     if($Directory){
         if($Mode -ne 'file' -or $Directory -notmatch '^[A-Za-z]:\\' -or $Directory -match '[\x00-\x1f"<>|?*]' -or $Directory.Length -gt 2048){throw 'Directory filter must be an absolute local drive path; wildcards are not supported.'}
@@ -7781,7 +7781,7 @@ function Start-PcEtwLiveExplorer {
                 if($choice -eq '4'){$report=Invoke-PcEtwHelper $session '--sessions' Sessions;Show-PcEtwReport $report;continue}
                 $availability=Get-NetworkAvailability ([pscustomobject]@{MinPS='5.1';Commands=@();Admin=$true});if(-not $availability.Available){throw $availability.Reason}
                 $mode=if($choice -eq '2'){'process'}else{'file'};$target=Select-PcEtwTarget;if(-not $target){continue}
-                $duration=15;$answer=Read-PcInput 'Capture seconds [15, maximum 120]';if($answer -and (-not [int]::TryParse($answer,[ref]$duration) -or $duration -lt 1 -or $duration -gt 120)){throw 'Choose 1–120 seconds.'}
+                $duration=15;$answer=Read-PcInput 'Capture seconds [15, maximum 600 (10 minutes)]';if($answer -and (-not [int]::TryParse($answer,[ref]$duration) -or $duration -lt 1 -or $duration -gt 600)){throw 'Choose 1-600 seconds (maximum 10 minutes).'}
                 $directory='';if($mode -eq 'file'){$directory=Read-PcInput 'Optional absolute directory filter [blank: all target paths; unresolved paths omitted when filtering]'}
                 $arguments=ConvertTo-PcEtwArguments $mode $target $duration $directory
                 Write-Host (ConvertTo-PcBrowserDisplayText ("Target $($target.Name) PID $($target.ProcessId) created $($target.CreationUtc) | $mode | $duration seconds | directory $directory"))

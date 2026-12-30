@@ -2,6 +2,8 @@
 
 ## 0.43.1
 
+- Increase the selectable ETW capture maximum from two minutes to ten minutes (600 seconds), enforced by both the UI and native consumer/guardian. Keep the 15-second default and independent resource/history bounds.
+
 - Fix ETW file captures ending almost immediately on busy processes: remove the native lifetime 2,000-event stop. Continue until the selected duration, explicit stop, target exit or an error; retain the latest 1,000 rows / 8 MiB independently.
 - Bound native UI emissions to 200 target events per second and throttle stats to once per second, reporting intentional rate-limited omissions separately from ETW/queue loss. Capture streaming no longer has the inventory-only 16 MiB lifetime output ceiling.
 - Consume stdout incrementally through bounded byte reads and a stateful strict UTF-8 decoder; add real Windows checks that live frames/events arrive before helper exit and busy captures survive more than 2,000 target events.
