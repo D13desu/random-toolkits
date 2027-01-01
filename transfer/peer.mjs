@@ -1,6 +1,6 @@
-import { MAX_FILE, CHUNK, READ_BLOCK, WINDOW, ACK_INTERVAL, VERSION, INVITE_MS, STUN, randomId, validateSignal, encodeSignal, pairingCheck, parseControl } from './protocol.mjs?v=4';
-import { MemorySink } from './receive-sink.mjs?v=4';
-import { DISCONNECT_GRACE_MS, candidateCounts, selectedRoute, peerState, iceState, networkFailure } from './connection-status.mjs?v=4';
+import { MAX_FILE, CHUNK, READ_BLOCK, WINDOW, ACK_INTERVAL, FINAL_SAVE_TIMEOUT_MS, RECEIPT_WAIT_MS, VERSION, INVITE_MS, STUN, randomId, validateSignal, encodeSignal, pairingCheck, parseControl } from './protocol.mjs?v=5';
+import { MemorySink } from './receive-sink.mjs?v=5';
+import { DISCONNECT_GRACE_MS, candidateCounts, selectedRoute, peerState, iceState, networkFailure } from './connection-status.mjs?v=5';
 
 // One peer, one reliable ordered data channel, one file at a time. No automatic downloads.
 export class TransferPeer {
@@ -11,6 +11,9 @@ export class TransferPeer {
     this.abort = new AbortController();
     this.verified = false;
     this.pending = null;
+    this.transportEnded = false;
+    this.localSaveStatus = 'not-started';
+    this.localSaveError = null;
     this.recovering = false;
     this.channelOpened = false;
     this.resumptionWaiters = new Set();
@@ -31,7 +34,7 @@ export class TransferPeer {
   }
   active() { if (this.closed) throw Error('This connection has been closed. Create a new invite.'); }
   connectionChanged() {
-    if (this.closed) return;
+    if (this.closed || this.transportEnded) return;
     const state = peerState(this.pc.connectionState), ice = iceState(this.pc.iceConnectionState);
     const key = `${state}/${ice}`;
     if (key !== this.lastStateKey) {
@@ -40,7 +43,7 @@ export class TransferPeer {
       this.stateHistory = this.stateHistory.slice(-16);
     }
     if (state === 'failed' || ice === 'failed') return this.failNetwork('browser-failed');
-    if (state === 'closed' || ice === 'closed') return this.close('The browser closed the peer connection. Create a fresh invite to retry.');
+    if (state === 'closed' || ice === 'closed') return this.connectionLost('The browser closed the peer connection. Create a fresh invite to retry.');
     if (state === 'disconnected' || ice === 'disconnected') {
       if (!this.recovering) {
         this.recovering = true;
@@ -60,7 +63,30 @@ export class TransferPeer {
   }
   failNetwork(cause) {
     this.networkCause = cause;
-    this.close(networkFailure(cause, this.channelOpened));
+    this.connectionLost(networkFailure(cause, this.channelOpened));
+  }
+  connectionLost(reason) {
+    if (this.closed || this.transportEnded) return;
+    if (this.role !== 'receiver' || !['receiving', 'saving'].includes(this.pending?.phase)) return this.close(reason);
+    this.transportEnded = true;
+    this.recovering = false;
+    this.lastStateBeforeClose = { peer: peerState(this.pc.connectionState), ice: iceState(this.pc.iceConnectionState) };
+    this.captureCandidateTypes();
+    clearTimeout(this.disconnectTimer);
+    clearTimeout(this.deadline);
+    clearTimeout(this.idle);
+    this.channel?.close();
+    this.pc.close();
+    this.update({ kind: this.pending.phase === 'saving' ? 'finalizing-offline' : 'draining-offline' });
+    this.reportDiagnostics();
+    // Native close can arrive while already-received data/done messages await
+    // disk I/O. Drain that bounded queue before deciding whether EOF is missing.
+    (async () => {
+      let tail;
+      do { tail = this.messages; await tail; } while (!this.closed && tail !== this.messages);
+      if (!this.closed && this.pending?.phase === 'receiving')
+        this.close('Connection ended before the complete file and its end-of-file confirmation were processed. The destination save was not completed; do not use a .crswap staging file.');
+    })().catch(error => this.close(error.message));
   }
   waitForConnection() {
     this.active();
@@ -82,6 +108,8 @@ export class TransferPeer {
       startedUtc: this.startedUtc, closed: this.closed, peerState: peerState(this.pc.connectionState),
       iceState: iceState(this.pc.iceConnectionState),
       fileChannelEverOpened: this.channelOpened, recovering: this.recovering,
+      transportEndedDuringReceive: this.transportEnded,
+      localSaveStatus: this.localSaveStatus, localSaveError: this.localSaveError,
       endCause: this.networkCause || null, lastStateBeforeClose: this.lastStateBeforeClose || null,
       stunEnabled: this.stun, turnConfigured: false,
       localCandidateTypes: this.localCandidateTypes || null,
@@ -102,7 +130,7 @@ export class TransferPeer {
   async reportDiagnostics() {
     const revision = this.diagnosticRevision = (this.diagnosticRevision || 0) + 1;
     this.update({ kind: 'diagnostics', details: this.diagnostics() });
-    if (this.closed || !this.pc.getStats) return;
+    if (this.closed || this.transportEnded || !this.pc.getStats) return;
     try {
       const stats = await this.pc.getStats();
       if (revision !== this.diagnosticRevision || this.closed) return;
@@ -136,12 +164,14 @@ export class TransferPeer {
       if (!Number.isSafeInteger(this.queuedBytes) || this.queuedBytes > WINDOW + CHUNK + 4096) return this.close('Peer exceeded the receive window. Transfer aborted.');
       this.messages = this.messages.then(() => this.receive(event.data)).catch(error => this.close(error.message)).finally(() => { this.queuedBytes -= length; });
     };
-    channel.onerror = () => this.close('Data channel error. Transfer stopped.');
-    channel.onclose = () => this.close('Peer disconnected. Transfer stopped.');
+    channel.onerror = () => this.connectionLost('Data channel error. Transfer stopped.');
+    channel.onclose = () => this.connectionLost('Peer disconnected. Transfer stopped.');
   }
   touch() {
     clearTimeout(this.idle);
-    this.idle = setTimeout(() => this.close('No transfer activity for five minutes. Connection closed.'), 5 * 60 * 1000);
+    if (this.transportEnded) return;
+    const saving = ['saving', 'awaiting-receipt'].includes(this.pending?.phase);
+    this.idle = setTimeout(() => this.close(saving ? 'Final save confirmation did not arrive within eleven minutes. Check the receiver’s save status.' : 'No transfer activity for five minutes. Connection closed.'), saving ? RECEIPT_WAIT_MS : 5 * 60 * 1000);
   }
   async gather(description) {
     await this.pc.setLocalDescription(description);
@@ -224,6 +254,8 @@ export class TransferPeer {
     if (!file || !Number.isSafeInteger(file.size) || file.size < 0 || file.size > MAX_FILE || file.name.length > 255)
       throw Error('Choose one file with a valid browser-reported size.');
     const meta = parseControl(JSON.stringify({ kind: 'file', id: randomId(), name: file.name, size: file.size }));
+    this.localSaveStatus = 'not-started';
+    this.localSaveError = null;
     this.pending = { ...meta, file, phase: 'offered', bytes: 0, acked: 0 };
     this.control(meta);
     this.update({ ...meta, kind: 'offered' });
@@ -257,9 +289,14 @@ export class TransferPeer {
     }
     this.active();
   }
-  async io(work) {
+  async io(work, finalSave = false) {
     let timer;
-    try { return await Promise.race([work, new Promise((_, reject) => { timer = setTimeout(() => reject(Error('Destination write or save stalled for 30 seconds.')), 30000); })]); }
+    const timeout = finalSave ? FINAL_SAVE_TIMEOUT_MS : 30000;
+    try { return await Promise.race([work, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Object.assign(Error(finalSave
+        ? 'All file bytes arrived, but the browser did not confirm the final save within ten minutes. The destination is not confirmed complete; do not rename a .crswap staging file.'
+        : 'Destination write stalled for 30 seconds.'), { name: finalSave ? 'FinalSaveTimeoutError' : 'WriteTimeoutError' })), timeout);
+    })]); }
     finally { clearTimeout(timer); }
   }
   async drain() {
@@ -327,16 +364,22 @@ export class TransferPeer {
       this.active();
       pending.bytes += data.byteLength;
       if (pending.bytes - pending.lastAck >= ACK_INTERVAL || pending.bytes === pending.size) {
-        this.control({ kind: 'ack', id: pending.id, bytes: pending.bytes });
+        if (!this.transportEnded) {
+          try { this.control({ kind: 'ack', id: pending.id, bytes: pending.bytes }); }
+          catch { this.connectionLost('The progress acknowledgement could not reach the sender.'); }
+        }
         pending.lastAck = pending.bytes;
       }
       this.progress(pending, 'Receiving');
+      if (pending.bytes === pending.size) this.update({ kind: 'awaiting-end' });
       return;
     }
     const message = parseControl(data);
     if (message.kind === 'file') {
       if (this.role !== 'receiver' || this.pending) throw Error('Unexpected file offer.');
       this.pending = { ...message, phase: 'offered', bytes: 0 };
+      this.localSaveStatus = 'not-started';
+      this.localSaveError = null;
       this.update({ ...message, kind: 'incoming' });
       return;
     }
@@ -351,11 +394,30 @@ export class TransferPeer {
       this.sendFile(pending).catch(error => this.close(error.message));
     } else if (message.kind === 'done' && this.role === 'receiver' && pending.phase === 'receiving' && pending.bytes === pending.size) {
       pending.phase = 'saving';
-      const result = await this.io(pending.sink.finish());
+      this.localSaveStatus = 'finalizing';
+      this.touch();
+      this.update({ kind: 'finalizing', target: pending.sink.kind || 'unknown' });
+      this.reportDiagnostics();
+      let result;
+      try { result = await this.io(pending.sink.finish(), true); }
+      catch (error) {
+        if (!this.closed) {
+          this.localSaveStatus = 'failed';
+          this.localSaveError = ['AbortError', 'SecurityError', 'NotAllowedError', 'QuotaExceededError', 'NotFoundError', 'NoModificationAllowedError', 'InvalidStateError', 'FinalSaveTimeoutError'].includes(error.name) ? error.name : 'SaveError';
+        }
+        throw Error(`The browser did not complete the final save (${this.localSaveError || 'cancelled'}). ${error.message} A .crswap file is not a confirmed completed download.`);
+      }
       this.active();
-      this.control({ kind: 'received', id: pending.id });
+      this.localSaveStatus = 'completed';
+      let acknowledgementSent = false;
+      if (!this.transportEnded) {
+        try { this.control({ kind: 'received', id: pending.id }); acknowledgementSent = true; }
+        catch { this.connectionLost('The file was saved locally, but its acknowledgement could not reach the sender.'); }
+      }
       this.pending = null;
-      this.update({ kind: 'received', name: pending.name, size: pending.size, ...result });
+      if (this.transportEnded) { this.closed = true; this.abort?.abort(); }
+      this.update({ kind: 'received', name: pending.name, size: pending.size, ...result, acknowledgementSent });
+      this.reportDiagnostics();
     } else if (message.kind === 'received' && this.role === 'sender' && pending.phase === 'awaiting-receipt') {
       this.pending = null;
       this.update({ kind: 'sent', name: pending.name, size: pending.size });
@@ -363,7 +425,7 @@ export class TransferPeer {
   }
   close(reason = 'Connection closed.') {
     if (this.closed) return;
-    this.lastStateBeforeClose = { peer: peerState(this.pc.connectionState), ice: iceState(this.pc.iceConnectionState) };
+    if (!this.transportEnded) this.lastStateBeforeClose = { peer: peerState(this.pc.connectionState), ice: iceState(this.pc.iceConnectionState) };
     this.captureCandidateTypes();
     this.closed = true;
     this.recovering = false;
@@ -372,7 +434,10 @@ export class TransferPeer {
     this.abort?.abort();
     clearTimeout(this.deadline);
     clearTimeout(this.idle);
-    if (this.pending?.phase === 'saving') reason += ' A final save was already in progress; check the selected destination because a complete file may remain.';
+    if (this.pending?.phase === 'saving') {
+      if (this.localSaveStatus === 'finalizing') this.localSaveStatus = 'cancelled';
+      reason += ' A final save was already in progress; check the intended destination because a complete file may remain. Do not treat a .crswap staging file as a completed save.';
+    }
     const sink = this.pending?.sink;
     this.pending = null;
     sink?.abort().catch(() => this.update({ kind: 'cleanup-warning', reason: 'The browser could not confirm destination cleanup. Check the selected file before using it.' }));

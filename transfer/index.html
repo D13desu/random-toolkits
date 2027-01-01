@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/browser/style.css">
   <link rel="stylesheet" href="/viewer/style.css">
   <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.mjs?v=4"></script>
+  <script type="module" src="./app.mjs?v=5"></script>
 </head>
 <body>
   <header class="topbar"><a class="brand" href="/">&gt;_ d0xd <span class="brand-suffix">/ transfer</span></a><nav aria-label="Site"><a href="/">Browser tools</a></nav></header>
@@ -79,6 +79,7 @@
         <div class="viewer-actions"><button id="send" class="primary" type="button" disabled>Offer file</button><button id="accept" class="primary" type="button" disabled>Accept file</button><button id="cancel" type="button" disabled>Cancel and disconnect</button></div>
         <p id="file-info">No file offered.</p>
         <progress id="progress" max="1" value="0" aria-label="File transfer progress"></progress>
+        <p class="description">100% shows byte progress. Wait for the save confirmation before using the file. A Chromium .crswap file is a staging file; do not rename or use it as a completed download.</p>
         <p id="status" role="status" aria-live="polite">Create an invite or open one to begin.</p>
         <button id="save" type="button" disabled>Save received file</button>
         <button id="discard" type="button" disabled>Discard received copy</button>

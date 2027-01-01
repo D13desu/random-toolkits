@@ -45,7 +45,7 @@ function receiver() {
   const events = [], sent = [];
   const peer = Object.create(TransferPeer.prototype);
   Object.assign(peer, { update: event => events.push(event), role: 'receiver', verified: true, closed: false,
-    channel: { readyState: 'open', send: value => sent.push(JSON.parse(value)) }, touch() {} });
+    channel: { readyState: 'open', send: value => sent.push(JSON.parse(value)) }, touch() {}, reportDiagnostics() {} });
   return { peer, events, sent };
 }
 test('receiver requires acceptance, exact byte count and matching transfer identity', async () => {

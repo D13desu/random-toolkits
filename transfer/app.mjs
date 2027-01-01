@@ -1,7 +1,7 @@
-import { decodeSignal, MAX_FILE, MEMORY_LIMIT } from './protocol.mjs?v=4';
-import { TransferPeer } from './peer.mjs?v=4';
-import { DiskSink } from './receive-sink.mjs?v=4';
-import { availableQuota, cleanupTemporaryFiles, createTemporarySink } from './temporary-storage.mjs?v=4';
+import { decodeSignal, MAX_FILE, MEMORY_LIMIT } from './protocol.mjs?v=5';
+import { TransferPeer } from './peer.mjs?v=5';
+import { DiskSink } from './receive-sink.mjs?v=5';
+import { availableQuota, cleanupTemporaryFiles, createTemporarySink } from './temporary-storage.mjs?v=5';
 
 const $ = id => document.getElementById(id);
 const supported = isSecureContext && typeof RTCPeerConnection === 'function' && !!globalThis.crypto?.subtle;
@@ -85,7 +85,20 @@ function update(event) {
   } else if (event.kind === 'progress') {
     $('progress').value = event.size ? event.bytes / event.size : 0;
     status(`${event.direction}: ${format(event.bytes)} of ${format(event.size)}.`);
-  } else if (event.kind === 'waiting') status('All bytes queued. Waiting for the receiver’s acknowledgement.');
+  } else if (event.kind === 'waiting') status('All bytes queued. Waiting for the receiver to finish saving and acknowledge receipt. Keep both tabs open.');
+  else if (event.kind === 'awaiting-end') status('100% of file bytes received. Waiting for end-of-file confirmation; the destination save is not complete.');
+  else if (event.kind === 'finalizing') {
+    $('progress').value = 1;
+    status(event.target === 'disk'
+      ? '100% of file bytes received. Finalizing destination save… Keep this tab open. Browser security checks or storage may take time; the save is not complete yet.'
+      : '100% of file bytes received. Finalizing the received copy… Keep this tab open.');
+  }
+  else if (event.kind === 'finalizing-offline' || event.kind === 'draining-offline') {
+    connectionStatus('Peer disconnected. Finishing already-received data locally; no further bytes can arrive.');
+    status(event.kind === 'finalizing-offline'
+      ? 'Peer disconnected after end-of-file confirmation. Finalizing the local save… Keep this tab open until the result is confirmed.'
+      : 'Peer disconnected. Checking already-received data and end-of-file confirmation before finalizing. The destination save is not complete yet.');
+  }
   else if (event.kind === 'received') {
     releaseFile();
     received = event;
@@ -96,6 +109,10 @@ function update(event) {
     status(event.saved ? 'File received and the destination save completed.' : event.temporary
       ? 'File received into browser temporary storage. Save received file, wait for the download to finish, then discard the temporary copy. Keep this tab open until saved.'
       : 'File received in this browser. Use Save received file to download it.');
+    if (!event.acknowledgementSent) {
+      clearPairing();
+      connectionStatus('Local receipt completed, but acknowledgement could not be sent. The sender may report an interrupted transfer. Create a fresh invite for another file.');
+    }
     refreshStorageInfo();
   } else if (event.kind === 'sent') {
     pending = false;
@@ -104,20 +121,19 @@ function update(event) {
   } else if (event.kind === 'cleanup-warning') {
     status(event.reason, true);
   } else if (event.kind === 'closed') {
-    ready = false;
-    pending = false;
-    verified = false;
-    $('verified').checked = false;
-    $('check').textContent = 'Connection closed';
-    $('invite').value = '';
-    $('answer').value = '';
-    $('copy-invite').disabled = true;
-    $('copy-answer').disabled = true;
+    clearPairing();
     status(event.reason, true);
     connectionStatus(event.reason, true);
     // A fully received file remains saveable until Clear, the next acceptance or page exit.
   }
   controls();
+}
+function clearPairing() {
+  ready = pending = verified = false;
+  $('verified').checked = false;
+  $('check').textContent = 'Connection closed';
+  $('invite').value = $('answer').value = '';
+  $('copy-invite').disabled = $('copy-answer').disabled = true;
 }
 async function action(work) {
   const current = generation;

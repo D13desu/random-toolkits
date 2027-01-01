@@ -1,9 +1,10 @@
-import { MEMORY_LIMIT, ACK_INTERVAL } from './protocol.mjs?v=4';
+import { MEMORY_LIMIT, ACK_INTERVAL } from './protocol.mjs?v=5';
 
 export class MemorySink {
   constructor(size) {
     if (size > MEMORY_LIMIT) throw Error('Files larger than 100 MiB need disk-backed receiving: direct-to-disk or supported browser temporary files.');
     this.parts = [];
+    this.kind = 'memory';
     this.stopped = false;
   }
   async write(data) {
@@ -25,6 +26,7 @@ export class MemorySink {
 export class DiskSink {
   constructor(stream) {
     this.stream = stream;
+    this.kind = 'disk';
     this.stopped = false;
     this.inFlight = Promise.resolve();
     this.parts = [];

@@ -1,5 +1,5 @@
-import { randomId } from './protocol.mjs?v=4';
-import { DiskSink } from './receive-sink.mjs?v=4';
+import { randomId } from './protocol.mjs?v=5';
+import { DiskSink } from './receive-sink.mjs?v=5';
 
 export const TEMP_DIRECTORY = 'd0xd-transfer-tmp-v1';
 const OWN_FILE = /^file-[a-f0-9]{32}\.part$/;
@@ -85,6 +85,7 @@ export async function createTemporarySink(size, storage = navigator.storage, loc
 class TemporarySink extends DiskSink {
   constructor(stream, handle, dispose, size) {
     super(stream);
+    this.kind = 'temporary';
     this.handle = handle;
     this.dispose = dispose;
     this.size = size;
