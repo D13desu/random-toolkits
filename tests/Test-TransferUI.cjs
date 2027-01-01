@@ -162,7 +162,10 @@ const { createHash } = require('node:crypto');
           const stream = await native.createWritable(options);
           return {
             write: async data => { window.__diskWrites++; await stream.write(data); },
-            close: () => stream.close(),
+            close: async () => {
+              await new Promise(resolve => { window.__releaseClose = resolve; });
+              await stream.close();
+            },
             abort: async () => { window.__diskAborted = true; await stream.abort(); }
           };
         } };
@@ -181,6 +184,13 @@ const { createHash } = require('node:crypto');
     await sender.locator('#send').click();
     await receiver.waitForFunction(() => !document.getElementById('accept').disabled);
     await receiver.locator('#accept').click();
+    await receiver.waitForFunction(() => document.getElementById('status').textContent.includes('Finalizing destination save'), null, { timeout: 600000 });
+    assert.equal(await receiver.locator('#progress').getAttribute('value'), '1');
+    assert.equal(await receiver.locator('#save').isDisabled(), true);
+    await sender.waitForFunction(() => document.getElementById('status').textContent.includes('Waiting for the receiver to finish saving'));
+    assert.ok(!(await receiver.locator('#status').innerText()).includes('save completed'));
+    await receiver.waitForFunction(() => typeof window.__releaseClose === 'function');
+    await receiver.evaluate(() => window.__releaseClose());
     const progressLog = setInterval(() => receiver.locator('#status').innerText().then(text => console.log('Large fixture:', text)).catch(() => {}), 15000);
     try {
       await receiver.waitForFunction(() => {
@@ -220,6 +230,36 @@ const { createHash } = require('node:crypto');
     assert.equal(await receiver.locator('#cancel').isDisabled(), false);
     await receiver.locator('#cancel').click();
     console.log('PASS: cancelled destination picker leaves the offer retryable without receiving data');
+    await pair();
+    await receiver.locator('#verified').check();
+    await receiver.locator('#disk').check();
+    await receiver.evaluate(() => {
+      window.showSaveFilePicker = async () => {
+        const directory = await navigator.storage.getDirectory();
+        window.__finalizeHandle = await directory.getFileHandle('offline-save.bin', { create: true });
+        return { createWritable: async options => {
+          const stream = await window.__finalizeHandle.createWritable(options);
+          return { write: data => stream.write(data), abort: () => stream.abort(), close: async () => {
+            await new Promise(resolve => { window.__finishOffline = resolve; });
+            await stream.close();
+          } };
+        } };
+      };
+    });
+    await sender.locator('#file').setInputFiles({ name: 'offline-save.bin', mimeType: 'application/octet-stream', buffer: Buffer.from('local save after disconnect') });
+    await sender.locator('#send').click();
+    await receiver.waitForFunction(() => !document.getElementById('accept').disabled);
+    await receiver.locator('#accept').click();
+    await receiver.waitForFunction(() => typeof window.__finishOffline === 'function');
+    await sender.locator('#cancel').click();
+    await receiver.waitForFunction(() => document.getElementById('status').textContent.includes('Finalizing the local save'));
+    assert.equal(await receiver.locator('#create').isDisabled(), true, 'local save remains active until native close finishes');
+    await receiver.evaluate(() => window.__finishOffline());
+    await receiver.waitForFunction(() => document.getElementById('status').textContent.includes('destination save completed'));
+    assert.match(await receiver.locator('#connection-status').innerText(), /acknowledgement could not be sent/);
+    assert.equal(await receiver.locator('#create').isDisabled(), false);
+    assert.equal(await receiver.evaluate(async () => (await window.__finalizeHandle.getFile()).text()), 'local save after disconnect');
+    console.log('PASS: real channel disconnect during delayed native close still completes and verifies the local file');
     await pair();
     await receiver.locator('#verified').check();
     await receiver.locator('#disk').check();
