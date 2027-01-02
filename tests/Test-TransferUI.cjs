@@ -49,6 +49,7 @@ const { createHash } = require('node:crypto');
     const sender = await senderContext.newPage(), receiver = await receiverContext.newPage();
     async function pair() {
       await sender.goto(base + '/transfer/');
+      await sender.locator('#pair-mode').selectOption('manual');
       assert.equal(await sender.locator('#stun').isChecked(), true, 'public STUN starts enabled');
       await sender.locator('#stun').uncheck(); // Tests use local candidates; do not contact public infrastructure.
       await sender.locator('#create').click();
@@ -415,6 +416,7 @@ const { createHash } = require('node:crypto');
       };
     });
     await relaySettings.goto(base + '/transfer/');
+    await relaySettings.locator('#pair-mode').selectOption('manual');
     await relaySettings.locator('#stun').uncheck();
     await relaySettings.locator('#turn-settings').evaluate(element => { element.open = true; });
     assert.match(await relaySettings.locator('#turn-urls').inputValue(), /turn:turn\.d0xd\.com:3478/);

@@ -25,15 +25,17 @@ jobs:
       - name: Validate file-transfer protocol and real two-browser transfers
         run: |
           export NODE_PATH="$RUNNER_TEMP/transfer-test/node_modules"
-          node --test tests/Test-Transfer.mjs tests/Test-TransferTemporary.mjs tests/Test-TransferConnection.mjs tests/Test-TransferSave.mjs tests/Test-TransferBatch.mjs
+          node --test tests/Test-Transfer.mjs tests/Test-TransferTemporary.mjs tests/Test-TransferConnection.mjs tests/Test-TransferSave.mjs tests/Test-TransferBatch.mjs tests/Test-TransferSignalling.mjs
           export CHROMIUM_PATH="$(node -p "require('playwright').chromium.executablePath()")"
           node tests/Test-TransferUI.cjs
+          node tests/Test-TransferSignallingUI.cjs
       - name: Validate native Firefox large-file receiving and downloads
         run: |
           export NODE_PATH="$RUNNER_TEMP/transfer-test/node_modules"
           export CHROMIUM_PATH="$(node -p "require('playwright').chromium.executablePath()")"
           export FIREFOX_PATH="$(node -p "require('playwright').firefox.executablePath()")"
           node tests/Test-TransferFirefoxUI.cjs
+          TRANSFER_SIGNAL_BROWSER=firefox node tests/Test-TransferSignallingUI.cjs
 
   onedrive-native:
     runs-on: windows-latest
@@ -162,7 +164,7 @@ jobs:
         run: node --test tests/Test-Passwords.mjs
 
       - name: Test browser file-transfer protocol
-        run: node --test tests/Test-Transfer.mjs tests/Test-TransferTemporary.mjs tests/Test-TransferConnection.mjs tests/Test-TransferSave.mjs tests/Test-TransferBatch.mjs
+        run: node --test tests/Test-Transfer.mjs tests/Test-TransferTemporary.mjs tests/Test-TransferConnection.mjs tests/Test-TransferSave.mjs tests/Test-TransferBatch.mjs tests/Test-TransferSignalling.mjs
 
       - name: Test local browser tools
         run: node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs tests/Test-BrowserFileDiff.mjs tests/Test-Subnet.mjs
