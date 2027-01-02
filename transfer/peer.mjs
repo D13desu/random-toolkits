@@ -1,16 +1,21 @@
-import { MAX_FILE, CHUNK, READ_BLOCK, WINDOW, ACK_INTERVAL, FINAL_SAVE_TIMEOUT_MS, RECEIPT_WAIT_MS, VERSION, INVITE_MS, STUN, randomId, validateSignal, encodeSignal, pairingCheck, parseControl } from './protocol.mjs?v=5';
-import { MemorySink } from './receive-sink.mjs?v=5';
-import { DISCONNECT_GRACE_MS, candidateCounts, selectedRoute, peerState, iceState, networkFailure } from './connection-status.mjs?v=5';
+import { MAX_FILE, CHUNK, READ_BLOCK, WINDOW, ACK_INTERVAL, FINAL_SAVE_TIMEOUT_MS, RECEIPT_WAIT_MS, VERSION, INVITE_MS, randomId, validateSignal, encodeSignal, pairingCheck, parseControl } from './protocol.mjs?v=6';
+import { MemorySink } from './receive-sink.mjs?v=6';
+import { DISCONNECT_GRACE_MS, candidateCounts, selectedRoute, peerState, iceState, networkFailure } from './connection-status.mjs?v=6';
+import { batchOffer } from './batch.mjs?v=6';
+import { iceConfiguration } from './ice-config.mjs?v=6';
 
 // One peer, one reliable ordered data channel, one file at a time. No automatic downloads.
 export class TransferPeer {
-  constructor(onUpdate, { stun = true } = {}) {
+  constructor(onUpdate, { stun = true, turn = {} } = {}) {
     this.update = onUpdate;
     this.stun = stun;
+    this.turnConfigured = !!turn.enabled;
+    this.relayOnly = !!turn.relayOnly;
     this.closed = false;
     this.abort = new AbortController();
     this.verified = false;
     this.pending = null;
+    this.batch = null;
     this.transportEnded = false;
     this.localSaveStatus = 'not-started';
     this.localSaveError = null;
@@ -20,7 +25,7 @@ export class TransferPeer {
     this.stateHistory = [];
     this.iceErrorCodes = [];
     this.startedUtc = new Date().toISOString();
-    this.pc = new RTCPeerConnection({ iceServers: stun ? [{ urls: STUN }] : [], iceCandidatePoolSize: 0 });
+    this.pc = new RTCPeerConnection(iceConfiguration(stun, turn));
     this.pc.onconnectionstatechange = () => this.connectionChanged();
     this.pc.oniceconnectionstatechange = () => this.connectionChanged();
     this.pc.onicecandidateerror = event => {
@@ -63,7 +68,7 @@ export class TransferPeer {
   }
   failNetwork(cause) {
     this.networkCause = cause;
-    this.connectionLost(networkFailure(cause, this.channelOpened));
+    this.connectionLost(networkFailure(cause, this.channelOpened, this.turnConfigured));
   }
   connectionLost(reason) {
     if (this.closed || this.transportEnded) return;
@@ -111,7 +116,7 @@ export class TransferPeer {
       transportEndedDuringReceive: this.transportEnded,
       localSaveStatus: this.localSaveStatus, localSaveError: this.localSaveError,
       endCause: this.networkCause || null, lastStateBeforeClose: this.lastStateBeforeClose || null,
-      stunEnabled: this.stun, turnConfigured: false,
+      stunEnabled: this.stun, turnConfigured: this.turnConfigured, relayOnly: this.relayOnly,
       localCandidateTypes: this.localCandidateTypes || null,
       remoteCandidateTypes: this.remoteCandidateTypes || null,
       lastObservedRoute: this.lastRoute || null, iceErrorCodes: this.iceErrorCodes,
@@ -193,12 +198,14 @@ export class TransferPeer {
       this.pc.addEventListener('icegatheringstatechange', changed);
       this.pc.addEventListener('connectionstatechange', changed);
       this.abort.signal.addEventListener('abort', cancelled, { once: true });
-      timer = setTimeout(() => finish(Error('Network candidate discovery timed out. Retry or disable public STUN.')), 15000);
+      timer = setTimeout(() => finish(Error(this.turnConfigured ? 'Network candidate discovery timed out. Check TURN reachability and session credentials, then create a fresh invite.' : 'Network candidate discovery timed out. Retry or disable public STUN.')), this.turnConfigured ? 30000 : 15000);
       changed();
     });
     this.active();
     const sdp = this.pc.localDescription.sdp;
-    if (!/^a=candidate:/m.test(sdp)) throw Error('No network candidates are available. Browser policy, VPN or network restrictions may block direct WebRTC. No relay is configured.');
+    if (!/^a=candidate:/m.test(sdp)) throw Error(this.turnConfigured
+      ? 'No network candidates are available. Check TURN session credentials, relay ports and browser/network policy.'
+      : 'No network candidates are available. Browser policy, VPN or network restrictions may block direct WebRTC. No relay is configured.');
     return sdp;
   }
   async invite() {
@@ -250,15 +257,63 @@ export class TransferPeer {
   offerFile(file) {
     this.active();
     if (this.recovering) throw Error('Wait for the connection to recover before offering a file.');
-    if (this.role !== 'sender' || !this.verified || this.pending) throw Error('Verify pairing and finish the current transfer first.');
+    if (this.role !== 'sender' || !this.verified || this.pending || this.batch) throw Error('Verify pairing and finish the current transfer first.');
     if (!file || !Number.isSafeInteger(file.size) || file.size < 0 || file.size > MAX_FILE || file.name.length > 255)
       throw Error('Choose one file with a valid browser-reported size.');
     const meta = parseControl(JSON.stringify({ kind: 'file', id: randomId(), name: file.name, size: file.size }));
+    this.startOffer(file, meta);
+  }
+  startOffer(file, meta) {
     this.localSaveStatus = 'not-started';
     this.localSaveError = null;
     this.pending = { ...meta, file, phase: 'offered', bytes: 0, acked: 0 };
     this.control(meta);
-    this.update({ ...meta, kind: 'offered' });
+    this.update({ ...meta, kind: 'offered', batch: this.batchInfo() });
+  }
+  async offerFiles(files) {
+    this.active();
+    if (files?.length === 1) return this.offerFile(files[0]);
+    if (this.recovering || this.role !== 'sender' || !this.verified || this.pending || this.batch) throw Error('Verify pairing and finish the current transfer first.');
+    const meta = batchOffer(files);
+    this.batch = { ...meta, files: Array.from(files), index: 0, phase: 'preparing' };
+    this.update({ ...meta, kind: 'batch-preparing' });
+    this.control({ kind: 'batch-start', id: meta.id, count: meta.items.length });
+    // Each control stays below 2 KiB rather than sending a large manifest over
+    // SCTP. Use the same native send-queue backpressure as file chunks.
+    for (const item of meta.items) {
+      await this.waitForConnection(); await this.drain();
+      this.control({ kind: 'batch-item', id: meta.id, item });
+    }
+    this.control({ kind: 'batch-end', id: meta.id });
+    this.batch.phase = 'offered';
+    this.update({ ...meta, kind: 'batch-offered' });
+  }
+  batchInfo() {
+    return this.batch ? { id: this.batch.id, index: this.batch.index, count: this.batch.items.length } : null;
+  }
+  acceptBatch(createSink) {
+    this.active();
+    if (this.recovering || this.role !== 'receiver' || !this.verified || this.pending || this.batch?.phase !== 'offered' || typeof createSink !== 'function')
+      throw Error('Verify pairing before accepting a batch.');
+    this.batch.createSink = createSink;
+    this.batch.phase = 'receiving';
+    this.control({ kind: 'batch-accept', id: this.batch.id });
+    this.update({ kind: 'batch-accepted', count: this.batch.items.length });
+  }
+  async nextBatchFile() {
+    await this.waitForConnection();
+    const batch = this.batch;
+    if (!batch || this.pending) throw Error('Unexpected batch state.');
+    this.startOffer(batch.files[batch.index], { kind: 'file', ...batch.items[batch.index] });
+  }
+  completeBatchFile() {
+    const info = this.batchInfo();
+    if (info) {
+      this.batch.index++;
+      info.complete = this.batch.index === info.count;
+      if (info.complete) this.batch = null;
+    }
+    return info;
   }
   accept(sink) {
     this.active();
@@ -374,13 +429,54 @@ export class TransferPeer {
       if (pending.bytes === pending.size) this.update({ kind: 'awaiting-end' });
       return;
     }
-    const message = parseControl(data);
+    let message = parseControl(data);
+    if (message.kind === 'batch-start') {
+      if (this.role !== 'receiver' || this.pending || this.batch || this.incomingBatch) throw Error('Unexpected batch manifest.');
+      this.incomingBatch = { id: message.id, count: message.count, items: [] };
+      return;
+    }
+    if (this.incomingBatch) {
+      const collecting = this.incomingBatch;
+      if (message.id !== collecting.id) throw Error('Batch identity does not match.');
+      if (message.kind === 'batch-item' && collecting.items.length < collecting.count) { collecting.items.push(message.item); return; }
+      if (message.kind !== 'batch-end' || collecting.items.length !== collecting.count) throw Error('Incomplete or unexpected batch manifest.');
+      message = parseControl(JSON.stringify({ kind: 'batch', id: collecting.id, items: collecting.items }));
+      this.incomingBatch = null;
+    }
+    if (message.kind === 'batch') {
+      if (this.role !== 'receiver' || this.pending || this.batch) throw Error('Unexpected batch offer.');
+      this.batch = { ...message, index: 0, phase: 'offered' };
+      this.update({ ...message, kind: 'batch-incoming' });
+      return;
+    }
+    if (message.kind === 'batch-accept') {
+      if (this.role !== 'sender' || !this.verified || this.pending || this.batch?.phase !== 'offered' || message.id !== this.batch.id)
+        throw Error('Unexpected batch acceptance.');
+      this.batch.phase = 'sending';
+      this.nextBatchFile().catch(error => this.close(error.message));
+      return;
+    }
     if (message.kind === 'file') {
       if (this.role !== 'receiver' || this.pending) throw Error('Unexpected file offer.');
+      if (this.batch) {
+        const expected = this.batch.items[this.batch.index];
+        if (this.batch.phase !== 'receiving' || !expected || ['id', 'name', 'size'].some(key => message[key] !== expected[key]))
+          throw Error('File does not match the approved batch manifest.');
+      }
       this.pending = { ...message, phase: 'offered', bytes: 0 };
       this.localSaveStatus = 'not-started';
       this.localSaveError = null;
-      this.update({ ...message, kind: 'incoming' });
+      this.update({ ...message, kind: 'incoming', batch: this.batchInfo() });
+      if (this.batch) {
+        const selected = this.pending, batch = this.batch;
+        const preparing = Promise.resolve().then(() => batch.createSink(message)).then(async sink => {
+          if (this.closed || this.pending !== selected) { await sink.abort(); throw Error('Batch cancelled while preparing the destination.'); }
+          return sink;
+        });
+        const sink = await this.io(preparing);
+        try { await this.waitForConnection(); this.accept(sink); }
+        catch (error) { await sink.abort(); throw error; }
+      }
       return;
     }
     const pending = this.pending;
@@ -415,12 +511,16 @@ export class TransferPeer {
         catch { this.connectionLost('The file was saved locally, but its acknowledgement could not reach the sender.'); }
       }
       this.pending = null;
+      const batch = this.completeBatchFile();
       if (this.transportEnded) { this.closed = true; this.abort?.abort(); }
-      this.update({ kind: 'received', name: pending.name, size: pending.size, ...result, acknowledgementSent });
+      this.update({ kind: 'received', name: pending.name, size: pending.size, ...result, acknowledgementSent, batch });
+      if (this.transportEnded && this.batch) this.batch = null;
       this.reportDiagnostics();
     } else if (message.kind === 'received' && this.role === 'sender' && pending.phase === 'awaiting-receipt') {
       this.pending = null;
-      this.update({ kind: 'sent', name: pending.name, size: pending.size });
+      const batch = this.completeBatchFile();
+      this.update({ kind: 'sent', name: pending.name, size: pending.size, batch });
+      if (this.batch) this.nextBatchFile().catch(error => this.close(error.message));
     } else throw Error('Unexpected transfer state or incomplete file.');
   }
   close(reason = 'Connection closed.') {
@@ -440,6 +540,8 @@ export class TransferPeer {
     }
     const sink = this.pending?.sink;
     this.pending = null;
+    this.batch = null;
+    this.incomingBatch = null;
     sink?.abort().catch(() => this.update({ kind: 'cleanup-warning', reason: 'The browser could not confirm destination cleanup. Check the selected file before using it.' }));
     this.channel?.close();
     this.pc.close();

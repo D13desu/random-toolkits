@@ -9,25 +9,38 @@
   <link rel="stylesheet" href="/browser/style.css">
   <link rel="stylesheet" href="/viewer/style.css">
   <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.mjs?v=5"></script>
+  <script type="module" src="./app.mjs?v=6"></script>
 </head>
 <body>
   <header class="topbar"><a class="brand" href="/">&gt;_ d0xd <span class="brand-suffix">/ transfer</span></a><nav aria-label="Site"><a href="/">Browser tools</a></nav></header>
   <main>
     <section class="intro">
       <p class="eyebrow">BROWSER FILE TRANSFER</p>
-      <h1>Your file. A direct connection.</h1>
-      <p class="lede">Send a file to another browser over an encrypted WebRTC connection. Share an invite, exchange a reply code, then approve the transfer.</p>
+      <h1>Your files. An encrypted connection.</h1>
+      <p class="lede">Send files to another browser over encrypted WebRTC. Share an invite, exchange a reply code, then approve the transfer.</p>
     </section>
     <section class="transfer-shell">
       <section class="viewer-panel" aria-labelledby="pair-title">
         <div class="viewer-heading"><h2 id="pair-title">1. Pair the browsers</h2><button id="reset" type="button">Disconnect and clear</button></div>
         <p>Keep both tabs open and devices awake. Invites expire after 10 minutes. Share codes privately: they contain connection details and may include IP addresses.</p>
         <label class="check"><input id="stun" type="checkbox" checked> Use public STUN for connections across networks</label>
-        <p class="description">Enabled by default: contacts Google’s STUN service when you create an invite or reply to discover your public address. It does not carry file data. You can turn it off for reachable local networks. Some firewalls and NATs still need a TURN relay; no relay is configured here.</p>
+        <p class="description">Enabled by default: contacts Google’s STUN service when you create an invite or reply to discover your public address. It does not carry file data. You can turn it off for reachable local networks. Optional TURN can relay encrypted traffic when direct connectivity fails.</p>
+        <details id="turn-settings">
+          <summary>TURN relay settings (optional)</summary>
+          <p class="description">Configure before creating the invite or reply. Each browser enters its own session credentials. The relay carries encrypted WebRTC traffic and can observe connection metadata and traffic volume. It does not replace the manual reply code. The page does not persist relay settings or include relay credentials in invites. Use issued credentials, never the coturn shared authentication secret.</p>
+          <label class="check"><input id="turn" type="checkbox"> Use TURN relay when needed</label>
+          <label for="turn-urls">TURN URLs (one per line, up to four)</label>
+          <textarea id="turn-urls" rows="2" maxlength="2048" spellcheck="false" autocomplete="off"></textarea>
+          <div class="pair-grid">
+            <div><label for="turn-user">Session username</label><input id="turn-user" type="text" maxlength="1024" autocomplete="off" spellcheck="false"></div>
+            <div><label for="turn-password">Session password</label><input id="turn-password" type="password" maxlength="1024" autocomplete="off"></div>
+          </div>
+          <label class="check"><input id="relay-only" type="checkbox"> Relay-only test: require TURN in this browser</label>
+          <p class="description">Default URLs use turn.d0xd.com on port 3478 over UDP/TCP. Edit if your deployment uses different ports or TURN over TLS. Username/password fields clear after a peer is created. Connection details show candidate/route types without credentials.</p>
+        </details>
         <div class="pair-grid">
           <section>
-            <h3>Send a file</h3>
+            <h3>Send files</h3>
             <p>Create an invite and send the link to the receiver.</p>
             <button id="create" class="primary" type="button">Create invite link</button>
             <label for="invite">Invite link</label>
@@ -39,7 +52,7 @@
             <button id="connect" type="button" disabled>Connect to receiver</button>
           </section>
           <section>
-            <h3>Receive a file</h3>
+            <h3>Receive files</h3>
             <p>Open the invite link or paste it here. Generate a reply code and send it back to the sender.</p>
             <label for="incoming">Sender’s invite link or code</label>
             <textarea id="incoming" rows="3" maxlength="100352" spellcheck="false" autocomplete="off" placeholder="Paste the sender’s invite"></textarea>
@@ -65,8 +78,8 @@
         <label class="check"><input id="verified" type="checkbox" disabled> I compared the pairing check with the intended person</label>
       </section>
       <section class="viewer-panel" aria-labelledby="file-title">
-        <h2 id="file-title">3. Transfer a file</h2>
-        <p>One file at a time. Disk-backed receiving has no fixed application size cap: browser, filesystem, available space and temporary-storage quota determine what fits. Firefox receives into browser temporary files, then you save the result. Keep both tabs open and devices awake; interrupted transfers cannot resume. The memory fallback is limited to 100 MiB.</p>
+        <h2 id="file-title">3. Transfer files</h2>
+        <p>Select one file or a batch of up to 1,000 files. Review and approve a batch once; files stream one at a time. Chrome/Edge can save a batch inside a new subfolder of your chosen folder. Firefox receives into browser temporary files, then you save each result. Disk-backed receiving has no fixed application size cap: browser, filesystem, available space and temporary-storage quota determine what fits. Keep both tabs open and devices awake; interrupted transfers cannot resume. The memory fallback is limited to 100 MiB for the entire batch.</p>
         <label class="check"><input id="disk" type="checkbox"> Use disk-backed receiving</label>
         <p id="disk-help" class="description"></p>
         <section id="temporary-options" hidden aria-label="Browser temporary storage">
@@ -74,9 +87,17 @@
           <div class="viewer-actions"><button id="persist" type="button">Request persistent browser storage</button><button id="cleanup-temp" type="button">Clear unused temporary files</button></div>
         </section>
         <p id="storage-status" role="status"></p>
-        <label for="file">File to send</label>
-        <input id="file" type="file" disabled>
-        <div class="viewer-actions"><button id="send" class="primary" type="button" disabled>Offer file</button><button id="accept" class="primary" type="button" disabled>Accept file</button><button id="cancel" type="button" disabled>Cancel and disconnect</button></div>
+        <label for="file">Files to send</label>
+        <input id="file" type="file" multiple disabled>
+        <div class="viewer-actions"><button id="send" class="primary" type="button" disabled>Offer files</button><button id="accept" class="primary" type="button" disabled>Accept file / batch</button><button id="cancel" type="button" disabled>Cancel and disconnect</button></div>
+        <section id="batch-view" hidden aria-label="Batch review and results">
+          <h3>Batch files</h3>
+          <p id="batch-status" role="status"></p>
+          <ul id="batch-manifest" class="file-list"></ul>
+          <p class="description">Names are sanitized; duplicates get a numbered suffix. Direct saves use a new batch subfolder and do not replace existing files. Temporary/memory results remain here until discarded, Clear, a new acceptance or page exit. Wait for downloads to finish before discarding their source.</p>
+          <ul id="received-files" class="file-list" aria-label="Received batch files"></ul>
+          <button id="discard-batch" type="button" disabled>Discard received batch copies</button>
+        </section>
         <p id="file-info">No file offered.</p>
         <progress id="progress" max="1" value="0" aria-label="File transfer progress"></progress>
         <p class="description">100% shows byte progress. Wait for the save confirmation before using the file. A Chromium .crswap file is a staging file; do not rename or use it as a completed download.</p>
@@ -85,7 +106,7 @@
         <button id="discard" type="button" disabled>Discard received copy</button>
         <p id="copy-status" role="status"></p>
       </section>
-      <p class="viewer-limits">No signalling server, file upload server, account or analytics. This site serves the application; WebRTC sends file bytes directly to your peer. Temporary-file receiving uses this browser’s local site storage until saved and discarded. Cleanup after a crash or tab close is best-effort and retried on a later visit. Pairing is manual and network compatibility varies. Closing either tab ends the connection. Received files are untrusted: saving does not scan or make them safe to open. <a href="./README.md">Help and limits</a></p>
+      <p class="viewer-limits">No signalling server, file upload server, account or analytics. This site serves the application; WebRTC sends encrypted bytes to your peer, directly or through your configured TURN relay. Temporary-file receiving uses this browser’s local site storage until saved and discarded. Cleanup after a crash or tab close is best-effort and retried on a later visit. Pairing is manual and network compatibility varies. Closing either tab ends the connection. Received files are untrusted: saving does not scan or make them safe to open. <a href="./README.md">Help and limits</a></p>
     </section>
   </main>
 </body>

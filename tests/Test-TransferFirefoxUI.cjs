@@ -123,6 +123,28 @@ async function hashFile(file) {
     await receiver.locator('#discard').click();
     await waitFiles(receiver, 0);
     console.log('PASS: Chrome to Firefox native temporary-file transfer, download, discard and active-tab protection');
+    const batchInputs = [
+      { name: 'batch.txt', mimeType: 'text/plain', buffer: Buffer.from('Firefox batch one') },
+      { name: 'batch.txt', mimeType: 'text/plain', buffer: Buffer.from('Firefox batch two') },
+      { name: 'batch-empty', mimeType: 'text/plain', buffer: Buffer.alloc(0) }
+    ];
+    await offer(sender, batchInputs);
+    assert.equal(await receiver.locator('#batch-manifest li').count(), 3);
+    await receiver.locator('#accept').click();
+    await sender.waitForFunction(() => document.getElementById('status').textContent.includes('Batch complete'));
+    await waitFiles(receiver, 3);
+    await other.locator('#cleanup-temp').click();
+    await waitFiles(receiver, 3);
+    for (let index = 0; index < batchInputs.length; index++) {
+      const result = receiver.waitForEvent('download');
+      await receiver.locator('#received-files li').nth(index).getByRole('button', { name: 'Save file', exact: true }).click();
+      const download = await result;
+      assert.equal(download.suggestedFilename(), ['batch.txt', 'batch (2).txt', 'batch-empty'][index]);
+      assert.deepEqual(await fs.readFile(await download.path()), batchInputs[index].buffer);
+    }
+    await receiver.locator('#discard-batch').click();
+    await waitFiles(receiver, 0);
+    console.log('PASS: one-approval native Firefox batch, protected temporary copies, duplicate/empty names and byte-verified downloads');
 
     const firefoxSender = await ff.newPage();
     await pair(firefoxSender);

@@ -125,6 +125,32 @@ const { createHash } = require('node:crypto');
     const emptyPromise = receiver.waitForEvent('download');
     await receiver.locator('#save').click();
     assert.equal((await fs.readFile(await (await emptyPromise).path())).length, 0);
+    // A single approval covers the manifest; memory results remain individually
+    // downloadable instead of being silently replaced by the next batch file.
+    const batchInputs = [
+      { name: 'same.txt', mimeType: 'text/plain', buffer: Buffer.from('batch first') },
+      { name: 'same.txt', mimeType: 'text/plain', buffer: Buffer.from('batch second') },
+      { name: 'empty.txt', mimeType: 'text/plain', buffer: Buffer.alloc(0) }
+    ];
+    await sender.locator('#file').setInputFiles(batchInputs);
+    await sender.locator('#send').click();
+    await receiver.waitForFunction(() => !document.getElementById('accept').disabled);
+    assert.equal(await receiver.locator('#batch-manifest li').count(), 3);
+    assert.equal(await receiver.locator('#received-files li').count(), 0);
+    await receiver.locator('#accept').click();
+    await sender.waitForFunction(() => document.getElementById('status').textContent.includes('Batch complete'));
+    assert.equal(await receiver.locator('#received-files li').count(), 3);
+    assert.match(await receiver.locator('#batch-status').innerText(), /3 of 3.*batch complete/);
+    for (let index = 0; index < batchInputs.length; index++) {
+      const saved = receiver.waitForEvent('download');
+      await receiver.locator('#received-files li').nth(index).getByRole('button', { name: 'Save file', exact: true }).click();
+      const file = await saved;
+      assert.equal(file.suggestedFilename(), ['same.txt', 'same (2).txt', 'empty.txt'][index]);
+      assert.deepEqual(await fs.readFile(await file.path()), batchInputs[index].buffer);
+    }
+    await receiver.locator('#discard-batch').click();
+    assert.equal(await receiver.locator('#received-files li').count(), 0);
+    console.log('PASS: one-approval memory batch, duplicate names, empty file and individual byte-verified downloads');
     // Reject without receiving a third file; cancellation closes both peers.
     await sender.locator('#file').setInputFiles({ name: 'decline.txt', mimeType: 'text/plain', buffer: Buffer.from('not accepted') });
     await sender.locator('#send').click();
@@ -220,6 +246,38 @@ const { createHash } = require('node:crypto');
     } finally { await input.close(); }
     assert.deepEqual(actual.hashes, expected);
     console.log(`PASS: ${largeSize} byte real WebRTC disk transfer with complete block-by-block SHA-256 verification; no full-file memory buffer`);
+    await receiver.evaluate(async () => {
+      window.__batchParent = await (await navigator.storage.getDirectory()).getDirectoryHandle('batch-destination', { create: true });
+      const existing = await window.__batchParent.getFileHandle('unrelated.txt', { create: true });
+      const writer = await existing.createWritable(); await writer.write('preserve me'); await writer.close();
+      window.__directoryCancelled = true;
+      window.showDirectoryPicker = async () => {
+        if (window.__directoryCancelled) throw new DOMException('Dismissed', 'AbortError');
+        return window.__batchParent;
+      };
+    });
+    await sender.locator('#file').setInputFiles(batchInputs);
+    await sender.locator('#send').click();
+    await receiver.waitForFunction(() => !document.getElementById('accept').disabled);
+    await receiver.locator('#accept').click();
+    await receiver.waitForFunction(() => document.getElementById('status').textContent.includes('selection cancelled'));
+    assert.equal(await receiver.evaluate(async () => Array.fromAsync(window.__batchParent.keys()).then(x => x.length)), 1);
+    await receiver.evaluate(() => { window.__directoryCancelled = false; });
+    await receiver.locator('#accept').click();
+    await sender.waitForFunction(() => document.getElementById('status').textContent.includes('Batch complete'));
+    assert.equal(await receiver.locator('#received-files li').count(), 3);
+    assert.equal(await receiver.locator('#received-files button').count(), 0, 'native folder saves need no second download');
+    const nativeBatch = await receiver.evaluate(async () => {
+      const parent = window.__batchParent;
+      const folders = (await Array.fromAsync(parent.keys())).filter(name => name.startsWith('d0xd-transfer-'));
+      const folder = await parent.getDirectoryHandle(folders[0]), result = {};
+      for await (const [name, handle] of folder.entries()) result[name] = await (await handle.getFile()).text();
+      return { folderCount: folders.length, result, original: await (await (await parent.getFileHandle('unrelated.txt')).getFile()).text() };
+    });
+    assert.equal(nativeBatch.folderCount, 1);
+    assert.deepEqual(nativeBatch.result, { 'same.txt': 'batch first', 'same (2).txt': 'batch second', 'empty.txt': '' });
+    assert.equal(nativeBatch.original, 'preserve me');
+    console.log('PASS: one-approval native folder batch, dismissed picker retry, duplicate names and existing-file preservation');
     // Failed/dismissed picker must not accept the file or disconnect the pair.
     await receiver.evaluate(() => { window.showSaveFilePicker = async () => { throw new DOMException('Dismissed', 'AbortError'); }; });
     await sender.locator('#file').setInputFiles({ name: 'not-written.bin', mimeType: 'application/octet-stream', buffer: Buffer.from('cancel picker') });
@@ -301,6 +359,21 @@ const { createHash } = require('node:crypto');
     assert.equal(await receiver.evaluate(async () => (await window.__diskHandle.getFile()).text()), 'existing destination');
     await sender.waitForFunction(() => document.getElementById('cancel').disabled);
     console.log('PASS: disk cancellation aborts pending writes and preserves an existing destination');
+    await pair();
+    await receiver.locator('#verified').check();
+    const oversized = [];
+    for (let index = 0; index < 2; index++) {
+      const file = path.join(fixtureDirectory, `memory-batch-${index}.bin`), handle = await fs.open(file, 'w');
+      await handle.truncate(60 * 1024 * 1024); await handle.close(); oversized.push(file);
+    }
+    await sender.locator('#file').setInputFiles(oversized); await sender.locator('#send').click();
+    await receiver.waitForFunction(() => !document.getElementById('accept').disabled);
+    await receiver.locator('#accept').click();
+    await receiver.waitForFunction(() => document.getElementById('status').textContent.includes('entire batch must fit'));
+    assert.equal(await receiver.locator('#received-files li').count(), 0);
+    assert.equal(await receiver.locator('#accept').isDisabled(), false, 'storage choice can be corrected before approval');
+    await receiver.locator('#cancel').click();
+    console.log('PASS: aggregate memory limit rejects a batch before accepting any bytes');
     // Small mobile viewport and unsupported/invalid signalling errors.
     await sender.locator('#reset').click();
     await sender.setViewportSize({ width: 390, height: 844 });
@@ -328,6 +401,51 @@ const { createHash } = require('node:crypto');
     assert.equal(failure.turnConfigured, false);
     await sender.locator('#connection-details').evaluate(element => { element.open = true; });
     await sender.screenshot({ path: '/tmp/browser-transfer-connection-details.png', fullPage: true });
+    // Test only configuration plumbing and secrecy. Strip TURN from the native
+    // test connection so no real relay service or synthetic login is contacted.
+    const relaySettings = await senderContext.newPage();
+    await relaySettings.addInitScript(() => {
+      const Native = window.RTCPeerConnection;
+      window.__turnConfigurations = [];
+      window.RTCPeerConnection = class extends Native {
+        constructor(config) {
+          window.__turnConfigurations.push(config);
+          super({ ...config, iceServers: [], iceTransportPolicy: 'all' });
+        }
+      };
+    });
+    await relaySettings.goto(base + '/transfer/');
+    await relaySettings.locator('#stun').uncheck();
+    await relaySettings.locator('#turn-settings').evaluate(element => { element.open = true; });
+    assert.match(await relaySettings.locator('#turn-urls').inputValue(), /turn:turn\.d0xd\.com:3478/);
+    await relaySettings.locator('#relay-only').check();
+    assert.equal(await relaySettings.locator('#turn').isChecked(), true);
+    await relaySettings.locator('#create').click();
+    await relaySettings.waitForFunction(() => document.getElementById('status').textContent.includes('TURN username and password'));
+    assert.equal(await relaySettings.evaluate(() => window.__turnConfigurations.length), 0);
+    await relaySettings.locator('#turn-user').fill('synthetic-turn-user');
+    await relaySettings.locator('#turn-password').fill('synthetic-turn-password');
+    await relaySettings.locator('#create').click();
+    await relaySettings.waitForFunction(() => document.getElementById('invite').value.length > 10);
+    assert.equal(await relaySettings.locator('#turn-user').inputValue(), '');
+    assert.equal(await relaySettings.locator('#turn-password').inputValue(), '');
+    const relay = await relaySettings.evaluate(() => {
+      const invite = document.getElementById('invite').value, code = new URL(invite).hash.slice(8);
+      const signalText = new TextDecoder().decode(Uint8Array.from(atob(code.replaceAll('-', '+').replaceAll('_', '/')), char => char.charCodeAt(0)));
+      return { config: window.__turnConfigurations[0], invite, signalText,
+        diagnostics: document.getElementById('connection-info').textContent, storage: [localStorage.length, sessionStorage.length] };
+    });
+    assert.equal(relay.config.iceTransportPolicy, 'relay');
+    assert.equal(relay.config.iceServers[0].username, 'synthetic-turn-user');
+    assert.equal(relay.config.iceServers[0].credential, 'synthetic-turn-password');
+    assert.equal(JSON.parse(relay.diagnostics).turnConfigured, true);
+    for (const secret of ['synthetic-turn-user', 'synthetic-turn-password']) {
+      assert.ok(!relay.invite.includes(secret)); assert.ok(!relay.diagnostics.includes(secret));
+      assert.ok(!relay.signalText.includes(secret), 'decoded signalling must exclude relay login details');
+    }
+    assert.deepEqual(relay.storage, [0, 0]);
+    await relaySettings.locator('#reset').click(); await relaySettings.close();
+    console.log('PASS: TURN UI validation, relay-only config and credential exclusion (no real TURN connection)');
     const unsupported = await senderContext.newPage();
     await unsupported.addInitScript(() => { window.RTCPeerConnection = undefined; });
     await unsupported.goto(base + '/transfer/');

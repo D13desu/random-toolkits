@@ -28,10 +28,12 @@ export function selectedRoute(stats) {
     protocol: known(local?.protocol, ['udp', 'tcp'])
   };
 }
-export function networkFailure(cause, opened) {
+export function networkFailure(cause, opened, turnConfigured = false) {
   const detail = cause === 'disconnected-timeout'
     ? 'The connection stayed disconnected for 15 seconds.'
-    : cause === 'establishment-timeout' ? 'A direct connection was not established within 60 seconds.'
+    : cause === 'establishment-timeout' ? 'A connection was not established within 60 seconds.'
       : 'The browser reported an ICE/peer connection failure.';
-  return `${opened ? 'The established connection was lost.' : 'Pairing failed before the file channel opened.'} ${detail} Keep both tabs active and try a fresh invite. Trying the same Wi-Fi can help isolate a network restriction. Some mobile, VPN or corporate networks require a TURN relay; no relay is configured here.`;
+  return `${opened ? 'The established connection was lost.' : 'Pairing failed before the file channel opened.'} ${detail} Keep both tabs active and try a fresh invite. ${turnConfigured
+    ? 'TURN is configured in this browser. Check the relay service, credential validity and allowed TURN/relay ports. Configuration alone does not prove a relay was available; review candidate types and discovery error codes.'
+    : 'Trying the same Wi-Fi can help isolate a network restriction. Some mobile, VPN or corporate networks require a TURN relay; no relay is configured here.'}`;
 }
