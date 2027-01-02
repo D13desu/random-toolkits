@@ -8,7 +8,9 @@ export const WINDOW = 4 * 1024 * 1024;
 export const ACK_INTERVAL = 256 * 1024;
 export const FINAL_SAVE_TIMEOUT_MS = 10 * 60 * 1000;
 export const RECEIPT_WAIT_MS = FINAL_SAVE_TIMEOUT_MS + 60000;
-export const VERSION = 2;
+export const VERSION = 3;
+export const MAX_BATCH_FILES = 1000;
+export const MAX_CONTROL_TEXT = 512 * 1024;
 export const MAX_CODE = 96 * 1024;
 export const INVITE_MS = 10 * 60 * 1000;
 export const STUN = 'stun:stun.l.google.com:19302';
@@ -64,10 +66,33 @@ export function safeName(name) {
   return cleaned && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(cleaned) ? cleaned : 'received-file';
 }
 export function parseControl(text) {
-  if (typeof text !== 'string' || text.length > 2048) throw Error('Invalid control message size.');
+  if (typeof text !== 'string' || text.length > MAX_CONTROL_TEXT) throw Error('Invalid control message size.');
   const value = JSON.parse(text);
-  if (!value || !['file', 'accept', 'ack', 'done', 'received'].includes(value.kind) || !/^[a-f0-9]{32}$/.test(value.id))
+  if (!value || !['file', 'accept', 'ack', 'done', 'received', 'batch', 'batch-start', 'batch-item', 'batch-end', 'batch-accept'].includes(value.kind) || !/^[a-f0-9]{32}$/.test(value.id))
     throw Error('Invalid transfer message.');
+  if (value.kind === 'batch') {
+    if (!Array.isArray(value.items) || value.items.length < 2 || value.items.length > MAX_BATCH_FILES) throw Error(`Choose between 2 and ${MAX_BATCH_FILES} files per batch.`);
+    const ids = new Set([value.id]), names = new Set();
+    let size = 0;
+    const items = value.items.map(item => {
+      const file = parseControl(JSON.stringify({ ...item, kind: 'file' }));
+      const nameKey = file.name.normalize('NFC').toUpperCase();
+      if (ids.has(file.id) || names.has(nameKey)) throw Error('Duplicate file identity or destination name in batch.');
+      ids.add(file.id); names.add(nameKey); size += file.size;
+      if (!Number.isSafeInteger(size)) throw Error('Batch byte count exceeds the safe counter range.');
+      return { id: file.id, name: file.name, size: file.size };
+    });
+    return { kind: 'batch', id: value.id, items, size };
+  }
+  if (text.length > 2048) throw Error('Invalid control message size.');
+  if (value.kind === 'batch-start') {
+    if (!Number.isInteger(value.count) || value.count < 2 || value.count > MAX_BATCH_FILES) throw Error('Invalid batch file count.');
+    return { kind: value.kind, id: value.id, count: value.count };
+  }
+  if (value.kind === 'batch-item') {
+    const item = parseControl(JSON.stringify({ ...value.item, kind: 'file' }));
+    return { kind: value.kind, id: value.id, item: { id: item.id, name: item.name, size: item.size } };
+  }
   if (value.kind === 'file') {
     if (typeof value.name !== 'string' || !value.name.length || value.name.length > 255 ||
         !Number.isSafeInteger(value.size) || value.size < 0 || value.size > MAX_FILE)
