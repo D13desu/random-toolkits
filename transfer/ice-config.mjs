@@ -1,4 +1,4 @@
-import { STUN } from './protocol.mjs?v=6';
+import { STUN } from './protocol.mjs?v=7';
 
 export const DEFAULT_TURN_URLS = 'turn:turn.d0xd.com:3478?transport=udp\nturn:turn.d0xd.com:3478?transport=tcp';
 

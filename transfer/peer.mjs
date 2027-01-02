@@ -1,8 +1,8 @@
-import { MAX_FILE, CHUNK, READ_BLOCK, WINDOW, ACK_INTERVAL, FINAL_SAVE_TIMEOUT_MS, RECEIPT_WAIT_MS, VERSION, INVITE_MS, randomId, validateSignal, encodeSignal, pairingCheck, parseControl } from './protocol.mjs?v=6';
-import { MemorySink } from './receive-sink.mjs?v=6';
-import { DISCONNECT_GRACE_MS, candidateCounts, selectedRoute, peerState, iceState, networkFailure } from './connection-status.mjs?v=6';
-import { batchOffer } from './batch.mjs?v=6';
-import { iceConfiguration } from './ice-config.mjs?v=6';
+import { MAX_FILE, CHUNK, READ_BLOCK, WINDOW, ACK_INTERVAL, FINAL_SAVE_TIMEOUT_MS, RECEIPT_WAIT_MS, VERSION, INVITE_MS, randomId, validateSignal, encodeSignal, pairingCheck, parseControl } from './protocol.mjs?v=7';
+import { MemorySink } from './receive-sink.mjs?v=7';
+import { DISCONNECT_GRACE_MS, candidateCounts, selectedRoute, peerState, iceState, networkFailure } from './connection-status.mjs?v=7';
+import { batchOffer } from './batch.mjs?v=7';
+import { iceConfiguration } from './ice-config.mjs?v=7';
 
 // One peer, one reliable ordered data channel, one file at a time. No automatic downloads.
 export class TransferPeer {
@@ -208,10 +208,9 @@ export class TransferPeer {
       : 'No network candidates are available. Browser policy, VPN or network restrictions may block direct WebRTC. No relay is configured.');
     return sdp;
   }
-  async invite() {
+  async invite(expires = Date.now() + INVITE_MS) {
     this.role = 'sender';
     this.watchChannel(this.pc.createDataChannel(`d0xd-file-v${VERSION}`, { ordered: true }));
-    const expires = Date.now() + INVITE_MS;
     const sdp = await this.gather(await this.pc.createOffer());
     this.offer = validateSignal({ v: VERSION, id: randomId(), expires, type: 'offer', sdp, stun: this.stun });
     return encodeSignal(this.offer);

@@ -1,0 +1,25 @@
+[Unit]
+Description=d0xd browser transfer signalling
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+EnvironmentFile=/etc/d0xd-signal.env
+WorkingDirectory=/opt/d0xd-signal
+ExecStart=/usr/bin/node /opt/d0xd-signal/transfer/signalling/server.mjs
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=256M
+LimitNOFILE=1024
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

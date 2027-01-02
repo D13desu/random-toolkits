@@ -61,6 +61,7 @@ async function hashFile(file) {
     }
     async function pair(source = sender) {
       await source.goto(base + '/transfer/');
+      await source.locator('#pair-mode').selectOption('manual');
       await source.locator('#stun').uncheck();
       await source.locator('#create').click();
       await source.waitForFunction(() => document.getElementById('invite').value.includes('#invite='));

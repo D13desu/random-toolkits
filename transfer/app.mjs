@@ -1,9 +1,10 @@
-import { decodeSignal, MAX_FILE, MEMORY_LIMIT, MAX_BATCH_FILES } from './protocol.mjs?v=6';
-import { TransferPeer } from './peer.mjs?v=6';
-import { DiskSink, MemorySink } from './receive-sink.mjs?v=6';
-import { availableQuota, checkQuota, cleanupTemporaryFiles, createTemporarySink } from './temporary-storage.mjs?v=6';
-import { directoryBatch } from './batch.mjs?v=6';
-import { DEFAULT_TURN_URLS } from './ice-config.mjs?v=6';
+import { decodeSignal, MAX_FILE, MEMORY_LIMIT, MAX_BATCH_FILES } from './protocol.mjs?v=7';
+import { TransferPeer } from './peer.mjs?v=7';
+import { DiskSink, MemorySink } from './receive-sink.mjs?v=7';
+import { availableQuota, checkQuota, cleanupTemporaryFiles, createTemporarySink } from './temporary-storage.mjs?v=7';
+import { directoryBatch } from './batch.mjs?v=7';
+import { DEFAULT_TURN_URLS } from './ice-config.mjs?v=7';
+import { SignallingClient, parseRoomLink, roomFragment } from './signalling.mjs?v=7';
 
 const $ = id => document.getElementById(id);
 const supported = isSecureContext && typeof RTCPeerConnection === 'function' && !!globalThis.crypto?.subtle;
@@ -14,6 +15,8 @@ let peer, received, objectUrl, role, verified = false, busy = false, pending = f
 let choosingDestination = false;
 let diagnosticText = '';
 let batchResults = [];
+let signalling;
+const automatic = () => $('pair-mode').value === 'automatic';
 const format = bytes => {
   const power = bytes ? Math.min(5, Math.floor(Math.log(bytes) / Math.log(1024))) : 0;
   return `${(bytes / 1024 ** power).toFixed(power ? 2 : 0)} ${['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'][power]} (${bytes.toLocaleString()} bytes)`;
@@ -88,9 +91,12 @@ async function clearUnusedTemporaryFiles(reportEmpty = false) {
 }
 function controls() {
   const active = peer && !peer.closed;
+  const pairing = signalling && !signalling.closed;
   const transferring = !!(peer?.pending || peer?.batch);
-  $('create').disabled = !supported || !!active || busy;
-  $('join').disabled = !supported || !!active || busy;
+  $('create').disabled = !supported || !!active || !!pairing || busy;
+  $('join').disabled = !supported || !!active || !!pairing || busy;
+  $('pair-mode').disabled = !!active || !!pairing || busy;
+  $('signal-key').disabled = !!active || !!pairing || busy;
   $('stun').disabled = !!active || busy;
   for (const id of ['turn', 'turn-urls', 'turn-user', 'turn-password', 'relay-only']) $(id).disabled = !!active || busy;
   $('connect').disabled = !active || role !== 'sender' || !peer.offer || !!peer.answer || busy;
@@ -102,7 +108,7 @@ function controls() {
   $('disk').disabled = !diskSupported || choosingDestination || !!receiving;
   $('persist').disabled = !temporarySupported || !navigator.storage.persist || choosingDestination || !!receiving;
   $('cleanup-temp').disabled = !temporarySupported || choosingDestination;
-  $('cancel').disabled = !active;
+  $('cancel').disabled = !active && !pairing;
 }
 function update(event) {
   if (event.kind === 'diagnostics') {
@@ -194,6 +200,7 @@ function update(event) {
   } else if (event.kind === 'cleanup-warning') {
     status(event.reason, true);
   } else if (event.kind === 'closed') {
+    signalling?.close();
     clearPairing();
     if (!$('batch-view').hidden) $('batch-status').textContent += $('batch-status').dataset.complete === 'true'
       ? ' · connection closed' : ' · batch interrupted; completed results remain available';
@@ -218,12 +225,15 @@ async function action(work) {
   catch (error) { if (current === generation) { peer?.close(error.message); status(error.message, true); } }
   finally { if (current === generation) { busy = false; controls(); } }
 }
-function newPeer(nextRole) {
+function newPeer(nextRole, { serverTurn, stunValue } = {}) {
   role = nextRole;
   const current = generation;
+  if (typeof stunValue === 'boolean') $('stun').checked = stunValue;
+  const useIssued = serverTurn && !($('turn').checked && ($('turn-user').value || $('turn-password').value));
   peer = new TransferPeer(event => { if (current === generation) update(event); }, {
     stun: $('stun').checked,
-    turn: { enabled: $('turn').checked, urls: $('turn-urls').value, username: $('turn-user').value, credential: $('turn-password').value, relayOnly: $('relay-only').checked }
+    turn: useIssued ? { ...serverTurn, relayOnly: $('relay-only').checked }
+      : { enabled: $('turn').checked, urls: $('turn-urls').value, username: $('turn-user').value, credential: $('turn-password').value, relayOnly: $('relay-only').checked }
   });
   $('turn-user').value = $('turn-password').value = '';
   peer.reportDiagnostics();
@@ -231,6 +241,7 @@ function newPeer(nextRole) {
 }
 function reset() {
   generation++;
+  signalling?.close(); signalling = undefined;
   peer?.close();
   peer = undefined;
   releaseFile();
@@ -252,11 +263,36 @@ function reset() {
   $('batch-manifest').replaceChildren();
   $('batch-status').textContent = '';
   $('turn-user').value = $('turn-password').value = '';
+  $('signal-key').value = '';
   $('copy-invite').disabled = $('copy-answer').disabled = true;
   status('Create an invite or open one to begin.');
   controls();
 }
 $('create').onclick = () => action(async current => {
+  if (automatic()) {
+    const channel = signalling = new SignallingClient();
+    controls(); status('Creating a temporary pairing room…');
+    try {
+      const key = $('signal-key').value; $('signal-key').value = '';
+      const room = await channel.create(key);
+      if (current !== generation || channel.closed) return;
+      const selectedPeer = newPeer('sender', { serverTurn: room.turn });
+      status('Discovering connection candidates…');
+      await selectedPeer.invite(room.expires);
+      if (current !== generation || channel.closed) return;
+      await channel.publish(selectedPeer.offer);
+      if (current !== generation || channel.closed) return;
+      const link = new URL(location.pathname, location.origin); link.hash = roomFragment(room);
+      $('invite').value = link.href; $('copy-invite').disabled = false;
+      status('Invite ready. Share it privately. Waiting for the receiver to connect; no reply code is needed.');
+      const answer = await channel.waitAnswer();
+      if (current !== generation || channel.closed) return;
+      await selectedPeer.connect(answer);
+      channel.finish();
+      if (!ready) status('Receiver joined. Connecting browsers…');
+    } catch (error) { channel.close(); throw error; }
+    return;
+  }
   status('Discovering connection candidates…');
   const code = await newPeer('sender').invite();
   if (current !== generation) return;
@@ -267,6 +303,24 @@ $('create').onclick = () => action(async current => {
   status('Invite ready. Send it privately, then paste the receiver’s reply code.');
 });
 $('join').onclick = () => action(async current => {
+  if (automatic()) {
+    const invite = parseRoomLink($('incoming').value);
+    const channel = signalling = new SignallingClient();
+    controls(); status('Claiming this single-use invite…');
+    try {
+      const room = await channel.join(invite);
+      $('incoming').value = '';
+      if (current !== generation || channel.closed) return;
+      const selectedPeer = newPeer('receiver', { serverTurn: room.turn, stunValue: room.offer.stun });
+      status('Exchanging connection details automatically…');
+      await selectedPeer.join(room.offer);
+      if (current !== generation || channel.closed) return;
+      await channel.answer(selectedPeer.answer);
+      channel.finish();
+      if (!ready) status('Connection details exchanged. Connecting browsers…');
+    } catch (error) { channel.close(); throw error; }
+    return;
+  }
   const offer = decodeSignal($('incoming').value);
   if (offer.type !== 'offer') throw Error('Paste the sender’s invite, not a reply code.');
   if (offer.stun !== $('stun').checked) throw Error(`This invite ${offer.stun ? 'uses' : 'does not use'} public STUN. Match the checkbox before creating the reply.`);
@@ -351,7 +405,11 @@ $('accept').onclick = async () => {
     if (current === generation && selectedPeer === peer) { choosingDestination = false; controls(); }
   }
 };
-$('cancel').onclick = () => peer?.close('Transfer cancelled and connection closed. Incomplete memory data was discarded; pending destination writes will be aborted where possible.');
+$('cancel').onclick = () => {
+  signalling?.close();
+  if (peer && !peer.closed) peer.close('Transfer cancelled and connection closed. Incomplete memory data was discarded; pending destination writes will be aborted where possible.');
+  else { status('Pairing cancelled. Create a fresh invite to retry.'); controls(); }
+};
 $('reset').onclick = reset;
 for (const [button, field] of [['copy-invite', 'invite'], ['copy-answer', 'answer']]) $(button).onclick = async () => {
   try { await navigator.clipboard.writeText($(field).value); $('copy-status').textContent = 'Copied. Share privately with your intended peer.'; }
@@ -398,11 +456,27 @@ function loadInvite() {
   if (!fragment) return;
   reset();
   history.replaceState(null, '', location.pathname + location.search);
-  if (fragment.startsWith('#invite=') && fragment.length <= 100352) {
+  if (fragment.startsWith('#room=')) {
+    $('pair-mode').value = 'automatic'; pairingMode();
+    try { parseRoomLink(fragment); $('incoming').value = fragment; status('Invite loaded. Select Connect to sender to join; no reply code is needed.'); }
+    catch (error) { status(error.message, true); }
+  } else if (fragment.startsWith('#invite=') && fragment.length <= 100352) {
+    $('pair-mode').value = 'manual'; pairingMode();
     $('incoming').value = fragment;
     status('Invite loaded. Review the network option, then create a reply code.');
   } else status('Invalid invite link. Ask for a fresh invite.', true);
 }
+function pairingMode() {
+  for (const element of document.querySelectorAll('[data-manual-pairing]')) element.hidden = automatic();
+  $('signal-key-section').hidden = !automatic();
+  $('join').textContent = automatic() ? 'Connect to sender' : 'Create reply code';
+  $('link-help').textContent = automatic() ? 'Single-use link, valid for ten minutes. Share it privately with the intended receiver.'
+    : 'The link contains the complete offer in its fragment. It is long; send it as plain text if your messenger truncates links.';
+  $('incoming-help').textContent = automatic() ? 'Open or paste the invite, then connect. This claims the link once and exchanges connection details automatically.'
+    : 'Open the sender’s invite, generate a reply code and send it back to the sender.';
+}
+$('pair-mode').onchange = () => { pairingMode(); controls(); };
+pairingMode();
 loadInvite();
 window.addEventListener('hashchange', loadInvite);
 if (!supported) {
