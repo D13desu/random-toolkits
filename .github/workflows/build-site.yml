@@ -25,7 +25,7 @@ jobs:
       - name: Validate file-transfer protocol and real two-browser transfers
         run: |
           export NODE_PATH="$RUNNER_TEMP/transfer-test/node_modules"
-          node --test tests/Test-Transfer.mjs tests/Test-TransferTemporary.mjs tests/Test-TransferConnection.mjs tests/Test-TransferSave.mjs tests/Test-TransferBatch.mjs tests/Test-TransferSignalling.mjs
+          node --test tests/Test-Transfer.mjs tests/Test-TransferTemporary.mjs tests/Test-TransferConnection.mjs tests/Test-TransferSave.mjs tests/Test-TransferBatch.mjs tests/Test-TransferSignalling.mjs tests/Test-TransferRate.mjs
           export CHROMIUM_PATH="$(node -p "require('playwright').chromium.executablePath()")"
           node tests/Test-TransferUI.cjs
           node tests/Test-TransferSignallingUI.cjs
@@ -164,7 +164,7 @@ jobs:
         run: node --test tests/Test-Passwords.mjs
 
       - name: Test browser file-transfer protocol
-        run: node --test tests/Test-Transfer.mjs tests/Test-TransferTemporary.mjs tests/Test-TransferConnection.mjs tests/Test-TransferSave.mjs tests/Test-TransferBatch.mjs tests/Test-TransferSignalling.mjs
+        run: node --test tests/Test-Transfer.mjs tests/Test-TransferTemporary.mjs tests/Test-TransferConnection.mjs tests/Test-TransferSave.mjs tests/Test-TransferBatch.mjs tests/Test-TransferSignalling.mjs tests/Test-TransferRate.mjs
 
       - name: Test local browser tools
         run: node --test tests/Test-BrowserTools.mjs tests/Test-BrowserDiff.mjs tests/Test-BrowserFileDiff.mjs tests/Test-Subnet.mjs

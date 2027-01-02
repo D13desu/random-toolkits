@@ -61,7 +61,9 @@ async function hashFile(file) {
     }
     async function pair(source = sender) {
       await source.goto(base + '/transfer/');
+      await source.locator('#advanced').evaluate(el => { el.open = true; });
       await source.locator('#pair-mode').selectOption('manual');
+      await source.locator('#require-verification').check();
       await source.locator('#stun').uncheck();
       await source.locator('#create').click();
       await source.waitForFunction(() => document.getElementById('invite').value.includes('#invite='));
@@ -71,6 +73,8 @@ async function hashFile(file) {
         console.error('Invite transition failed', { pageErrors: errors, receiverStatus: await receiver.locator('#status').textContent() });
         throw error;
       }
+      await receiver.locator('#advanced').evaluate(el => { el.open = true; });
+      await receiver.locator('#require-verification').check();
       assert.equal(await receiver.locator('#disk').isChecked(), true);
       assert.match(await receiver.locator('#disk-help').innerText(), /temporary files/);
       await receiver.locator('#stun').uncheck();
@@ -114,6 +118,7 @@ async function hashFile(file) {
     await waitFiles(receiver, 1);
     const other = await ff.newPage();
     await other.goto(base + '/transfer/');
+    await other.locator('#advanced').evaluate(el => { el.open = true; });
     await other.locator('#cleanup-temp').click();
     assert.equal((await files(receiver)).length, 1, 'another tab must not delete an active completed copy');
     let downloadPromise = receiver.waitForEvent('download');
@@ -217,6 +222,7 @@ async function hashFile(file) {
     await orphan.close(); // Deliberately leave the test result undisposed, like a crashed owner.
     const clean = await ff.newPage();
     await clean.goto(base + '/transfer/');
+    await clean.locator('#advanced').evaluate(el => { el.open = true; });
     await waitFiles(clean, 0);
     assert.equal(await clean.evaluate(async () => (await (await navigator.storage.getDirectory()).getFileHandle('unrelated-fixture')).kind), 'file');
     console.log('PASS: later-visit cleanup removes an abandoned file and preserves unrelated site storage');

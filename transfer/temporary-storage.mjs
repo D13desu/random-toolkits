@@ -1,5 +1,5 @@
-import { randomId } from './protocol.mjs?v=7';
-import { DiskSink } from './receive-sink.mjs?v=7';
+import { randomId } from './protocol.mjs?v=8';
+import { DiskSink } from './receive-sink.mjs?v=8';
 
 export const TEMP_DIRECTORY = 'd0xd-transfer-tmp-v1';
 const OWN_FILE = /^file-[a-f0-9]{32}\.part$/;

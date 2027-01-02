@@ -4,9 +4,11 @@ const { createServer } = require('node:http');
 const { once } = require('node:events');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const os = require('node:os');
 
 (async () => {
   const root = path.resolve(__dirname, '..'), errors = [], requests = [], apiRequests = [];
+  const screenshotDir = process.env.TRANSFER_SCREENSHOT_DIR || path.join(os.tmpdir(), 'transfer-previews');
   let service, browser, serviceBase, serviceStopped = false;
   const { createSignallingService } = await import('../transfer/signalling/server.mjs');
   const frontend = createServer(async (req, res) => {
@@ -47,11 +49,21 @@ const path = require('node:path');
       };
     });
     const sender = await context.newPage(), receiver = await context.newPage();
+    const inputs = [
+      { name: 'automatic.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(3 * 1024 * 1024 + 17, 61) },
+      { name: 'empty.txt', mimeType: 'text/plain', buffer: Buffer.alloc(0) }
+    ];
     await sender.goto(base + '/transfer/');
+    assert.equal(await sender.locator('#advanced').getAttribute('open'), null);
+    assert.equal(await sender.locator('#pick-files').isEnabled(), true);
+    await fs.mkdir(screenshotDir, { recursive: true });
+    await sender.screenshot({ path: path.join(screenshotDir, 'transfer-simple-idle.png'), fullPage: true });
     assert.equal(await sender.locator('#pair-mode').inputValue(), 'automatic');
     assert.equal(await sender.locator('#reply').isVisible(), false);
+    await sender.locator('#advanced').evaluate(el => { el.open = true; });
     await sender.locator('#stun').uncheck();
-    await sender.locator('#create').click();
+    await sender.locator('#advanced').evaluate(el => { el.open = false; });
+    await sender.locator('#file').setInputFiles(inputs);
     await sender.waitForFunction(() => document.getElementById('status').dataset.error === 'true');
     assert.match(await sender.locator('#status').innerText(), /creation key/, JSON.stringify({ errors, apiRequests }));
     assert.equal(await sender.evaluate(() => window.__configs.length), 0);
@@ -69,6 +81,9 @@ const path = require('node:path');
     await sender.locator('#signal-key').fill('synthetic-creation-key'); await sender.locator('#create').click();
     await sender.waitForFunction(() => document.getElementById('invite').value.includes('#room='));
     const invite = await sender.locator('#invite').inputValue();
+    assert.equal(await sender.locator('#copy-invite').isVisible(), true, 'waiting sender must be able to copy the generated link');
+    await sender.locator('#advanced').evaluate(el => { el.open = false; });
+    await sender.screenshot({ path: path.join(screenshotDir, 'transfer-simple-link.png'), fullPage: true });
     assert.ok(invite.length < 200);
     assert.equal(await sender.locator('#signal-key').inputValue(), '');
     const claims = () => apiRequests.filter(url => url.endsWith('/join')).length;
@@ -97,13 +112,10 @@ const path = require('node:path');
     await intruder.close();
     // Established transfers must no longer depend on the signalling process.
     await service.stop(); serviceStopped = true;
-    await sender.locator('#verified').check(); await receiver.locator('#verified').check();
+    assert.equal(await sender.locator('#verified').isChecked(), false);
+    assert.equal(await receiver.locator('#verified').isChecked(), false);
+    await receiver.locator('#advanced').evaluate(el => { el.open = true; });
     await receiver.locator('#disk').uncheck();
-    const inputs = [
-      { name: 'automatic.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(3 * 1024 * 1024 + 17, 61) },
-      { name: 'empty.txt', mimeType: 'text/plain', buffer: Buffer.alloc(0) }
-    ];
-    await sender.locator('#file').setInputFiles(inputs); await sender.locator('#send').click();
     await receiver.waitForFunction(() => !document.getElementById('accept').disabled);
     assert.equal(await receiver.locator('#received-files li').count(), 0);
     await receiver.locator('#accept').click();
@@ -114,9 +126,22 @@ const path = require('node:path');
       const download = await saving;
       assert.deepEqual(await fs.readFile(await download.path()), inputs[index].buffer);
     }
+    const beforeDrop = apiRequests.length;
+    await sender.evaluate(() => {
+      const data = new DataTransfer(); data.items.add(new File(['dragged bytes'], 'dropped.txt', { type: 'text/plain' }));
+      document.getElementById('drop-zone').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
+    });
+    await receiver.waitForFunction(() => !document.getElementById('accept').disabled);
+    await receiver.locator('#accept').click();
+    await receiver.waitForFunction(() => !document.getElementById('save').disabled);
+    const dropped = receiver.waitForEvent('download'); await receiver.locator('#save').click();
+    assert.equal(await fs.readFile(await (await dropped).path(), 'utf8'), 'dragged bytes');
+    assert.equal(apiRequests.length, beforeDrop, 'dropping more files must reuse the live peer without the stopped signalling service');
     console.log('PASS: one-link real browser pairing, explicit claim, single-use link, issued credential privacy and byte-verified batch after signalling stops');
     const fallback = await context.newPage(); await fallback.goto(base + '/transfer/');
-    await fallback.locator('#stun').uncheck(); await fallback.locator('#create').click();
+    await fallback.locator('#advanced').evaluate(el => { el.open = true; });
+    await fallback.locator('#stun').uncheck();
+    await fallback.locator('#file').setInputFiles(inputs);
     await fallback.waitForFunction(() => document.getElementById('status').textContent.includes('Cannot reach'));
     await fallback.locator('#pair-mode').selectOption('manual');
     assert.equal(await fallback.locator('#reply').isVisible(), true);

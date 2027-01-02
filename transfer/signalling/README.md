@@ -76,8 +76,8 @@ The frontend's `SIGNAL_URL` and CSP allow only `https://signal.d0xd.com` (plus i
 ## Acceptance check
 
 1. Open the updated site in two browsers and choose Automatic pairing. Create an invite; share only the single link.
-2. Open it in the second browser. Merely opening it must not claim it. Select **Connect to sender**. No reply-code copying is required.
-3. Compare the full pairing checks, confirm both, and approve a single file or batch. Check the actual saved bytes.
+2. Open it in the second browser. Merely opening it must not claim it. Select **View files**. No reply-code copying is required.
+3. Optionally compare the full pairing checks under Advanced (or require this before connecting), then approve a single file or batch. File selection creates the sender’s link and the file offer automatically. Check the actual saved bytes.
 4. Reusing the link in a third browser must fail. Cancelled or expired invitations require a fresh link. Service restarts lose pending rooms; existing peer transfers continue.
 5. With REST credentials configured, use **Relay-only test** in both browsers before pairing. Verify a `relay` candidate and selected/nominated relay route in Connection details. A successful health check or populated configuration does not prove real TURN connectivity.
 6. Test across the actual Wi-Fi/mobile networks and with a suitably large disposable file. Local mocked tests cannot establish DNS/TLS/relay/firewall compatibility on the VPS.
