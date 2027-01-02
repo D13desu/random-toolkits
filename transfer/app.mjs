@@ -1,10 +1,11 @@
-import { decodeSignal, MAX_FILE, MEMORY_LIMIT, MAX_BATCH_FILES } from './protocol.mjs?v=7';
-import { TransferPeer } from './peer.mjs?v=7';
-import { DiskSink, MemorySink } from './receive-sink.mjs?v=7';
-import { availableQuota, checkQuota, cleanupTemporaryFiles, createTemporarySink } from './temporary-storage.mjs?v=7';
-import { directoryBatch } from './batch.mjs?v=7';
-import { DEFAULT_TURN_URLS } from './ice-config.mjs?v=7';
-import { SignallingClient, parseRoomLink, roomFragment } from './signalling.mjs?v=7';
+import { decodeSignal, MAX_FILE, MEMORY_LIMIT, MAX_BATCH_FILES } from './protocol.mjs?v=8';
+import { TransferPeer } from './peer.mjs?v=8';
+import { DiskSink, MemorySink } from './receive-sink.mjs?v=8';
+import { availableQuota, checkQuota, cleanupTemporaryFiles, createTemporarySink } from './temporary-storage.mjs?v=8';
+import { directoryBatch } from './batch.mjs?v=8';
+import { DEFAULT_TURN_URLS } from './ice-config.mjs?v=8';
+import { SignallingClient, parseRoomLink, roomFragment } from './signalling.mjs?v=8';
+import { TransferRate, rateLabel, etaLabel } from './rate.mjs?v=8';
 
 const $ = id => document.getElementById(id);
 const supported = isSecureContext && typeof RTCPeerConnection === 'function' && !!globalThis.crypto?.subtle;
@@ -16,6 +17,8 @@ let choosingDestination = false;
 let diagnosticText = '';
 let batchResults = [];
 let signalling;
+let identityVerified = false, selectedFiles = [], receiverView = false, autoOfferWanted = false, hasTransfer = false;
+let meter, meterTimer;
 const automatic = () => $('pair-mode').value === 'automatic';
 const format = bytes => {
   const power = bytes ? Math.min(5, Math.floor(Math.log(bytes) / Math.log(1024))) : 0;
@@ -23,6 +26,30 @@ const format = bytes => {
 };
 function status(text, error = false) { $('status').textContent = text; $('status').dataset.error = String(error); }
 function connectionStatus(text, error = false) { $('connection-status').textContent = text; $('connection-status').dataset.error = String(error); }
+function stopMeter(label = 'Complete') {
+  clearInterval(meterTimer); meterTimer = undefined;
+  if (meter) { $('speed').textContent = label; $('eta').textContent = ''; }
+}
+function paintMeter() {
+  if (!meter) return;
+  const value = meter.read(); $('speed').textContent = rateLabel(value.bytesPerSecond); $('eta').textContent = etaLabel(value.etaSeconds);
+}
+function measure(event) {
+  if (!meter) meter = new TransferRate(event.size);
+  meter.add(event.bytes); paintMeter();
+  $('transfer-metrics').hidden = false;
+  if (!meterTimer) meterTimer = setInterval(paintMeter, 500);
+}
+function maybeSendSelection() {
+  if (!automatic() || !autoOfferWanted || !ready || !verified || role !== 'sender' || !selectedFiles.length || peer?.pending || peer?.batch || peer?.recovering) return;
+  autoOfferWanted = false;
+  const current = generation, selectedPeer = peer;
+  selectedPeer.offerFiles(selectedFiles.slice()).catch(error => {
+    if (current !== generation || selectedPeer !== peer || selectedPeer.closed) return;
+    if (selectedPeer.batch?.phase === 'preparing') selectedPeer.close(error.message);
+    status(error.message, true); controls();
+  });
+}
 function releaseFile() {
   const previous = received;
   if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -100,15 +127,43 @@ function controls() {
   $('stun').disabled = !!active || busy;
   for (const id of ['turn', 'turn-urls', 'turn-user', 'turn-password', 'relay-only']) $(id).disabled = !!active || busy;
   $('connect').disabled = !active || role !== 'sender' || !peer.offer || !!peer.answer || busy;
-  $('verified').disabled = !ready || !active || verified || peer.recovering;
-  $('file').disabled = !active || role !== 'sender' || !verified || pending || transferring || peer.recovering;
-  $('send').disabled = $('file').disabled || !$('file').files.length;
+  $('require-verification').disabled = !!active || !!pairing || busy;
+  $('verified').disabled = !ready || !active || identityVerified || peer.recovering;
+  $('file').disabled = !supported || receiverView || role === 'receiver' || busy || !!pairing || pending || transferring || !!peer?.recovering
+    || (!automatic() ? !active || !ready || !verified : !!active && (!ready || !verified));
+  $('pick-files').disabled = $('file').disabled;
+  $('drop-zone').hidden = selectedFiles.length > 0 && (busy || !!active || !!pairing);
+  $('send').disabled = !active || role !== 'sender' || !verified || pending || transferring || !!peer?.recovering || !selectedFiles.length;
   $('accept').disabled = !active || role !== 'receiver' || !verified || !pending || (peer.batch || peer.pending)?.phase !== 'offered' || choosingDestination || peer.recovering;
   const receiving = active && transferring && (peer.batch || peer.pending).phase !== 'offered';
   $('disk').disabled = !diskSupported || choosingDestination || !!receiving;
   $('persist').disabled = !temporarySupported || !navigator.storage.persist || choosingDestination || !!receiving;
   $('cleanup-temp').disabled = !temporarySupported || choosingDestination;
   $('cancel').disabled = !active && !pairing;
+  $('cancel').hidden = $('cancel').disabled;
+  $('send-panel').hidden = receiverView || role === 'receiver' || (hasTransfer && (pending || transferring));
+  $('pick-files').textContent = ready ? 'Choose more files' : 'Choose files';
+  $('share-panel').hidden = receiverView || !(selectedFiles.length || !automatic() || role === 'sender');
+  $('share-link-row').hidden = !$('invite').value || ready;
+  $('share-title').textContent = ready ? 'Receiver connected' : 'Share this link';
+  $('share-note').textContent = ready ? 'Keep this tab open. You can choose more files when this transfer finishes.'
+    : $('invite').value ? 'Send this link to your receiver. Keep this tab open.' : busy || pairing || active ? 'Preparing your link…' : 'Create a link to share these files.';
+  $('create').hidden = automatic() && (!!active || !!pairing || busy || !selectedFiles.length);
+  $('receive-panel').hidden = ready;
+  for (const element of document.querySelectorAll('[data-manual-pairing]')) element.hidden = automatic() || ready;
+  $('receive-panel').querySelector('summary').textContent = receiverView ? 'You’ve been sent files' : 'Have an invite link?';
+  $('incoming-link-field').hidden = receiverView && automatic();
+  $('transfer-panel').hidden = !hasTransfer && !received && !batchResults.length && !(!automatic() && role === 'sender' && ready);
+  $('send').hidden = automatic() || role !== 'sender';
+  $('accept').hidden = role !== 'receiver' || (peer?.batch || peer?.pending)?.phase !== 'offered';
+  $('save').hidden = !received?.blob;
+  $('discard').hidden = !received?.blob;
+  $('discard-batch').hidden = !batchResults.some(entry => entry.blob);
+  $('copy-invite').disabled = !$('invite').value || ready;
+  const phase = (peer?.pending || peer?.batch)?.phase;
+  $('session-state').textContent = !supported ? 'Unavailable' : peer?.closed ? 'Disconnected' : choosingDestination ? 'Choose a destination'
+    : phase === 'offered' ? (role === 'receiver' ? 'Review files' : 'Waiting for approval') : ['saving', 'awaiting-receipt'].includes(phase) ? 'Finishing save'
+      : transferring ? 'Transferring' : ready ? 'Connected' : pairing || active ? ($('invite').value ? 'Waiting for receiver' : 'Connecting') : 'Ready';
 }
 function update(event) {
   if (event.kind === 'diagnostics') {
@@ -126,10 +181,14 @@ function update(event) {
   if (event.kind === 'ready') {
     ready = true;
     $('check').textContent = event.check;
-    status('Connected. Compare the pairing check before transferring files.');
-    connectionStatus('Connected. Compare the pairing check before transferring files.');
+    if (!$('require-verification').checked) { peer.confirm(); verified = true; }
+    else $('advanced').open = true;
+    status(verified ? 'Connected. Ready to transfer.' : 'Connected. Compare the check in Advanced to continue.');
+    connectionStatus('Connected. Identity comparison is optional unless you required it before connecting.');
+    maybeSendSelection();
   } else if (['batch-incoming', 'batch-offered', 'batch-preparing'].includes(event.kind)) {
     pending = true;
+    hasTransfer = true;
     $('batch-view').hidden = false;
     $('batch-status').dataset.complete = 'false';
     $('batch-manifest').replaceChildren(...event.items.map(item => {
@@ -138,21 +197,25 @@ function update(event) {
     $('batch-status').textContent = `${event.items.length} files · ${format(event.size)} · waiting for approval`;
     $('file-info').textContent = `Batch: ${event.items.length} files`;
     $('progress').value = 0;
-    status(event.kind === 'batch-preparing' ? 'Sending the batch manifest…' : event.kind === 'batch-incoming' ? 'Review all files, verify pairing, then accept the batch once.' : 'Waiting for the receiver to approve the batch.');
+    status(event.kind === 'batch-preparing' ? 'Sending the file list…' : event.kind === 'batch-incoming' ? 'Review the files, then accept the transfer.' : 'Waiting for the receiver to accept.');
   } else if (event.kind === 'batch-accepted') {
     status(`Batch approved. Waiting for the first of ${event.count} files.`);
   } else if (event.kind === 'incoming' || event.kind === 'offered') {
     pending = true;
+    hasTransfer = true;
+    stopMeter(); meter = undefined; $('transfer-metrics').hidden = true;
     $('progress').value = 0;
     $('file-info').textContent = `${event.kind === 'incoming' ? 'Incoming' : 'Offered'}: ${event.name}\n${format(event.size)}`;
     if (event.batch) $('batch-status').textContent = `File ${event.batch.index + 1} of ${event.batch.count}: ${event.name}`;
-    status(event.batch ? `Preparing file ${event.batch.index + 1} of ${event.batch.count}: ${event.name}` : event.kind === 'incoming' ? 'Review the file details, verify pairing, then accept. Cancel disconnects without receiving the file.' : 'Waiting for the receiver to accept.');
+    status(event.batch ? `Preparing file ${event.batch.index + 1} of ${event.batch.count}: ${event.name}` : event.kind === 'incoming' ? 'Review the file, then accept the transfer.' : 'Waiting for the receiver to accept.');
   } else if (event.kind === 'progress') {
+    hasTransfer = true; measure(event);
     $('progress').value = event.size ? event.bytes / event.size : 0;
     status(`${event.direction}: ${format(event.bytes)} of ${format(event.size)}.`);
-  } else if (event.kind === 'waiting') status('All bytes queued. Waiting for the receiver to finish saving and acknowledge receipt. Keep both tabs open.');
-  else if (event.kind === 'awaiting-end') status('100% of file bytes received. Waiting for end-of-file confirmation; the destination save is not complete.');
+  } else if (event.kind === 'waiting') { stopMeter('Waiting for save'); status('All bytes queued. Waiting for the receiver to finish saving and acknowledge receipt. Keep both tabs open.'); }
+  else if (event.kind === 'awaiting-end') { stopMeter('Finalizing…'); status('100% of file bytes received. Waiting for end-of-file confirmation; the destination save is not complete.'); }
   else if (event.kind === 'finalizing') {
+    stopMeter('Finalizing save');
     $('progress').value = 1;
     status(event.target === 'disk'
       ? '100% of file bytes received. Finalizing destination save… Keep this tab open. Browser security checks or storage may take time; the save is not complete yet.'
@@ -165,6 +228,7 @@ function update(event) {
       : 'Peer disconnected. Checking already-received data and end-of-file confirmation before finalizing. The destination save is not complete yet.');
   }
   else if (event.kind === 'received') {
+    stopMeter();
     if (event.batch) addBatchResult(event);
     else { releaseFile(); received = event; }
     pending = !!event.batch && !event.batch.complete;
@@ -189,6 +253,7 @@ function update(event) {
     }
     refreshStorageInfo();
   } else if (event.kind === 'sent') {
+    stopMeter();
     pending = !!event.batch && !event.batch.complete;
     $('progress').value = 1;
     status('Receiver acknowledged complete receipt. In direct-to-disk mode, this includes completing the destination save.');
@@ -197,9 +262,14 @@ function update(event) {
       $('batch-status').textContent = `${event.batch.index + 1} of ${event.batch.count} files acknowledged${event.batch.complete ? ' · batch complete' : ''}`;
       status(event.batch.complete ? `Receiver acknowledged all ${event.batch.count} files. Batch complete.` : `File ${event.batch.index + 1} of ${event.batch.count} acknowledged.`);
     }
+    if (!event.batch || event.batch.complete) {
+      selectedFiles = []; $('file').value = ''; $('selected-files').replaceChildren();
+      $('selection-info').textContent = 'Choose more files to send to this receiver.';
+    }
   } else if (event.kind === 'cleanup-warning') {
     status(event.reason, true);
   } else if (event.kind === 'closed') {
+    stopMeter('Stopped'); autoOfferWanted = false;
     signalling?.close();
     clearPairing();
     if (!$('batch-view').hidden) $('batch-status').textContent += $('batch-status').dataset.complete === 'true'
@@ -212,6 +282,7 @@ function update(event) {
 }
 function clearPairing() {
   ready = pending = verified = false;
+  identityVerified = false;
   $('verified').checked = false;
   $('check').textContent = 'Connection closed';
   $('invite').value = $('answer').value = '';
@@ -222,7 +293,10 @@ async function action(work) {
   busy = true;
   controls();
   try { await work(current); }
-  catch (error) { if (current === generation) { peer?.close(error.message); status(error.message, true); } }
+  catch (error) { if (current === generation) {
+    peer?.close(error.message); status(error.message, true);
+    if (/creation key/i.test(error.message)) { $('advanced').open = true; $('signal-key-section').open = true; }
+  } }
   finally { if (current === generation) { busy = false; controls(); } }
 }
 function newPeer(nextRole, { serverTurn, stunValue } = {}) {
@@ -247,6 +321,9 @@ function reset() {
   releaseFile();
   releaseBatch();
   role = undefined;
+  stopMeter(); meter = undefined; $('transfer-metrics').hidden = true;
+  selectedFiles = []; receiverView = autoOfferWanted = hasTransfer = identityVerified = false;
+  $('selected-files').replaceChildren(); $('selection-info').textContent = 'One file or a batch of up to 1,000.';
   verified = busy = pending = ready = choosingDestination = false;
   for (const id of ['incoming', 'invite', 'reply', 'answer', 'file']) $(id).value = '';
   $('verified').checked = false;
@@ -265,10 +342,11 @@ function reset() {
   $('turn-user').value = $('turn-password').value = '';
   $('signal-key').value = '';
   $('copy-invite').disabled = $('copy-answer').disabled = true;
-  status('Create an invite or open one to begin.');
+  status('Choose files to create a share link.');
   controls();
 }
-$('create').onclick = () => action(async current => {
+function createInvite() { return action(async current => {
+  autoOfferWanted = automatic() && selectedFiles.length > 0;
   if (automatic()) {
     const channel = signalling = new SignallingClient();
     controls(); status('Creating a temporary pairing room…');
@@ -285,6 +363,7 @@ $('create').onclick = () => action(async current => {
       const link = new URL(location.pathname, location.origin); link.hash = roomFragment(room);
       $('invite').value = link.href; $('copy-invite').disabled = false;
       status('Invite ready. Share it privately. Waiting for the receiver to connect; no reply code is needed.');
+      controls();
       const answer = await channel.waitAnswer();
       if (current !== generation || channel.closed) return;
       await selectedPeer.connect(answer);
@@ -301,7 +380,8 @@ $('create').onclick = () => action(async current => {
   $('invite').value = link.href;
   $('copy-invite').disabled = false;
   status('Invite ready. Send it privately, then paste the receiver’s reply code.');
-});
+}); }
+$('create').onclick = createInvite;
 $('join').onclick = () => action(async current => {
   if (automatic()) {
     const invite = parseRoomLink($('incoming').value);
@@ -338,18 +418,38 @@ $('connect').onclick = () => action(async () => {
   status('Connecting to the receiver…');
 });
 $('verified').onchange = () => {
-  try { peer.confirm(); verified = true; controls(); }
+  try { peer.confirm(); verified = identityVerified = true; maybeSendSelection(); controls(); }
   catch (error) { status(error.message, true); }
 };
-$('file').onchange = () => {
-  const files = Array.from($('file').files);
+function chooseFiles(input) {
+  const files = Array.from(input);
+  if (!files.length) return;
   if (files.length > MAX_BATCH_FILES || files.some(file => !Number.isSafeInteger(file.size) || file.size > MAX_FILE) || !Number.isSafeInteger(files.reduce((sum, file) => sum + file.size, 0))) {
-    $('file').value = ''; status(`Select at most ${MAX_BATCH_FILES} files within this browser’s safe byte-counter range.`, true);
+    status(`Select at most ${MAX_BATCH_FILES} files within this browser’s safe byte-counter range.`, true); return;
   }
+  selectedFiles = files;
+  $('selected-files').replaceChildren(...files.map(file => { const row = document.createElement('li'); row.textContent = `${file.name} · ${format(file.size).split(' (')[0]}`; return row; }));
+  $('selection-info').textContent = `${files.length} ${files.length === 1 ? 'file' : 'files'} · ${format(files.reduce((sum, file) => sum + file.size, 0)).split(' (')[0]}`;
+  autoOfferWanted = automatic();
   controls();
-};
+  if (automatic()) {
+    if (peer && !peer.closed) maybeSendSelection();
+    else createInvite();
+  }
+}
+$('file').onchange = () => chooseFiles($('file').files);
+$('pick-files').onclick = () => $('file').click();
+for (const name of ['dragenter', 'dragover']) $('drop-zone').addEventListener(name, event => { event.preventDefault(); if (!$('file').disabled) $('drop-zone').classList.add('dragging'); });
+$('drop-zone').addEventListener('dragleave', () => $('drop-zone').classList.remove('dragging'));
+$('drop-zone').addEventListener('drop', event => {
+  event.preventDefault(); $('drop-zone').classList.remove('dragging');
+  if ($('file').disabled) return;
+  if (Array.from(event.dataTransfer?.items || []).some(item => item.webkitGetAsEntry?.()?.isDirectory)) { status('Drop files rather than folders. Select the files inside the folder.', true); return; }
+  chooseFiles(event.dataTransfer?.files || []);
+});
+for (const name of ['dragover', 'drop']) window.addEventListener(name, event => { if (Array.from(event.dataTransfer?.types || []).includes('Files')) event.preventDefault(); });
 $('send').onclick = async () => {
-  try { await peer.offerFiles(Array.from($('file').files)); }
+  try { await peer.offerFiles(selectedFiles.slice()); }
   catch (error) { if (peer?.batch?.phase === 'preparing') peer.close(error.message); status(error.message, true); }
 };
 $('accept').onclick = async () => {
@@ -406,6 +506,7 @@ $('accept').onclick = async () => {
   }
 };
 $('cancel').onclick = () => {
+  autoOfferWanted = false;
   signalling?.close();
   if (peer && !peer.closed) peer.close('Transfer cancelled and connection closed. Incomplete memory data was discarded; pending destination writes will be aborted where possible.');
   else { status('Pairing cancelled. Create a fresh invite to retry.'); controls(); }
@@ -457,10 +558,12 @@ function loadInvite() {
   reset();
   history.replaceState(null, '', location.pathname + location.search);
   if (fragment.startsWith('#room=')) {
+    receiverView = true; $('receive-panel').open = true;
     $('pair-mode').value = 'automatic'; pairingMode();
-    try { parseRoomLink(fragment); $('incoming').value = fragment; status('Invite loaded. Select Connect to sender to join; no reply code is needed.'); }
+    try { parseRoomLink(fragment); $('incoming').value = fragment; status('Invite loaded. Select View files to connect.'); }
     catch (error) { status(error.message, true); }
   } else if (fragment.startsWith('#invite=') && fragment.length <= 100352) {
+    receiverView = true; $('receive-panel').open = true;
     $('pair-mode').value = 'manual'; pairingMode();
     $('incoming').value = fragment;
     status('Invite loaded. Review the network option, then create a reply code.');
@@ -469,7 +572,8 @@ function loadInvite() {
 function pairingMode() {
   for (const element of document.querySelectorAll('[data-manual-pairing]')) element.hidden = automatic();
   $('signal-key-section').hidden = !automatic();
-  $('join').textContent = automatic() ? 'Connect to sender' : 'Create reply code';
+  $('join').textContent = automatic() ? 'View files' : 'Create reply code';
+  if (!automatic()) $('receive-panel').open = true;
   $('link-help').textContent = automatic() ? 'Single-use link, valid for ten minutes. Share it privately with the intended receiver.'
     : 'The link contains the complete offer in its fragment. It is long; send it as plain text if your messenger truncates links.';
   $('incoming-help').textContent = automatic() ? 'Open or paste the invite, then connect. This claims the link once and exchanges connection details automatically.'
@@ -478,6 +582,7 @@ function pairingMode() {
 $('pair-mode').onchange = () => { pairingMode(); controls(); };
 pairingMode();
 loadInvite();
+controls();
 window.addEventListener('hashchange', loadInvite);
 if (!supported) {
   status('This tool needs HTTPS (or localhost), WebRTC data channels and Web Crypto in a supported browser.', true);

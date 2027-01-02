@@ -5,117 +5,46 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://signal.d0xd.com; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <title>Browser file transfer — d0xd tools</title>
+  <title>Share files — d0xd tools</title>
   <link rel="stylesheet" href="/browser/style.css">
-  <link rel="stylesheet" href="/viewer/style.css">
-  <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./app.mjs?v=7"></script>
+  <link rel="stylesheet" href="./style.css?v=8">
+  <script type="module" src="./app.mjs?v=8"></script>
 </head>
 <body>
   <header class="topbar"><a class="brand" href="/">&gt;_ d0xd <span class="brand-suffix">/ transfer</span></a><nav aria-label="Site"><a href="/">Browser tools</a></nav></header>
-  <main>
-    <section class="intro">
-      <p class="eyebrow">BROWSER FILE TRANSFER</p>
-      <h1>Your files. An encrypted connection.</h1>
-      <p class="lede">Send files to another browser over encrypted WebRTC. Share one invite link, connect automatically, then approve the transfer.</p>
+  <main class="transfer-shell">
+    <section class="intro"><p class="eyebrow">BROWSER FILE TRANSFER</p><h1>Choose files. Share a link.</h1><p class="lede">An encrypted connection between your browsers.</p></section>
+    <div class="session-toolbar"><span id="session-state" class="state-pill">Ready</span><button id="reset" class="text-button" type="button">Start over</button></div>
+    <section id="send-panel" class="transfer-card" aria-label="Choose files to share">
+      <div id="drop-zone" class="drop-zone"><div class="drop-symbol" aria-hidden="true">↑</div><h2>Drop files here</h2><p>or choose them from your device</p><button id="pick-files" class="primary" type="button">Choose files</button><input id="file" class="visually-hidden" type="file" multiple aria-label="Files to send"></div>
+      <p id="selection-info" class="selection-info">One file or a batch of up to 1,000.</p><ul id="selected-files" class="file-list" aria-label="Selected files"></ul>
     </section>
-    <section class="transfer-shell">
-      <section class="viewer-panel" aria-labelledby="pair-title">
-        <div class="viewer-heading"><h2 id="pair-title">1. Pair the browsers</h2><button id="reset" type="button">Disconnect and clear</button></div>
-        <p>Keep both tabs open and devices awake. Invites expire after 10 minutes. Share codes privately: they contain connection details and may include IP addresses.</p>
-        <label for="pair-mode">Pairing method</label>
-        <select id="pair-mode"><option value="automatic">Automatic — one invite link</option><option value="manual">Advanced — manual reply codes</option></select>
-        <details id="signal-key-section"><summary>Invite creation key (if required by your service)</summary>
-          <label for="signal-key">Creation key</label><input id="signal-key" type="password" maxlength="1024" autocomplete="off">
-          <p class="description">Only the sender needs this if the operator protects invite creation. It is sent over HTTPS to signal.d0xd.com, cleared after use, and never included in the shared link.</p>
-        </details>
-        <p class="description">Automatic pairing uses signal.d0xd.com to exchange connection metadata. The receiver explicitly connects before an invite is claimed. Rooms are single-use and expire after ten minutes. Metadata is held until pairing cleanup or expiry. File transfers continue independently of the pairing service.</p>
-        <label class="check"><input id="stun" type="checkbox" checked> Use public STUN for connections across networks</label>
-        <p class="description">Enabled by default: contacts Google’s STUN service when you create an invite or reply to discover your public address. It does not carry file data. You can turn it off for reachable local networks. Optional TURN can relay encrypted traffic when direct connectivity fails.</p>
-        <details id="turn-settings">
-          <summary>TURN relay settings (optional)</summary>
-          <p class="description">Configure before creating the invite or reply. Each browser enters its own session credentials. The relay carries encrypted WebRTC traffic and can observe connection metadata and traffic volume. It does not replace the manual reply code. The page does not persist relay settings or include relay credentials in invites. Use issued credentials, never the coturn shared authentication secret.</p>
-          <label class="check"><input id="turn" type="checkbox"> Use TURN relay when needed</label>
-          <label for="turn-urls">TURN URLs (one per line, up to four)</label>
-          <textarea id="turn-urls" rows="2" maxlength="2048" spellcheck="false" autocomplete="off"></textarea>
-          <div class="pair-grid">
-            <div><label for="turn-user">Session username</label><input id="turn-user" type="text" maxlength="1024" autocomplete="off" spellcheck="false"></div>
-            <div><label for="turn-password">Session password</label><input id="turn-password" type="password" maxlength="1024" autocomplete="off"></div>
-          </div>
-          <label class="check"><input id="relay-only" type="checkbox"> Relay-only test: require TURN in this browser</label>
-          <p class="description">Default URLs use turn.d0xd.com on port 3478 over UDP/TCP. Edit if your deployment uses different ports or TURN over TLS. Username/password fields clear after a peer is created. Connection details show candidate/route types without credentials.</p>
-          <p class="description">Automatic pairing can use short-lived TURN credentials issued by the service when configured. These remain in browser memory and are not filled into these fields. Entered manual credentials override issued settings.</p>
-        </details>
-        <div class="pair-grid">
-          <section>
-            <h3>Send files</h3>
-            <p>Create an invite and send the link to the receiver.</p>
-            <button id="create" class="primary" type="button">Create invite link</button>
-            <label for="invite">Invite link</label>
-            <textarea id="invite" rows="3" readonly spellcheck="false" aria-describedby="link-help"></textarea>
-            <button id="copy-invite" type="button" disabled>Copy invite link</button>
-            <p id="link-help" class="description">The link contains the complete offer in its fragment. It is long; send it as plain text if your messenger truncates links.</p>
-            <div data-manual-pairing hidden><label for="reply">Receiver’s reply code</label>
-            <textarea id="reply" rows="3" maxlength="98304" spellcheck="false" autocomplete="off" placeholder="Paste the reply code here"></textarea>
-            <button id="connect" type="button" disabled>Connect to receiver</button></div>
-          </section>
-          <section>
-            <h3>Receive files</h3>
-            <p id="incoming-help">Open or paste the invite, then connect. No reply code is needed.</p>
-            <label for="incoming">Sender’s invite link or code</label>
-            <textarea id="incoming" rows="3" maxlength="100352" spellcheck="false" autocomplete="off" placeholder="Paste the sender’s invite"></textarea>
-            <button id="join" class="primary" type="button">Create reply code</button>
-            <div data-manual-pairing hidden><label for="answer">Your reply code</label>
-            <textarea id="answer" rows="3" readonly spellcheck="false"></textarea>
-            <button id="copy-answer" type="button" disabled>Copy reply code</button></div>
-          </section>
-        </div>
-        <p id="connection-status"></p>
-        <details id="connection-details">
-          <summary>Connection details</summary>
-          <p class="description">Browser connection states, candidate types and discovery error codes only. No IP addresses, credentials, file names or file contents are included.</p>
-          <pre id="connection-info">No connection details yet.</pre>
-          <button id="copy-connection" type="button" disabled>Copy connection details</button>
-          <p id="connection-copy-status" role="status"></p>
-        </details>
-      </section>
-      <section class="viewer-panel" aria-labelledby="verify-title">
-        <h2 id="verify-title">2. Verify your peer</h2>
-        <p>Compare the entire pairing check with the other person through a trusted channel, such as a phone call. Both browsers must show exactly the same value. Encryption alone does not establish who the other person is.</p>
-        <output id="check">Available when connected</output>
-        <label class="check"><input id="verified" type="checkbox" disabled> I compared the pairing check with the intended person</label>
-      </section>
-      <section class="viewer-panel" aria-labelledby="file-title">
-        <h2 id="file-title">3. Transfer files</h2>
-        <p>Select one file or a batch of up to 1,000 files. Review and approve a batch once; files stream one at a time. Chrome/Edge can save a batch inside a new subfolder of your chosen folder. Firefox receives into browser temporary files, then you save each result. Disk-backed receiving has no fixed application size cap: browser, filesystem, available space and temporary-storage quota determine what fits. Keep both tabs open and devices awake; interrupted transfers cannot resume. The memory fallback is limited to 100 MiB for the entire batch.</p>
-        <label class="check"><input id="disk" type="checkbox"> Use disk-backed receiving</label>
-        <p id="disk-help" class="description"></p>
-        <section id="temporary-options" hidden aria-label="Browser temporary storage">
-          <p id="storage-info" class="description"></p>
-          <div class="viewer-actions"><button id="persist" type="button">Request persistent browser storage</button><button id="cleanup-temp" type="button">Clear unused temporary files</button></div>
-        </section>
-        <p id="storage-status" role="status"></p>
-        <label for="file">Files to send</label>
-        <input id="file" type="file" multiple disabled>
-        <div class="viewer-actions"><button id="send" class="primary" type="button" disabled>Offer files</button><button id="accept" class="primary" type="button" disabled>Accept file / batch</button><button id="cancel" type="button" disabled>Cancel and disconnect</button></div>
-        <section id="batch-view" hidden aria-label="Batch review and results">
-          <h3>Batch files</h3>
-          <p id="batch-status" role="status"></p>
-          <ul id="batch-manifest" class="file-list"></ul>
-          <p class="description">Names are sanitized; duplicates get a numbered suffix. Direct saves use a new batch subfolder and do not replace existing files. Temporary/memory results remain here until discarded, Clear, a new acceptance or page exit. Wait for downloads to finish before discarding their source.</p>
-          <ul id="received-files" class="file-list" aria-label="Received batch files"></ul>
-          <button id="discard-batch" type="button" disabled>Discard received batch copies</button>
-        </section>
-        <p id="file-info">No file offered.</p>
-        <progress id="progress" max="1" value="0" aria-label="File transfer progress"></progress>
-        <p class="description">100% shows byte progress. Wait for the save confirmation before using the file. A Chromium .crswap file is a staging file; do not rename or use it as a completed download.</p>
-        <p id="status" role="status" aria-live="polite">Create an invite or open one to begin.</p>
-        <button id="save" type="button" disabled>Save received file</button>
-        <button id="discard" type="button" disabled>Discard received copy</button>
-        <p id="copy-status" role="status"></p>
-      </section>
-      <p class="viewer-limits">Automatic pairing exchanges temporary connection metadata through the signalling service; files travel over encrypted WebRTC, directly or through TURN. The signalling service does not store files. Advanced manual pairing is also available. Temporary-file receiving uses this browser’s local site storage until saved and discarded. Cleanup after a crash or tab close is best-effort and retried on a later visit. Closing either tab ends the connection. Received files are untrusted: saving does not scan or make them safe to open. <a href="./README.md">Help and limits</a></p>
+    <section id="share-panel" class="transfer-card" hidden aria-labelledby="share-title">
+      <h2 id="share-title">Share this link</h2><p id="share-note" class="muted">Your link will appear here. Keep this tab open.</p>
+      <div id="share-link-row" class="share-row"><label class="visually-hidden" for="invite">Invite link</label><textarea id="invite" rows="2" readonly spellcheck="false" aria-describedby="link-help"></textarea><button id="copy-invite" class="primary" type="button" disabled>Copy link</button></div>
+      <p id="link-help" class="muted">Private, single-use link. Expires after ten minutes.</p><button id="create" class="secondary" type="button">Create share link</button><p id="copy-status" role="status"></p>
+      <div data-manual-pairing hidden><label for="reply">Receiver’s reply code</label><textarea id="reply" rows="3" maxlength="98304" spellcheck="false" autocomplete="off" placeholder="Paste the reply code"></textarea><button id="connect" class="primary" type="button" disabled>Connect to receiver</button></div>
     </section>
+    <details id="receive-panel" class="transfer-card receive-panel"><summary>Have an invite link?</summary><p id="incoming-help" class="muted">Open or paste the invite, then view the files.</p><div id="incoming-link-field"><label for="incoming">Invite link</label><textarea id="incoming" rows="2" maxlength="100352" spellcheck="false" autocomplete="off" placeholder="Paste the sender’s invite"></textarea></div><button id="join" class="primary" type="button">View files</button>
+      <div data-manual-pairing hidden><label for="answer">Your reply code</label><textarea id="answer" rows="3" readonly spellcheck="false"></textarea><button id="copy-answer" class="secondary" type="button" disabled>Copy reply code</button></div>
+    </details>
+    <section id="transfer-panel" class="transfer-card" hidden aria-labelledby="transfer-title"><h2 id="transfer-title">Your transfer</h2><p id="file-info">No file offered.</p>
+      <section id="batch-view" hidden aria-label="Batch review and results"><p id="batch-status" role="status"></p><ul id="batch-manifest" class="file-list" aria-label="Offered files"></ul><ul id="received-files" class="file-list" aria-label="Received batch files"></ul><button id="discard-batch" class="text-button" type="button" disabled>Discard received copies</button></section>
+      <div class="transfer-actions"><button id="accept" class="primary" type="button" disabled>Accept files</button><button id="send" class="secondary" type="button" disabled>Send selected files</button><button id="save" class="primary" type="button" disabled>Save received file</button><button id="discard" class="text-button" type="button" disabled>Discard received copy</button></div><progress id="progress" max="1" value="0" aria-label="File transfer progress"></progress>
+      <div id="transfer-metrics" class="transfer-metrics" hidden><span id="speed">Calculating…</span><span id="eta">Time remaining: —</span></div>
+    </section>
+    <p id="status" class="session-status" role="status" aria-live="polite">Choose files to create a share link.</p><button id="cancel" class="text-button cancel-button" type="button" disabled>Cancel and disconnect</button>
+    <details id="advanced" class="advanced"><summary>Advanced</summary>
+      <section class="settings-section" aria-labelledby="identity-title"><h2 id="identity-title">Optional identity check</h2><p class="muted">The normal flow trusts the private invite and signalling service. WebRTC remains encrypted. For sensitive transfers, compare the full check through another trusted channel.</p><label class="check"><input id="require-verification" type="checkbox"> Require comparison before sending or accepting (set before connecting)</label><output id="check">Available when connected</output><label class="check"><input id="verified" type="checkbox" disabled> I compared the check with the intended person</label></section>
+      <section class="settings-section" aria-labelledby="connection-title"><h2 id="connection-title">Connection</h2><label for="pair-mode">Pairing method</label><select id="pair-mode"><option value="automatic">Automatic — share a link</option><option value="manual">Manual reply codes</option></select>
+        <details id="signal-key-section"><summary>Invite creation key (if required)</summary><label for="signal-key">Creation key</label><input id="signal-key" type="password" maxlength="1024" autocomplete="off"><p class="muted">Sent over HTTPS to signal.d0xd.com and cleared after use. Never included in the shared link.</p></details>
+        <label class="check"><input id="stun" type="checkbox" checked> Use public STUN</label><p class="muted">Contacts Google’s STUN service to discover your address when connecting. TURN can relay encrypted traffic when direct connectivity fails.</p>
+        <details id="turn-settings"><summary>TURN relay settings</summary><label class="check"><input id="turn" type="checkbox"> Use manual TURN credentials</label><label for="turn-urls">TURN URLs (up to four)</label><textarea id="turn-urls" rows="2" maxlength="2048" spellcheck="false" autocomplete="off"></textarea><label for="turn-user">Session username</label><input id="turn-user" type="text" maxlength="1024" autocomplete="off" spellcheck="false"><label for="turn-password">Session password</label><input id="turn-password" type="password" maxlength="1024" autocomplete="off"><label class="check"><input id="relay-only" type="checkbox"> Relay-only test</label><p class="muted">Automatic pairing uses issued credentials when supplied. Entered manual credentials override them. Use issued credentials, never the coturn shared secret. Fields clear after peer creation; nothing is persisted.</p></details>
+        <p id="connection-status" class="muted"></p><details id="connection-details"><summary>Connection details</summary><p class="muted">Connection states and candidate types. Addresses, credentials, file names and contents are excluded.</p><pre id="connection-info">No connection details yet.</pre><button id="copy-connection" class="secondary" type="button" disabled>Copy details</button><p id="connection-copy-status" role="status"></p></details>
+      </section>
+      <section class="settings-section" aria-labelledby="storage-title"><h2 id="storage-title">Receiving and storage</h2><label class="check"><input id="disk" type="checkbox"> Use disk-backed receiving</label><p id="disk-help" class="muted"></p><section id="temporary-options" hidden aria-label="Browser temporary storage"><p id="storage-info" class="muted"></p><button id="persist" class="secondary" type="button">Request persistent storage</button><button id="cleanup-temp" class="secondary" type="button">Clear unused temporary files</button></section><p id="storage-status" role="status"></p><p class="muted">Disk-backed receiving has no fixed application size cap. Browser, filesystem, available space and temporary-storage quota apply. Firefox receives into browser temporary files, then you save each result. The memory fallback is limited to 100 MiB for the whole batch. Interrupted transfers cannot resume.</p><p class="muted">Speed is payload progress over a rolling three-second window: queued bytes at the sender, accepted/written bytes at the receiver. It excludes protocol overhead and final save time. Estimates may change.</p><p class="muted">100% shows byte progress. Wait for save confirmation. A Chromium .crswap file is a staging file; do not rename or use it as a completed download.</p></section>
+    </details>
+    <footer class="transfer-footer">Keep both tabs open. Accept files only from someone you trust. <a href="./README.md">How it works &amp; limits</a></footer>
   </main>
 </body>
 </html>

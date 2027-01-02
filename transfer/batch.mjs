@@ -1,5 +1,5 @@
-import { MAX_BATCH_FILES, parseControl, randomId, safeName } from './protocol.mjs?v=7';
-import { DiskSink } from './receive-sink.mjs?v=7';
+import { MAX_BATCH_FILES, parseControl, randomId, safeName } from './protocol.mjs?v=8';
+import { DiskSink } from './receive-sink.mjs?v=8';
 
 export function batchOffer(files) {
   if (!files || files.length < 2 || files.length > MAX_BATCH_FILES) throw Error(`Choose between 2 and ${MAX_BATCH_FILES} files per batch.`);

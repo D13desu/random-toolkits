@@ -1,5 +1,5 @@
-import { INVITE_MS, validateSignal } from './protocol.mjs?v=7';
-import { iceConfiguration } from './ice-config.mjs?v=7';
+import { INVITE_MS, validateSignal } from './protocol.mjs?v=8';
+import { iceConfiguration } from './ice-config.mjs?v=8';
 
 export const SIGNAL_URL = 'https://signal.d0xd.com';
 const MAX_REPLY = 256 * 1024;

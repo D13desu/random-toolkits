@@ -1,8 +1,8 @@
-import { MAX_FILE, CHUNK, READ_BLOCK, WINDOW, ACK_INTERVAL, FINAL_SAVE_TIMEOUT_MS, RECEIPT_WAIT_MS, VERSION, INVITE_MS, randomId, validateSignal, encodeSignal, pairingCheck, parseControl } from './protocol.mjs?v=7';
-import { MemorySink } from './receive-sink.mjs?v=7';
-import { DISCONNECT_GRACE_MS, candidateCounts, selectedRoute, peerState, iceState, networkFailure } from './connection-status.mjs?v=7';
-import { batchOffer } from './batch.mjs?v=7';
-import { iceConfiguration } from './ice-config.mjs?v=7';
+import { MAX_FILE, CHUNK, READ_BLOCK, WINDOW, ACK_INTERVAL, FINAL_SAVE_TIMEOUT_MS, RECEIPT_WAIT_MS, VERSION, INVITE_MS, randomId, validateSignal, encodeSignal, pairingCheck, parseControl } from './protocol.mjs?v=8';
+import { MemorySink } from './receive-sink.mjs?v=8';
+import { DISCONNECT_GRACE_MS, candidateCounts, selectedRoute, peerState, iceState, networkFailure } from './connection-status.mjs?v=8';
+import { batchOffer } from './batch.mjs?v=8';
+import { iceConfiguration } from './ice-config.mjs?v=8';
 
 // One peer, one reliable ordered data channel, one file at a time. No automatic downloads.
 export class TransferPeer {
